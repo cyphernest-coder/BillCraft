@@ -209,8 +209,14 @@ code {
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: var(--bc-accent);
-  color: #fff;
+  background: transparent;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 5px rgba(5, 150, 105, 0.28));
+}
+.bc-brand-icon .bc-logo-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 /* ================= Landing Page ================= */

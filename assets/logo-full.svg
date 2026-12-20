@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 310 72" width="310" height="72" role="img" aria-label="BillCraft">
+  <defs>
+    <linearGradient id="wl-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="52%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="wl-gloss" x1="0" y1="0" x2="0" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wl-sheet" x1="16" y1="12" x2="46" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ecfdf5"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(4 4)">
+    <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#wl-bg)"/>
+    <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
+    <path d="M18 2h28a16 16 0 0 1 16 16v8C48 22 22 24 2 28V18A16 16 0 0 1 18 2z" fill="url(#wl-gloss)"/>
+    <path d="M18.5 12h17.8L46 21.7V47a4.5 4.5 0 0 1-4.5 4.5h-23A4.5 4.5 0 0 1 14 47V16.5A4.5 4.5 0 0 1 18.5 12z" fill="url(#wl-sheet)"/>
+    <path d="M36.3 12v6.7a3 3 0 0 0 3 3H46L36.3 12z" fill="#6ee7b7"/>
+    <rect x="20" y="22.5" width="11.5" height="3.2" rx="1.6" fill="#059669"/>
+    <rect x="20" y="29.5" width="18" height="3.2" rx="1.6" fill="#059669" fill-opacity="0.88"/>
+    <rect x="20" y="36.5" width="12.5" height="3.2" rx="1.6" fill="#10b981" fill-opacity="0.65"/>
+    <circle cx="43.5" cy="44" r="10.2" fill="#047857"/>
+    <circle cx="43.5" cy="44" r="8.2" fill="#0f172a"/>
+    <path d="M39.8 44.1l2.5 2.5 4.9-5.1" fill="none" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="82" y="45" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="38" font-weight="800" letter-spacing="-1.2" fill="#0f172a">Bill<tspan fill="#059669">Craft</tspan></text>
+  <text x="84" y="61" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.6" fill="#64748b">GST INVOICES &amp; LEDGER</text>
+</svg>

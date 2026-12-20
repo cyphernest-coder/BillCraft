@@ -128,6 +128,13 @@ fs.mkdirSync(distDir, { recursive: true });
 fs.writeFileSync(path.join(distDir, 'app.js'), jsOut, 'utf8');
 fs.writeFileSync(path.join(distDir, 'styles.css'), cssOut, 'utf8');
 
+const faviconPath = path.join(rootDir, 'assets', 'favicon.svg');
+const faviconDataUri = fs.existsSync(faviconPath)
+  ? `data:image/svg+xml,${encodeURIComponent(fs.readFileSync(faviconPath, 'utf8').replace(/\s+/g, ' ').trim())}`
+  : '';
+const siteUrl = 'https://cyphernest-coder.github.io/BillCraft/';
+const ogImageUrl = `${siteUrl}assets/og-image.png`;
+
 const htmlOut = `<!doctype html>
 <html lang="en">
   <head>
@@ -135,6 +142,22 @@ const htmlOut = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BillCraft — Invoices, Quotes & Profit Ledger for Freelancers & Small Businesses</title>
     <meta name="description" content="Create polished GST-ready invoices and quotes in 30 seconds, embed scannable UPI/payment QR codes, send 1-click WhatsApp reminders, and track profit — privacy-first and free to start." />
+    <meta name="theme-color" content="#059669" />
+    ${faviconDataUri ? `<link rel="icon" type="image/svg+xml" href="${faviconDataUri}" />` : ''}
+    <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="BillCraft" />
+    <meta property="og:title" content="BillCraft — Free GST Invoices, Quotes & Profit Ledger" />
+    <meta property="og:description" content="Auto CGST/SGST vs IGST, GSTIN checksum validation, scannable UPI QR codes, digital signatures & WhatsApp reminders. Zero watermarks." />
+    <meta property="og:url" content="${siteUrl}" />
+    <meta property="og:image" content="${ogImageUrl}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="BillCraft — Free GST Invoices, Quotes & Profit Ledger" />
+    <meta name="twitter:description" content="Create polished GST-ready invoices with UPI QR codes & WhatsApp reminders. Free & privacy-first." />
+    <meta name="twitter:image" content="${ogImageUrl}" />
     <style>${cssOut}</style>
   </head>
   <body>

@@ -1685,10 +1685,17 @@ const PATHS = {
   statement: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h8M8 17h5"/>',
 };
 
+let logoSeq = 0;
+
+function logoMark(size = 32, className = '') {
+  const id = `bcl_${++logoSeq}`;
+  return `<svg class="bc-icon bc-logo-svg ${className}" width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="${id}_bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#10b981"/><stop offset="52%" stop-color="#059669"/><stop offset="100%" stop-color="#047857"/></linearGradient><linearGradient id="${id}_gl" x1="0" y1="0" x2="0" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient><linearGradient id="${id}_sh" x1="16" y1="12" x2="46" y2="52" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#ecfdf5"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#${id}_bg)"/><rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/><path d="M18 2h28a16 16 0 0 1 16 16v8C48 22 22 24 2 28V18A16 16 0 0 1 18 2z" fill="url(#${id}_gl)"/><g transform="translate(-1.5 0)"><path d="M18.5 12h17.8L46 21.7V47a4.5 4.5 0 0 1-4.5 4.5h-23A4.5 4.5 0 0 1 14 47V16.5A4.5 4.5 0 0 1 18.5 12z" fill="url(#${id}_sh)"/><path d="M36.3 12v6.7a3 3 0 0 0 3 3H46L36.3 12z" fill="#6ee7b7"/><rect x="20" y="22.5" width="11.5" height="3.2" rx="1.6" fill="#059669"/><rect x="20" y="29.5" width="18" height="3.2" rx="1.6" fill="#059669" fill-opacity="0.88"/><rect x="20" y="36.5" width="12.5" height="3.2" rx="1.6" fill="#10b981" fill-opacity="0.65"/><circle cx="43.5" cy="44" r="10.2" fill="#047857"/><circle cx="43.5" cy="44" r="8.2" fill="#0f172a"/><path d="M39.8 44.1l2.5 2.5 4.9-5.1" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
+}
+
 function icon(name, size = 18, className = '') {
+  if (name === 'logo') return logoMark(size, className);
   const body = PATHS[name] || PATHS.fileText;
-  const isFilled = name === 'logo';
-  return `<svg class="bc-icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${isFilled ? '1.8' : '2'}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  return `<svg class="bc-icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
 function googleIcon(size = 18) {
@@ -6490,7 +6497,7 @@ function renderSettingsView(state) {
         <form class="bc-card bc-form-stack" id="business-settings-form">
           <h3>Company & GST Profile</h3>
           <div class="bc-logo-uploader">
-            <div class="bc-logo-preview">${logoSrc ? `<img src="${logoSrc}" alt="Logo preview">` : icon('logo', 26)}</div>
+            <div class="bc-logo-preview">${logoSrc ? `<img src="${logoSrc}" alt="Logo preview">` : icon('logo', 40)}</div>
             <div>
               <strong>Company Logo</strong>
               <p class="bc-text-xs bc-text-muted">PNG/JPG/WEBP under 300 KB. Free on all A4 PDFs.</p>

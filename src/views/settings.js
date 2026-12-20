@@ -30,7 +30,7 @@ export function renderSettingsView(state) {
         <form class="bc-card bc-form-stack" id="business-settings-form">
           <h3>Company & GST Profile</h3>
           <div class="bc-logo-uploader">
-            <div class="bc-logo-preview">${logoSrc ? `<img src="${logoSrc}" alt="Logo preview">` : icon('logo', 26)}</div>
+            <div class="bc-logo-preview">${logoSrc ? `<img src="${logoSrc}" alt="Logo preview">` : icon('logo', 40)}</div>
             <div>
               <strong>Company Logo</strong>
               <p class="bc-text-xs bc-text-muted">PNG/JPG/WEBP under 300 KB. Free on all A4 PDFs.</p>
