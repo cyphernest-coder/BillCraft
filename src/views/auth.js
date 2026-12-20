@@ -156,10 +156,16 @@ export function bindAuthEvents(root, ctx, params) {
     infoMsg = '';
     const res = await signInWithGoogle();
     if (res.ok) {
-      ctx.toast(
-        res.isNew ? `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!` : `Welcome back, ${res.user.name}!`,
-        'success',
-      );
+      if (res.isNew) {
+        ctx.toast(
+          res.welcomeSent
+            ? `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}! Welcome email sent to ${res.user.email}.`
+            : `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!`,
+          'success',
+        );
+      } else {
+        ctx.toast(`Welcome back, ${res.user.name}!`, 'success');
+      }
       ctx.onAuthSuccess(res.user, res.isNew, next);
       return;
     }
@@ -205,8 +211,12 @@ export function bindAuthEvents(root, ctx, params) {
     }
     if (authTab === 'signup') {
       if (res.user.provider === 'firebase_email') {
-        if (res.verificationSent) {
+        if (res.welcomeSent && res.verificationSent) {
+          ctx.toast(`Welcome, ${res.user.name}! Welcome & verification emails sent to ${res.user.email}.`, 'success');
+        } else if (res.verificationSent) {
           ctx.toast(`Welcome, ${res.user.name}! Verification email sent to ${res.user.email}.`, 'success');
+        } else if (res.welcomeSent) {
+          ctx.toast(`Welcome, ${res.user.name}! Welcome email sent — resend the verification link from Settings or the banner.`, 'warning');
         } else {
           ctx.toast(`Welcome, ${res.user.name}! Account created — resend the verification email from Settings or the banner.`, 'warning');
         }

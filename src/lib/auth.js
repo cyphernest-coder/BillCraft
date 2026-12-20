@@ -11,6 +11,7 @@ import { APP_CONFIG } from '../config/pricing.js';
 
 const USERS_KEY = 'billcraft_users_v2';
 const SESSION_KEY = 'billcraft_session_v2';
+const WELCOME_SENT_KEY = 'billcraft_welcome_sent_v1';
 const PBKDF2_ITERATIONS = 100000;
 
 let firebaseAuthInstance = null;
@@ -33,6 +34,74 @@ export function isFirebaseConfigured() {
     APP_CONFIG.auth?.mode === 'firebase' &&
     Boolean(cfg?.apiKey && cfg?.authDomain && cfg?.projectId && cfg?.appId)
   );
+}
+
+export function isEmailJsConfigured() {
+  const cfg = APP_CONFIG.emailjs;
+  return Boolean(cfg?.enabled && cfg?.serviceId && cfg?.templateId && cfg?.publicKey);
+}
+
+function readWelcomeSentIds() {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(WELCOME_SENT_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function markWelcomeSent(uid) {
+  if (!uid || typeof localStorage === 'undefined') return;
+  try {
+    const ids = readWelcomeSentIds();
+    if (!ids.includes(uid)) {
+      ids.push(uid);
+      localStorage.setItem(WELCOME_SENT_KEY, JSON.stringify(ids.slice(-200)));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function sendWelcomeEmail({ uid, email, name }) {
+  if (!isEmailJsConfigured()) {
+    return { ok: false, skipped: true, message: 'Welcome email service is not configured.' };
+  }
+  const cleanEmail = normalizeEmail(email);
+  if (!validateEmail(cleanEmail)) {
+    return { ok: false, skipped: true, message: 'Invalid recipient email.' };
+  }
+  if (uid && readWelcomeSentIds().includes(uid)) {
+    return { ok: true, alreadySent: true };
+  }
+  const cfg = APP_CONFIG.emailjs;
+  const cleanName = String(name || '').trim() || cleanEmail.split('@')[0] || 'there';
+  const appUrl = getActionCodeSettings().url;
+  try {
+    const resp = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service_id: cfg.serviceId,
+        template_id: cfg.templateId,
+        user_id: cfg.publicKey,
+        template_params: {
+          to_email: cleanEmail,
+          to_name: cleanName,
+          app_url: appUrl,
+        },
+      }),
+    });
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => '');
+      return { ok: false, message: text || `EmailJS responded with status ${resp.status}.` };
+    }
+    markWelcomeSent(uid);
+    return { ok: true, sent: true };
+  } catch (err) {
+    return { ok: false, message: err?.message || 'Failed to send welcome email.' };
+  }
 }
 
 function getCrypto() {
@@ -195,6 +264,11 @@ export async function signUpWithEmail({ name, email, password }) {
       } catch (verifyErr) {
         verificationError = friendlyFirebaseError(verifyErr);
       }
+      const welcomeRes = await sendWelcomeEmail({
+        uid: cred.user.uid,
+        email: cred.user.email || cleanEmail,
+        name: cleanName,
+      });
       currentUser = {
         uid: cred.user.uid,
         name: cleanName,
@@ -206,7 +280,15 @@ export async function signUpWithEmail({ name, email, password }) {
       };
       writeSession(currentUser);
       notifyAuth();
-      return { ok: true, user: currentUser, isNew: true, verificationSent, verificationError };
+      return {
+        ok: true,
+        user: currentUser,
+        isNew: true,
+        verificationSent,
+        verificationError,
+        welcomeSent: Boolean(welcomeRes?.sent),
+        welcomeError: welcomeRes?.ok ? '' : welcomeRes?.message || '',
+      };
     } catch (err) {
       return { ok: false, message: friendlyFirebaseError(err) };
     }
@@ -311,11 +393,17 @@ export async function signInWithGoogle() {
     const provider = new fb.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     const cred = await fb.signInWithPopup(auth, provider);
-    const isNew = Boolean(cred?._tokenResponse?.isNewUser);
+    const isNew =
+      typeof fb.getAdditionalUserInfo === 'function'
+        ? Boolean(fb.getAdditionalUserInfo(cred)?.isNewUser)
+        : Boolean(cred?._tokenResponse?.isNewUser);
+    const name = cred.user.displayName || (cred.user.email || '').split('@')[0];
+    const email = cred.user.email || '';
+    const welcomeRes = isNew ? await sendWelcomeEmail({ uid: cred.user.uid, email, name }) : null;
     currentUser = {
       uid: cred.user.uid,
-      name: cred.user.displayName || (cred.user.email || '').split('@')[0],
-      email: cred.user.email || '',
+      name,
+      email,
       emailVerified: Boolean(cred.user.emailVerified),
       photoUrl: cred.user.photoURL || '',
       provider: 'firebase_google',
@@ -323,7 +411,13 @@ export async function signInWithGoogle() {
     };
     writeSession(currentUser);
     notifyAuth();
-    return { ok: true, user: currentUser, isNew };
+    return {
+      ok: true,
+      user: currentUser,
+      isNew,
+      welcomeSent: Boolean(welcomeRes?.sent),
+      welcomeError: welcomeRes && !welcomeRes.ok ? welcomeRes.message || '' : '',
+    };
   } catch (err) {
     return { ok: false, message: friendlyFirebaseError(err) };
   }

@@ -466,6 +466,18 @@ const APP_CONFIG = {
   },
 
   /**
+   * EmailJS configuration for automatic branded welcome emails sent on first
+   * signup for both Google Sign-In and Email/Password accounts (public client keys).
+   * Template variables: {{to_email}}, {{to_name}}, {{app_url}}
+   */
+  emailjs: {
+    enabled: true,
+    serviceId: 'service_pnxmrwg',
+    templateId: 'template_tym1nbh',
+    publicKey: 'qljUvsbq_Q2-KQAhl',
+  },
+
+  /**
    * Future monetization settings (used when `freeForNow` is set to false).
    */
   freeLimits: {
@@ -554,6 +566,7 @@ const { APP_CONFIG } = __req("src/config/pricing.js");
 
 const USERS_KEY = 'billcraft_users_v2';
 const SESSION_KEY = 'billcraft_session_v2';
+const WELCOME_SENT_KEY = 'billcraft_welcome_sent_v1';
 const PBKDF2_ITERATIONS = 100000;
 
 let firebaseAuthInstance = null;
@@ -576,6 +589,74 @@ function isFirebaseConfigured() {
     APP_CONFIG.auth?.mode === 'firebase' &&
     Boolean(cfg?.apiKey && cfg?.authDomain && cfg?.projectId && cfg?.appId)
   );
+}
+
+function isEmailJsConfigured() {
+  const cfg = APP_CONFIG.emailjs;
+  return Boolean(cfg?.enabled && cfg?.serviceId && cfg?.templateId && cfg?.publicKey);
+}
+
+function readWelcomeSentIds() {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(WELCOME_SENT_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function markWelcomeSent(uid) {
+  if (!uid || typeof localStorage === 'undefined') return;
+  try {
+    const ids = readWelcomeSentIds();
+    if (!ids.includes(uid)) {
+      ids.push(uid);
+      localStorage.setItem(WELCOME_SENT_KEY, JSON.stringify(ids.slice(-200)));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function sendWelcomeEmail({ uid, email, name }) {
+  if (!isEmailJsConfigured()) {
+    return { ok: false, skipped: true, message: 'Welcome email service is not configured.' };
+  }
+  const cleanEmail = normalizeEmail(email);
+  if (!validateEmail(cleanEmail)) {
+    return { ok: false, skipped: true, message: 'Invalid recipient email.' };
+  }
+  if (uid && readWelcomeSentIds().includes(uid)) {
+    return { ok: true, alreadySent: true };
+  }
+  const cfg = APP_CONFIG.emailjs;
+  const cleanName = String(name || '').trim() || cleanEmail.split('@')[0] || 'there';
+  const appUrl = getActionCodeSettings().url;
+  try {
+    const resp = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service_id: cfg.serviceId,
+        template_id: cfg.templateId,
+        user_id: cfg.publicKey,
+        template_params: {
+          to_email: cleanEmail,
+          to_name: cleanName,
+          app_url: appUrl,
+        },
+      }),
+    });
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => '');
+      return { ok: false, message: text || `EmailJS responded with status ${resp.status}.` };
+    }
+    markWelcomeSent(uid);
+    return { ok: true, sent: true };
+  } catch (err) {
+    return { ok: false, message: err?.message || 'Failed to send welcome email.' };
+  }
 }
 
 function getCrypto() {
@@ -738,6 +819,11 @@ async function signUpWithEmail({ name, email, password }) {
       } catch (verifyErr) {
         verificationError = friendlyFirebaseError(verifyErr);
       }
+      const welcomeRes = await sendWelcomeEmail({
+        uid: cred.user.uid,
+        email: cred.user.email || cleanEmail,
+        name: cleanName,
+      });
       currentUser = {
         uid: cred.user.uid,
         name: cleanName,
@@ -749,7 +835,15 @@ async function signUpWithEmail({ name, email, password }) {
       };
       writeSession(currentUser);
       notifyAuth();
-      return { ok: true, user: currentUser, isNew: true, verificationSent, verificationError };
+      return {
+        ok: true,
+        user: currentUser,
+        isNew: true,
+        verificationSent,
+        verificationError,
+        welcomeSent: Boolean(welcomeRes?.sent),
+        welcomeError: welcomeRes?.ok ? '' : welcomeRes?.message || '',
+      };
     } catch (err) {
       return { ok: false, message: friendlyFirebaseError(err) };
     }
@@ -854,11 +948,17 @@ async function signInWithGoogle() {
     const provider = new fb.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     const cred = await fb.signInWithPopup(auth, provider);
-    const isNew = Boolean(cred?._tokenResponse?.isNewUser);
+    const isNew =
+      typeof fb.getAdditionalUserInfo === 'function'
+        ? Boolean(fb.getAdditionalUserInfo(cred)?.isNewUser)
+        : Boolean(cred?._tokenResponse?.isNewUser);
+    const name = cred.user.displayName || (cred.user.email || '').split('@')[0];
+    const email = cred.user.email || '';
+    const welcomeRes = isNew ? await sendWelcomeEmail({ uid: cred.user.uid, email, name }) : null;
     currentUser = {
       uid: cred.user.uid,
-      name: cred.user.displayName || (cred.user.email || '').split('@')[0],
-      email: cred.user.email || '',
+      name,
+      email,
       emailVerified: Boolean(cred.user.emailVerified),
       photoUrl: cred.user.photoURL || '',
       provider: 'firebase_google',
@@ -866,7 +966,13 @@ async function signInWithGoogle() {
     };
     writeSession(currentUser);
     notifyAuth();
-    return { ok: true, user: currentUser, isNew };
+    return {
+      ok: true,
+      user: currentUser,
+      isNew,
+      welcomeSent: Boolean(welcomeRes?.sent),
+      welcomeError: welcomeRes && !welcomeRes.ok ? welcomeRes.message || '' : '',
+    };
   } catch (err) {
     return { ok: false, message: friendlyFirebaseError(err) };
   }
@@ -1046,6 +1152,8 @@ function friendlyFirebaseError(err) {
 
 Object.defineProperty(__exp, "subscribeAuth", { get: () => subscribeAuth, enumerable: true });
 Object.defineProperty(__exp, "isFirebaseConfigured", { get: () => isFirebaseConfigured, enumerable: true });
+Object.defineProperty(__exp, "isEmailJsConfigured", { get: () => isEmailJsConfigured, enumerable: true });
+Object.defineProperty(__exp, "sendWelcomeEmail", { get: () => sendWelcomeEmail, enumerable: true });
 Object.defineProperty(__exp, "getCurrentUser", { get: () => getCurrentUser, enumerable: true });
 Object.defineProperty(__exp, "isAuthenticated", { get: () => isAuthenticated, enumerable: true });
 Object.defineProperty(__exp, "getAuthMode", { get: () => getAuthMode, enumerable: true });
@@ -2332,10 +2440,16 @@ function bindAuthEvents(root, ctx, params) {
     infoMsg = '';
     const res = await signInWithGoogle();
     if (res.ok) {
-      ctx.toast(
-        res.isNew ? `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!` : `Welcome back, ${res.user.name}!`,
-        'success',
-      );
+      if (res.isNew) {
+        ctx.toast(
+          res.welcomeSent
+            ? `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}! Welcome email sent to ${res.user.email}.`
+            : `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!`,
+          'success',
+        );
+      } else {
+        ctx.toast(`Welcome back, ${res.user.name}!`, 'success');
+      }
       ctx.onAuthSuccess(res.user, res.isNew, next);
       return;
     }
@@ -2381,8 +2495,12 @@ function bindAuthEvents(root, ctx, params) {
     }
     if (authTab === 'signup') {
       if (res.user.provider === 'firebase_email') {
-        if (res.verificationSent) {
+        if (res.welcomeSent && res.verificationSent) {
+          ctx.toast(`Welcome, ${res.user.name}! Welcome & verification emails sent to ${res.user.email}.`, 'success');
+        } else if (res.verificationSent) {
           ctx.toast(`Welcome, ${res.user.name}! Verification email sent to ${res.user.email}.`, 'success');
+        } else if (res.welcomeSent) {
+          ctx.toast(`Welcome, ${res.user.name}! Welcome email sent — resend the verification link from Settings or the banner.`, 'warning');
         } else {
           ctx.toast(`Welcome, ${res.user.name}! Account created — resend the verification email from Settings or the banner.`, 'warning');
         }

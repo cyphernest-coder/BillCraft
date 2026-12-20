@@ -49,6 +49,18 @@ export const APP_CONFIG = {
   },
 
   /**
+   * EmailJS configuration for automatic branded welcome emails sent on first
+   * signup for both Google Sign-In and Email/Password accounts (public client keys).
+   * Template variables: {{to_email}}, {{to_name}}, {{app_url}}
+   */
+  emailjs: {
+    enabled: true,
+    serviceId: 'service_pnxmrwg',
+    templateId: 'template_tym1nbh',
+    publicKey: 'qljUvsbq_Q2-KQAhl',
+  },
+
+  /**
    * Future monetization settings (used when `freeForNow` is set to false).
    */
   freeLimits: {

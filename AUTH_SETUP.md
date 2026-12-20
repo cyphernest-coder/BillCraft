@@ -50,5 +50,6 @@ To make that email feel like a warm **Welcome to BillCraft** email (still $0/mon
 3. (Optional) Repeat for **Password reset** to set **Sender name:** `BillCraft`.
 
 > **Good to know:**
-> - **Google Sign-In** accounts are already verified by Google, so Firebase does not send a separate verification email for Google logins (BillCraft greets them with an in-app welcome toast instead). To send a custom welcome email to Google Sign-In users too, connect a free email API like **EmailJS** (~200 emails/mo free) or a backend trigger (e.g., Firebase Functions / Resend).
+> - **Branded Welcome Emails (EmailJS):** Configured in `src/config/pricing.js` under `emailjs` (`enabled: true`). Every **new** Google Sign-In or Email/Password signup automatically receives the welcome email template (`{{to_email}}`, `{{to_name}}`, `{{app_url}}`) once — deduplicated per user UID so returning logins aren't spammed. Set `enabled: false` to disable.
+> - **Google Sign-In** accounts are already verified by Google, so Firebase does not send a separate verification email (they only receive the EmailJS welcome email).
 > - Firebase Auth handles user identity & login securely. Invoice data itself remains privacy-first inside each user's browser (keyed by their unique Firebase `uid`) unless you also add Firestore/Supabase cloud sync later.

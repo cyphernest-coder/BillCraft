@@ -32,9 +32,11 @@ import {
   getAuthMode,
   getCurrentUser,
   isAuthenticated,
+  isEmailJsConfigured,
   isFirebaseConfigured,
   refreshEmailVerification,
   sendVerificationEmail,
+  sendWelcomeEmail,
   signInWithEmail,
   signInWithGoogle,
   signOut,
@@ -204,14 +206,46 @@ test('QR format info Table C.1, RS zero-syndrome, and full UPI round-trip decode
 });
 
 // 8. Firebase config check + Real PBKDF2-SHA256 local fallback + Per-User Isolation + Honest Google Gate
-await testAsync('Firebase auth is configured and local PBKDF2 fallback hashes safely, isolates workspaces, and never fakes Google OAuth', async () => {
+await testAsync('Firebase auth & EmailJS are configured, welcome email sends once with expected params, and local PBKDF2 fallback stays isolated', async () => {
   const originalMode = APP_CONFIG.auth.mode;
+  const originalEmailJs = APP_CONFIG.emailjs.enabled;
+  const originalFetch = globalThis.fetch;
   assert.equal(originalMode, 'firebase');
   assert.equal(getAuthMode(), 'firebase');
   assert.equal(isFirebaseConfigured(), true);
+  assert.equal(isEmailJsConfigured(), true);
 
-  // Temporarily switch to local mode to exercise offline PBKDF2 + honest Google gate without network calls
+  // Mock fetch to verify exact EmailJS payload + per-UID deduplication offline
+  let calls = [];
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url, body: JSON.parse(opts.body) });
+    return { ok: true, status: 200, text: async () => 'OK' };
+  };
+  try {
+    const w1 = await sendWelcomeEmail({ uid: 'uid_test_1', email: 'new@example.in', name: 'Riya' });
+    assert.equal(w1.ok, true);
+    assert.equal(w1.sent, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://api.emailjs.com/api/v1.0/email/send');
+    assert.equal(calls[0].body.service_id, APP_CONFIG.emailjs.serviceId);
+    assert.equal(calls[0].body.template_id, APP_CONFIG.emailjs.templateId);
+    assert.equal(calls[0].body.user_id, APP_CONFIG.emailjs.publicKey);
+    assert.equal(calls[0].body.template_params.to_email, 'new@example.in');
+    assert.equal(calls[0].body.template_params.to_name, 'Riya');
+    assert.ok(calls[0].body.template_params.app_url.startsWith('http'));
+
+    // Second call for same UID is deduplicated
+    const w2 = await sendWelcomeEmail({ uid: 'uid_test_1', email: 'new@example.in', name: 'Riya' });
+    assert.equal(w2.ok, true);
+    assert.equal(w2.alreadySent, true);
+    assert.equal(calls.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Temporarily switch to local mode & disable EmailJS to test offline fallback without network calls
   APP_CONFIG.auth.mode = 'local';
+  APP_CONFIG.emailjs.enabled = false;
   try {
     await signOut();
     assert.equal(isAuthenticated(), false);
@@ -221,11 +255,14 @@ await testAsync('Firebase auth is configured and local PBKDF2 fallback hashes sa
     assert.equal(gRes.ok, false);
     assert.equal(gRes.needsConfig, true);
 
-    // Verification helpers must fail safely in local mode
+    // Verification & welcome helpers must fail/skip safely when disabled
     const vRes = await sendVerificationEmail();
     assert.equal(vRes.ok, false);
     const rRes = await refreshEmailVerification();
     assert.equal(rRes.ok, false);
+    const wSkip = await sendWelcomeEmail({ uid: 'uid_test_2', email: 'skip@example.in', name: 'Skip' });
+    assert.equal(wSkip.ok, false);
+    assert.equal(wSkip.skipped, true);
 
     // Sign up user A
     const s1 = await signUpWithEmail({ name: 'Aarav', email: 'aarav@example.in', password: 'secretPassword1' });
@@ -270,6 +307,7 @@ await testAsync('Firebase auth is configured and local PBKDF2 fallback hashes sa
     await signOut();
   } finally {
     APP_CONFIG.auth.mode = originalMode;
+    APP_CONFIG.emailjs.enabled = originalEmailJs;
   }
 });
 
