@@ -16,6 +16,7 @@ const { esc, getEffectiveStatus } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { buildReminderTemplates, mailtoUrl, whatsappUrl } = __req("src/lib/reminders.js");
 const { createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, getClientById, getDocumentById, getState, listBusinesses, setActiveUser, shouldRemindBackup, subscribe, switchBusinessWorkspace, updateState } = __req("src/lib/store.js");
+const { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } = __req("src/lib/cloud_sync.js");
 const { bindAssistantEvents, renderAssistantView } = __req("src/views/assistant.js");
 const { bindAuthEvents, renderAuthView } = __req("src/views/auth.js");
 const { bindAutomationEvents, renderAutomationView } = __req("src/views/automation.js");
@@ -34,6 +35,7 @@ const { bindRecurringEvents, renderRecurringView } = __req("src/views/recurring.
 const { bindReportsEvents, renderReportsView } = __req("src/views/reports.js");
 const { bindSettingsEvents, renderSettingsView } = __req("src/views/settings.js");
 const { bindSuppliersEvents, renderSuppliersView } = __req("src/views/suppliers.js");
+const { bindTimeTrackerEvents, renderTimeTrackerView } = __req("src/views/time_tracker.js");
 const { bindWizardEvents, renderWizardView, resetWizard } = __req("src/views/wizard.js");
 let mobileNavOpen = false;
 let verifyBannerDismissed = false;
@@ -231,7 +233,8 @@ function renderShell(activePath, contentHtml) {
         ['/documents', 'fileText', 'Invoices & Docs', overdueCount],
         ['/builder', 'plus', 'Make Invoice', 0],
         ['/clients', 'users', 'Customers', 0],
-        ['/payments', 'creditCard', 'Payments & TDS', 0],
+        ['/payments', 'creditCard', 'Payments & Bank', 0],
+        ['/time', 'clock', 'Time Tracker', 0],
       ],
     },
     {
@@ -429,6 +432,9 @@ function render() {
   } else if (path === '/payments') {
     bodyHtml = renderPaymentsView(state);
     bindFn = bindPaymentsEvents;
+  } else if (path === '/time') {
+    bodyHtml = renderTimeTrackerView(state);
+    bindFn = bindTimeTrackerEvents;
   } else if (path === '/catalog') {
     bodyHtml = renderCatalogView(state);
     bindFn = bindCatalogEvents;
@@ -545,7 +551,25 @@ subscribeAuth((user) => {
   setActiveUser(user);
 });
 
-subscribe(() => {
+let autoSyncTimer = null;
+let lastPushedSyncStamp = '';
+
+subscribe((st) => {
+  if (canUseCloudSync() && isAutoSyncEnabled()) {
+    const stamp = st?.lastCloudSyncAt || '';
+    if (stamp !== lastPushedSyncStamp) {
+      lastPushedSyncStamp = stamp;
+    } else {
+      clearTimeout(autoSyncTimer);
+      autoSyncTimer = setTimeout(() => {
+        if (canUseCloudSync() && isAutoSyncEnabled() && getSyncStatus().state !== 'syncing') {
+          pushWorkspaceToCloud().then((r) => {
+            if (r?.syncedAt) lastPushedSyncStamp = r.syncedAt;
+          });
+        }
+      }, 4500);
+    }
+  }
   const active = document.activeElement;
   const { path } = parseRoute();
   if ((path === '/builder' || path === '/setup') && active && (active.dataset?.bind || active.dataset?.itemField || active.dataset?.wb || active.dataset?.wc)) {
@@ -2549,6 +2573,7 @@ function createEmptyState(user = null) {
     isDemoData: false,
     onboardingComplete: false,
     lastBackupAt: '',
+    lastCloudSyncAt: '',
     ui: { theme: 'light', pricingCurrency: 'INR', pricingCycle: 'annual' },
     business: b,
     clients: [],
@@ -2559,6 +2584,8 @@ function createEmptyState(user = null) {
     expenses: [],
     purchases: [],
     recurring: [],
+    timeEntries: [],
+    activeTimer: null,
     automations: defaultAutomations(),
     auditLog: [],
   };
@@ -2809,6 +2836,7 @@ function normalizeState(parsed) {
     ...parsed,
     schemaVersion: 2,
     lastBackupAt: parsed.lastBackupAt || '',
+    lastCloudSyncAt: parsed.lastCloudSyncAt || '',
     ui: { ...base.ui, ...(parsed.ui || {}) },
     business: { ...defaultBusiness(), ...(parsed.business || {}) },
     clients: Array.isArray(parsed.clients) ? parsed.clients : [],
@@ -2819,6 +2847,8 @@ function normalizeState(parsed) {
     expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
     purchases: Array.isArray(parsed.purchases) ? parsed.purchases : [],
     recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
+    timeEntries: Array.isArray(parsed.timeEntries) ? parsed.timeEntries : [],
+    activeTimer: parsed.activeTimer && parsed.activeTimer.startedAt ? parsed.activeTimer : null,
     automations: { ...defaultAutomations(), ...(parsed.automations || {}) },
     auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
   };
@@ -3219,6 +3249,7 @@ function importJsonBackup(jsonText, mode = 'overwrite') {
       const exp = mergeById(s.expenses, parsed.data.expenses);
       const pur = mergeById(s.purchases, parsed.data.purchases);
       const rec = mergeById(s.recurring, parsed.data.recurring);
+      const tm = mergeById(s.timeEntries, parsed.data.timeEntries);
       s.clients = c.merged;
       s.suppliers = sup.merged;
       s.catalog = cat.merged;
@@ -3226,6 +3257,7 @@ function importJsonBackup(jsonText, mode = 'overwrite') {
       s.expenses = exp.merged;
       s.purchases = pur.merged;
       s.recurring = rec.merged;
+      s.timeEntries = tm.merged;
       if (!s.business.name && parsed.data.business.name) {
         s.business = { ...defaultBusiness(), ...parsed.data.business };
       }
@@ -3526,6 +3558,222 @@ function buildStatelessPayUrl(doc, client, business) {
 Object.defineProperty(__exp, "encodePayPayload", { get: () => encodePayPayload, enumerable: true });
 Object.defineProperty(__exp, "decodePayPayload", { get: () => decodePayPayload, enumerable: true });
 Object.defineProperty(__exp, "buildStatelessPayUrl", { get: () => buildStatelessPayUrl, enumerable: true });
+
+  };
+  __mods["src/lib/cloud_sync.js"] = function(__exp, __req) {
+const { APP_CONFIG } = __req("src/config/pricing.js");
+const { getCurrentUser, isFirebaseConfigured } = __req("src/lib/auth.js");
+const { getActiveBusinessId, getState, replaceState, updateState } = __req("src/lib/store.js");
+/**
+ * Optional Cross-Device Cloud Sync backed by Firebase Cloud Firestore (Spark free tier).
+ * - Uses the existing `billcraft-b1368` Firebase project config in `src/config/pricing.js`.
+ * - Strictly per-user isolated path: `users/{uid}/workspaces/{bizId}`.
+ * - Lazy-loads `firebase-firestore.js` ONLY when a signed-in Firebase user activates sync.
+ * - Never silently deletes or overwrites local data without explicit timestamp checks or user choice.
+ */
+
+const SYNC_PREF_KEY = 'billcraft_cloud_sync_pref_v1';
+
+let firestoreCache = null;
+let lastStatus = { state: 'local', message: 'Local storage only', syncedAt: '' };
+const listeners = new Set();
+
+function emitStatus(next) {
+  lastStatus = { ...lastStatus, ...next };
+  for (const fn of listeners) fn(lastStatus);
+}
+
+function subscribeSyncStatus(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function getSyncStatus() {
+  return lastStatus;
+}
+
+function isAutoSyncEnabled() {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(SYNC_PREF_KEY) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+function setAutoSyncEnabled(enabled) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(SYNC_PREF_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // ignore quota errors
+  }
+  emitStatus({ state: enabled ? 'ready' : 'local', message: enabled ? 'Auto-sync enabled' : 'Local storage only' });
+}
+
+function canUseCloudSync() {
+  const user = getCurrentUser();
+  return Boolean(
+    isFirebaseConfigured() &&
+      user?.uid &&
+      (user.provider === 'firebase_google' || user.provider === 'firebase_email'),
+  );
+}
+
+async function ensureFirestore() {
+  if (firestoreCache) return firestoreCache;
+  const dynamicImport = new Function('u', 'return import(u)');
+  const appMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');
+  const fsMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');
+  const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(APP_CONFIG.auth.firebaseConfig);
+  const db = fsMod.getFirestore(app);
+  firestoreCache = { db, fs: fsMod };
+  return firestoreCache;
+}
+
+function friendlyFirestoreError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  if (code.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+    return 'Firestore permissions denied — add the security rules from CLOUD_SYNC_SETUP.md in Firebase Console.';
+  }
+  if (code.includes('not-found') || msg.includes('Cloud Firestore API has not been used')) {
+    return 'Cloud Firestore is not enabled yet in your Firebase project (see CLOUD_SYNC_SETUP.md).';
+  }
+  if (code.includes('unavailable')) {
+    return 'Offline or Firestore unreachable — changes remain safely saved locally.';
+  }
+  return msg || 'Cloud sync failed.';
+}
+
+async function pushWorkspaceToCloud() {
+  if (!canUseCloudSync()) {
+    return { ok: false, message: 'Sign in with Google or Cloud Email/Password to use Cloud Sync.' };
+  }
+  const user = getCurrentUser();
+  const bizId = getActiveBusinessId() || 'default';
+  emitStatus({ state: 'syncing', message: 'Uploading to cloud...' });
+  try {
+    const { db, fs } = await ensureFirestore();
+    const state = getState();
+    const nowIso = new Date().toISOString();
+    // Strip large inline image data URLs only if > 900KB safety cap (Firestore doc limit is 1MB)
+    const payload = JSON.parse(JSON.stringify(state));
+    const jsonSize = JSON.stringify(payload).length;
+    if (jsonSize > 900000) {
+      return {
+        ok: false,
+        message: 'Workspace exceeds Firestore 1 MB single-document limit. Remove huge uploaded logos or use JSON v2.0 backup.',
+      };
+    }
+    const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
+    await fs.setDoc(ref, {
+      schemaVersion: 2,
+      updatedAt: nowIso,
+      bizName: payload.business?.name || 'Primary Business',
+      data: payload,
+    });
+    updateState((s) => {
+      s.lastCloudSyncAt = nowIso;
+    });
+    emitStatus({ state: 'synced', message: 'Synced to cloud', syncedAt: nowIso });
+    return { ok: true, syncedAt: nowIso, message: 'Workspace saved to Firebase Cloud Firestore!' };
+  } catch (err) {
+    const message = friendlyFirestoreError(err);
+    emitStatus({ state: 'error', message });
+    return { ok: false, message };
+  }
+}
+
+async function pullWorkspaceFromCloud() {
+  if (!canUseCloudSync()) {
+    return { ok: false, message: 'Sign in with Google or Cloud Email/Password to use Cloud Sync.' };
+  }
+  const user = getCurrentUser();
+  const bizId = getActiveBusinessId() || 'default';
+  emitStatus({ state: 'syncing', message: 'Checking cloud backup...' });
+  try {
+    const { db, fs } = await ensureFirestore();
+    const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
+    const snap = await fs.getDoc(ref);
+    if (!snap.exists()) {
+      emitStatus({ state: 'ready', message: 'No cloud backup yet for this business' });
+      return { ok: false, empty: true, message: 'No cloud data found yet for this business. Click "Push Local → Cloud" first.' };
+    }
+    const docData = snap.data();
+    if (!docData?.data || typeof docData.data !== 'object') {
+      emitStatus({ state: 'error', message: 'Invalid cloud workspace format' });
+      return { ok: false, message: 'Invalid cloud workspace payload.' };
+    }
+    replaceState({ ...docData.data, lastCloudSyncAt: docData.updatedAt || new Date().toISOString() });
+    emitStatus({ state: 'synced', message: 'Synced from cloud', syncedAt: docData.updatedAt || '' });
+    return { ok: true, updatedAt: docData.updatedAt || '', message: 'Workspace restored from Firebase Cloud Firestore!' };
+  } catch (err) {
+    const message = friendlyFirestoreError(err);
+    emitStatus({ state: 'error', message });
+    return { ok: false, message };
+  }
+}
+
+/**
+ * Smart sync: compares cloud updatedAt vs local lastCloudSyncAt so it never
+ * silently wipes newer local changes.
+ */
+async function syncWorkspaceSmart() {
+  if (!canUseCloudSync()) {
+    return { ok: false, message: 'Sign in with Google or Cloud Email/Password first.' };
+  }
+  const user = getCurrentUser();
+  const bizId = getActiveBusinessId() || 'default';
+  try {
+    const { db, fs } = await ensureFirestore();
+    const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
+    const snap = await fs.getDoc(ref);
+    const localState = getState();
+    const localHasData = (localState.documents?.length || 0) > 0 || (localState.clients?.length || 0) > 0;
+    if (!snap.exists()) {
+      if (localHasData) return await pushWorkspaceToCloud();
+      return { ok: true, message: 'Cloud and local workspaces are both empty.' };
+    }
+    const cloud = snap.data();
+    const cloudAt = Date.parse(cloud?.updatedAt || '') || 0;
+    const localAt = Date.parse(localState?.lastCloudSyncAt || '') || 0;
+    if (!localHasData && cloud?.data) {
+      replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt || new Date().toISOString() });
+      emitStatus({ state: 'synced', message: 'Pulled from cloud', syncedAt: cloud.updatedAt || '' });
+      return { ok: true, action: 'pulled', message: 'Loaded your workspace from Cloud Firestore!' };
+    }
+    if (cloudAt > localAt && localAt > 0 && cloud?.data) {
+      replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt });
+      emitStatus({ state: 'synced', message: 'Pulled newer cloud copy', syncedAt: cloud.updatedAt });
+      return { ok: true, action: 'pulled', message: 'Pulled newer changes from Cloud Firestore!' };
+    }
+    return await pushWorkspaceToCloud();
+  } catch (err) {
+    const message = friendlyFirestoreError(err);
+    emitStatus({ state: 'error', message });
+    return { ok: false, message };
+  }
+}
+
+const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/workspaces/{bizId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}`;
+
+Object.defineProperty(__exp, "subscribeSyncStatus", { get: () => subscribeSyncStatus, enumerable: true });
+Object.defineProperty(__exp, "getSyncStatus", { get: () => getSyncStatus, enumerable: true });
+Object.defineProperty(__exp, "isAutoSyncEnabled", { get: () => isAutoSyncEnabled, enumerable: true });
+Object.defineProperty(__exp, "setAutoSyncEnabled", { get: () => setAutoSyncEnabled, enumerable: true });
+Object.defineProperty(__exp, "canUseCloudSync", { get: () => canUseCloudSync, enumerable: true });
+Object.defineProperty(__exp, "pushWorkspaceToCloud", { get: () => pushWorkspaceToCloud, enumerable: true });
+Object.defineProperty(__exp, "pullWorkspaceFromCloud", { get: () => pullWorkspaceFromCloud, enumerable: true });
+Object.defineProperty(__exp, "syncWorkspaceSmart", { get: () => syncWorkspaceSmart, enumerable: true });
+Object.defineProperty(__exp, "FIRESTORE_RULES_SNIPPET", { get: () => FIRESTORE_RULES_SNIPPET, enumerable: true });
 
   };
   __mods["src/views/assistant.js"] = function(__exp, __req) {
@@ -8584,23 +8832,27 @@ function renderLandingView(state) {
   const faqs = [
     {
       q: 'Is BillCraft really free right now?',
-      a: 'Yes! Right now every feature is 100% free — unlimited invoices, quotes, clients, GST reports, UPI QR codes, logo & signature upload, catalog, and recurring retainers with no watermarks.',
+      a: 'Yes! Every feature is currently 100% free — unlimited invoices, quotes, credit/debit notes, delivery challans, inventory tracking, GSTR-1 JSON export, UPI QR codes, Time Tracker, Bank CSV matching, and zero watermarks.',
     },
     {
-      q: 'How does GST (CGST + SGST vs IGST) work?',
-      a: 'Enter your company GSTIN once in our guided setup wizard. When you pick a client, BillCraft compares your state vs the client state and automatically applies CGST + SGST (same state) or IGST (inter-state).',
+      q: 'How does GST (CGST + SGST vs IGST), RCM & TDS work?',
+      a: 'Enter your company GSTIN once (validated with the official Mod-36 checksum). BillCraft automatically applies CGST + SGST or IGST from state codes, supports HSN/SAC, mixed GST slabs, tax-inclusive pricing, Reverse Charge (RCM), and TDS deduction presets (1%, 2%, 5%, 10%).',
     },
     {
-      q: 'Where is my business data stored?',
-      a: 'Your invoices, GSTIN, clients, and reports stay isolated to your own profile in your browser localStorage. Download JSON backups anytime. Owners can also enable free Firebase Auth (AUTH_SETUP.md) for real cloud Google Sign-In.',
+      q: 'Where is my business data stored — can I sync across devices?',
+      a: 'By default, data stays private in your browser localStorage with versioned JSON v2.0 backups (Merge or Overwrite). Signed-in Google / Cloud Email users can also turn on optional Firebase Cloud Firestore sync in Settings to sync across phone and laptop.',
     },
     {
-      q: 'Can I accept UPI payments directly on my invoice?',
-      a: 'Yes. Add your UPI ID during setup and BillCraft renders a real, scannable UPI QR code (GPay, PhonePe, Paytm, BHIM) with the exact balance due straight on the printable A4 PDF.',
+      q: 'Can I accept UPI payments & send payment links?',
+      a: 'Yes. Add your UPI ID to embed a real scannable GPay/PhonePe/Paytm QR directly on PDFs, or share a stateless "?pay=" View & Pay link via WhatsApp/Email with a 1-tap UPI app button.',
     },
     {
-      q: 'Can I file or share my GST summary with my CA?',
-      a: 'Yes — open the GST / Tax Report page to view Monthly, Quarterly, or Financial Year taxable turnover, CGST, SGST, and IGST totals, and export an accountant-ready CSV.',
+      q: 'Does BillCraft support GSTR-1 JSON, thermal receipts & inventory?',
+      a: 'Yes! Export official GSTR-1 JSON (b2b, b2cs, cdnr, hsn) and GSTR-3B prep summaries with purchase ITC, print in A4 Standard, A5 Compact, or 80mm Thermal POS, and auto-deduct product stock with low-stock alerts.',
+    },
+    {
+      q: 'Does BillCraft directly file GST returns or run background cron emails?',
+      a: 'No — BillCraft is a preparation and invoicing platform. You export GSTR-1 JSON/CSV for the GST Offline Tool or your CA, and use 1-click WhatsApp/Email reminders inside the app. Direct IRP/E-Invoice filing requires a licensed GSP backend.',
     },
   ];
 
@@ -8631,19 +8883,19 @@ function renderLandingView(state) {
       <section class="bc-hero">
         <div class="bc-container bc-hero-grid">
           <div class="bc-hero-copy">
-            <div class="bc-hero-pill">${icon('sparkle', 14)} ${APP_CONFIG.freeForNow ? '100% Free · INR & India GST Built In' : 'Built for Indian & Global Freelancers'}</div>
-            <h1 class="bc-hero-title">GST invoices in 60 seconds.<br><span class="bc-accent-text">Get paid faster via UPI.</span></h1>
+            <div class="bc-hero-pill">${icon('sparkle', 14)} ${APP_CONFIG.freeForNow ? '100% Free · GST, Inventory, UPI QR & Cloud Sync Ready' : 'Built for Indian & Global Freelancers'}</div>
+            <h1 class="bc-hero-title">Complete GST billing &amp; business hub.<br><span class="bc-accent-text">Free. Private. Ready in 60s.</span></h1>
             <p class="bc-hero-lead">
-              Create your profile, enter your company & GSTIN once in our guided setup, and generate clean A4 tax invoices with auto CGST/SGST/IGST, scannable UPI QR codes, digital signatures, and 1-click WhatsApp reminders.
+              Create Tax Invoices, Proformas, Quotes, Credit/Debit Notes &amp; Delivery Challans in A4, A5, or 80mm Thermal POS — with auto CGST/SGST/IGST, live stock deduction, GSTR-1 JSON, UPI QR payment links, Time Tracker, and Bank CSV matching.
             </p>
             <div class="bc-hero-ctas">
               <a href="${makeInvoiceHref}" class="bc-btn bc-btn-primary bc-btn-lg">Make Invoice Free ${icon('arrowRight', 16)}</a>
               <a href="${user ? '#/dashboard' : '#/auth?next=/dashboard'}" class="bc-btn bc-btn-secondary bc-btn-lg">${user ? 'Open Dashboard' : 'Sign In / Create Profile'}</a>
             </div>
             <div class="bc-hero-trust">
-              <span>${icon('shield', 15)} Private per-profile storage</span>
-              <span>${icon('tax', 15)} INR & Auto GSTIN check</span>
-              <span>${icon('qr', 15)} Real scannable UPI QR</span>
+              <span>${icon('shield', 15)} Local-first + optional Cloud Sync</span>
+              <span>${icon('tax', 15)} GSTR-1 JSON &amp; Mod-36 GSTIN</span>
+              <span>${icon('qr', 15)} UPI QR &amp; ?pay= links</span>
             </div>
           </div>
 
@@ -8661,7 +8913,7 @@ function renderLandingView(state) {
                 </div>
                 <div class="bc-text-right">
                   <div class="bc-mock-kicker">${heroCurrency === 'INR' ? 'TAX INVOICE' : 'INVOICE'}</div>
-                  <div class="bc-mock-num">INV-2026-042</div>
+                  <div class="bc-mock-num">INV/26-27/042</div>
                 </div>
               </div>
               <div class="bc-mock-meta">
@@ -8696,7 +8948,7 @@ function renderLandingView(state) {
               </div>
               <div class="bc-mock-foot">
                 <span>${icon('qr', 14)} ${heroCurrency === 'INR' ? 'Live UPI QR + Signature' : 'Pay link QR + Signature'}</span>
-                <span class="bc-accent-text">${icon('checkCircle', 14)} Print-Ready A4</span>
+                <span class="bc-accent-text">${icon('checkCircle', 14)} A4 / A5 / 80mm</span>
               </div>
             </div>
           </div>
@@ -8705,50 +8957,50 @@ function renderLandingView(state) {
 
       <section id="how" class="bc-lp-strip">
         <div class="bc-container bc-strip-grid">
-          <div><strong>1. Create Profile</strong><span>Google or Email & Password</span></div>
-          <div><strong>2. Quick GST Setup</strong><span>Company, GSTIN, Bank & UPI QR</span></div>
-          <div><strong>3. Make Invoice</strong><span>Auto CGST/SGST vs IGST & PDF</span></div>
-          <div><strong>4. Get Paid Faster</strong><span>UPI QR & WhatsApp reminders</span></div>
+          <div><strong>1. Create Profile</strong><span>Google or Email &amp; Password</span></div>
+          <div><strong>2. Quick GST Setup</strong><span>Company, GSTIN, Bank &amp; UPI QR</span></div>
+          <div><strong>3. Bill &amp; Track Stock</strong><span>A4/A5/Thermal PDF &amp; FY series</span></div>
+          <div><strong>4. Reconcile &amp; File</strong><span>?pay= links, Bank CSV &amp; GSTR-1</span></div>
         </div>
       </section>
 
       <section id="features" class="bc-lp-section">
         <div class="bc-container">
           <div class="bc-section-head">
-            <span class="bc-eyebrow">Complete Small Business Billing</span>
+            <span class="bc-eyebrow">Complete Small Business Platform</span>
             <h2>Everything you need — zero clutter, zero hidden fees</h2>
-            <p>Built around the real workflow of Indian freelancers, agencies, consultants, and service businesses (with global USD/EUR/GBP support too).</p>
+            <p>Built for Indian freelancers, retail shops, agencies, consultants, and distributors — with multi-currency INR, USD, EUR, GBP, AUD &amp; CAD support.</p>
           </div>
           <div class="bc-feature-grid">
             <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('wand', 20)}</div>
-              <h3>5-Step Guided Setup</h3>
-              <p>We ask for your company info, GSTIN (auto-validated!), bank & UPI ID, logo, and signature once — then every invoice fills itself.</p>
+              <div class="bc-feat-icon">${icon('fileText', 20)}</div>
+              <h3>6 Document Types &amp; 3 Print Sizes</h3>
+              <p>Tax Invoice, Proforma, Quote, Credit Note, Debit Note &amp; Delivery Challan with FY numbering (<code>INV/26-27/001</code>), 6 templates, A4, A5 Compact &amp; 80mm Thermal POS.</p>
             </div>
             <div class="bc-feature-card">
               <div class="bc-feat-icon">${icon('tax', 20)}</div>
-              <h3>Smart India GST Engine</h3>
-              <p>Auto-detects CGST + SGST vs IGST from state codes, validates 15-digit GSTIN checksums, handles HSN/SAC codes and mixed GST slabs.</p>
+              <h3>Smart GST, RCM, TDS &amp; GSTR-1 JSON</h3>
+              <p>Mod-36 GSTIN check, auto CGST/SGST vs IGST, mixed slabs, tax-inclusive pricing, Reverse Charge, TDS splits, GSTR-1 JSON (<code>b2b</code>, <code>b2cs</code>, <code>cdnr</code>, <code>hsn</code>) &amp; GSTR-3B prep.</p>
+            </div>
+            <div class="bc-feature-card">
+              <div class="bc-feat-icon">${icon('box', 20)}</div>
+              <h3>Live Inventory &amp; Suppliers (ITC)</h3>
+              <p>Separate products vs services, auto-decrement stock on new invoices, low-stock alerts, movement history, bulk CSV import, and purchase bills feeding ITC.</p>
             </div>
             <div class="bc-feature-card">
               <div class="bc-feat-icon">${icon('qr', 20)}</div>
-              <h3>Live UPI QR & Signature</h3>
-              <p>Embeds a real scannable GPay/PhonePe/Paytm QR with the exact balance due plus your uploaded or typed Authorized Signatory signature.</p>
+              <h3>UPI QR, ?pay= Links &amp; Bank CSV Match</h3>
+              <p>Embed scannable GPay/PhonePe QR codes, share zero-server View &amp; Pay links on WhatsApp, and upload bank statement CSVs to auto-match deposits to open invoices.</p>
             </div>
             <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('catalog', 20)}</div>
-              <h3>Catalog & 1-Click Quotes</h3>
-              <p>Save frequent services with HSN/SAC & GST rates to insert in 1 click. Convert approved quotes to numbered tax invoices instantly.</p>
+              <div class="bc-feat-icon">${icon('clock', 20)}</div>
+              <h3>Project Time Tracker &amp; Retainers</h3>
+              <p>Persistent live Start/Stop timer and billable hours log — convert unbilled work straight into a GST invoice in 1 click, plus recurring retainer automation.</p>
             </div>
             <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('statement', 20)}</div>
-              <h3>GST Report & Statements</h3>
-              <p>Financial-year & quarterly GSTR-1-style tax register CSV plus printable Client Account Statements ready for your CA.</p>
-            </div>
-            <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('message', 20)}</div>
-              <h3>WhatsApp & Email Reminders</h3>
-              <p>Pre-written Polite, Overdue, and Final Notice reminders with exact pending balance and UPI ID — launch in WhatsApp or Email in 1 click.</p>
+              <div class="bc-feat-icon">${icon('database', 20)}</div>
+              <h3>Local AI, Multi-Business &amp; Cloud Sync</h3>
+              <p>Deterministic private AI Assistant, P&amp;L/Aging/Forecast reports, isolated multi-business switcher, JSON v2.0 backups, and optional Firebase Firestore cross-device sync.</p>
             </div>
           </div>
         </div>
@@ -9027,12 +9279,16 @@ Object.defineProperty(__exp, "openUpgradeModal", { get: () => openUpgradeModal, 
 
   };
   __mods["src/views/payments.js"] = function(__exp, __req) {
-const { exportPaymentsCsv } = __req("src/lib/exports.js");
-const { esc, formatDate, formatMoney, getEffectiveStatus, round2 } = __req("src/lib/format.js");
+const { getSampleBankStatementCsv, matchDepositsToInvoices, parseBankStatementCsv } = __req("src/lib/bank_match.js");
+const { downloadFile, exportPaymentsCsv } = __req("src/lib/exports.js");
+const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, round2, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
-const { getClientById } = __req("src/lib/store.js");
+const { getClientById, logAudit } = __req("src/lib/store.js");
+let activeTab = 'ledger'; // 'ledger' | 'reconcile'
 let searchQuery = '';
 let methodFilter = 'all';
+let reconRows = [];
+let reconError = '';
 
 function renderPaymentsView(state) {
   const cur = state.business.defaultCurrency || 'INR';
@@ -9070,12 +9326,14 @@ function renderPaymentsView(state) {
     return true;
   });
 
+  const matchedCount = reconRows.filter((r) => r.match && !r.applied && !r.ignored).length;
+
   return `
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
-          <h1 class="bc-page-title">Payments & TDS Ledger</h1>
-          <p class="bc-page-sub">Track partial payments, UPI/NEFT references, Net Cash Received vs TDS Receivable & printable payment receipts.</p>
+          <h1 class="bc-page-title">Payments, TDS & Bank Match</h1>
+          <p class="bc-page-sub">Track partial payments, Net Cash vs TDS Receivable, print receipts, or auto-match Bank Statement CSV deposits to open invoices.</p>
         </div>
         <div class="bc-head-actions">
           <button type="button" class="bc-btn bc-btn-secondary" data-action="export-payments-csv">${icon('download', 15)} Export CSV</button>
@@ -9101,65 +9359,126 @@ function renderPaymentsView(state) {
         </div>
       </div>
 
-      <div class="bc-card">
-        <div class="bc-toolbar">
-          <div class="bc-filter-pills">
-            ${[
-              ['all', 'All Methods'],
-              ['upi', 'UPI'],
-              ['bank', 'NEFT/Bank'],
-              ['cash', 'Cash'],
-              ['cheque', 'Cheque'],
-              ['card', 'Card'],
-            ]
-              .map(([k, lbl]) => `<button type="button" class="bc-pill ${methodFilter === k ? 'active' : ''}" data-pay-filter="${k}">${lbl}</button>`)
-              .join('')}
-          </div>
-          <div class="bc-search-box">
-            ${icon('search', 15)}
-            <input type="search" id="pay-search" placeholder="Search invoice #, client, UTR..." value="${esc(searchQuery)}" />
-          </div>
-        </div>
-
-        ${
-          filtered.length
-            ? `<div class="bc-table-wrap">
-                <table class="bc-table">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Invoice #</th>
-                      <th>Client</th>
-                      <th>Method</th>
-                      <th>UTR / Ref</th>
-                      <th class="bc-num">Net Cash</th>
-                      <th class="bc-num">TDS</th>
-                      <th class="bc-num">Gross</th>
-                      <th class="bc-right">Receipt</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${filtered
-                      .map(
-                        (r, i) => `<tr>
-                          <td>${esc(formatDate(r.date))}</td>
-                          <td><a href="#/builder?id=${encodeURIComponent(r.docId)}" class="bc-row-link">${esc(r.docNumber)}</a></td>
-                          <td>${esc(r.clientName)}</td>
-                          <td><span class="bc-type-tag">${esc(r.method)}</span></td>
-                          <td class="bc-text-xs">${esc(r.note || '—')}</td>
-                          <td class="bc-num bc-kpi-pos"><strong>${esc(formatMoney(r.amount, r.currency))}</strong></td>
-                          <td class="bc-num bc-text-xs">${r.tdsAmount > 0 ? esc(formatMoney(r.tdsAmount, r.currency)) : '—'}</td>
-                          <td class="bc-num"><strong>${esc(formatMoney(r.amount + r.tdsAmount, r.currency))}</strong></td>
-                          <td class="bc-right"><button type="button" class="bc-icon-btn" title="Print Receipt" data-action="pay-receipt" data-idx="${i}">${icon('printer', 14)}</button></td>
-                        </tr>`,
-                      )
-                      .join('')}
-                  </tbody>
-                </table>
-              </div>`
-            : `<div class="bc-empty"><p>No payments logged yet. Open any invoice to record partial payments or TDS deductions.</p></div>`
-        }
+      <div class="bc-tabs-row">
+        <button type="button" class="bc-tab-btn ${activeTab === 'ledger' ? 'active' : ''}" data-pay-tab="ledger">Payments & TDS Ledger (${rows.length})</button>
+        <button type="button" class="bc-tab-btn ${activeTab === 'reconcile' ? 'active' : ''}" data-pay-tab="reconcile">${icon('checkCircle', 14)} Bank CSV Reconciliation${matchedCount ? ` (${matchedCount})` : ''}</button>
       </div>
+
+      ${
+        activeTab === 'reconcile'
+          ? `<div class="bc-card bc-form-stack">
+              <div class="bc-card-head" style="flex-wrap:wrap;gap:10px;">
+                <div>
+                  <h3 style="margin:0;">Bank Statement CSV Auto-Reconciliation</h3>
+                  <p class="bc-text-xs bc-text-muted" style="margin:4px 0 0;">Upload HDFC, ICICI, SBI, Axis, Kotak, or any bank CSV locally in your browser. Deposits are matched against open invoices — nothing is marked Paid without your confirmation.</p>
+                </div>
+                <div class="bc-inline-group" style="flex-wrap:wrap;">
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="bank-sample-csv">${icon('download', 14)} Sample CSV</button>
+                  <label class="bc-btn bc-btn-primary bc-btn-sm">${icon('upload', 14)} Upload Bank CSV<input type="file" id="bank-csv-file" accept=".csv,text/csv" hidden /></label>
+                </div>
+              </div>
+              ${reconError ? `<div class="bc-banner-warn">${esc(reconError)}</div>` : ''}
+              ${
+                reconRows.length
+                  ? `<div class="bc-table-wrap">
+                      <table class="bc-table">
+                        <thead><tr><th>Date</th><th>Description / UTR</th><th class="bc-num">Credit</th><th>Suggested Invoice Match</th><th class="bc-right">Action</th></tr></thead>
+                        <tbody>
+                          ${reconRows
+                            .map((r, i) => `
+                              <tr class="${r.applied ? 'bc-row-applied' : r.ignored ? 'bc-row-ignored' : ''}">
+                                <td>${esc(formatDate(r.date))}</td>
+                                <td><strong>${esc(r.description || 'Deposit')}</strong>${r.ref ? `<div class="bc-text-xs bc-text-muted">Ref: ${esc(r.ref)}</div>` : ''}</td>
+                                <td class="bc-num bc-kpi-pos"><strong>${esc(formatMoney(r.amount, cur))}</strong></td>
+                                <td>
+                                  ${
+                                    r.match
+                                      ? `<a href="#/builder?id=${encodeURIComponent(r.match.docId)}" class="bc-row-link">${esc(r.match.docNumber)}</a>
+                                         <div class="bc-text-xs bc-text-muted">${esc(r.match.clientName)} · Due ${esc(formatMoney(r.match.balanceDue, r.match.currency))}</div>
+                                         <span class="bc-badge ${r.match.confidence === 'high' ? 'bc-badge-paid' : 'bc-badge-partial'}">${esc(r.match.reasons.join(' · '))}</span>`
+                                      : `<span class="bc-text-xs bc-text-muted">No automatic match found</span>`
+                                  }
+                                </td>
+                                <td class="bc-right">
+                                  ${
+                                    r.applied
+                                      ? `<span class="bc-badge bc-badge-paid">Recorded</span>`
+                                      : r.ignored
+                                        ? `<span class="bc-badge bc-badge-neutral">Ignored</span>`
+                                        : `<div class="bc-row-actions">
+                                            ${r.match ? `<button type="button" class="bc-btn bc-btn-primary bc-btn-sm" data-recon-apply="${i}">Record Match</button>` : ''}
+                                            <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" data-recon-ignore="${i}">Ignore</button>
+                                          </div>`
+                                  }
+                                </td>
+                              </tr>`)
+                            .join('')}
+                        </tbody>
+                      </table>
+                    </div>`
+                  : `<div class="bc-empty"><p>Upload your bank statement CSV above — parsed 100% locally in your browser (zero server upload).</p></div>`
+              }
+            </div>`
+          : `<div class="bc-card">
+              <div class="bc-toolbar">
+                <div class="bc-filter-pills">
+                  ${[
+                    ['all', 'All Methods'],
+                    ['upi', 'UPI'],
+                    ['bank', 'NEFT/Bank'],
+                    ['cash', 'Cash'],
+                    ['cheque', 'Cheque'],
+                    ['card', 'Card'],
+                  ]
+                    .map(([k, lbl]) => `<button type="button" class="bc-pill ${methodFilter === k ? 'active' : ''}" data-pay-filter="${k}">${lbl}</button>`)
+                    .join('')}
+                </div>
+                <div class="bc-search-box">
+                  ${icon('search', 15)}
+                  <input type="search" id="pay-search" placeholder="Search invoice #, client, UTR..." value="${esc(searchQuery)}" />
+                </div>
+              </div>
+
+              ${
+                filtered.length
+                  ? `<div class="bc-table-wrap">
+                      <table class="bc-table">
+                        <thead>
+                          <tr>
+                            <th>Date</th>
+                            <th>Invoice #</th>
+                            <th>Client</th>
+                            <th>Method</th>
+                            <th>UTR / Ref</th>
+                            <th class="bc-num">Net Cash</th>
+                            <th class="bc-num">TDS</th>
+                            <th class="bc-num">Gross</th>
+                            <th class="bc-right">Receipt</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${filtered
+                            .map(
+                              (r, i) => `<tr>
+                                <td>${esc(formatDate(r.date))}</td>
+                                <td><a href="#/builder?id=${encodeURIComponent(r.docId)}" class="bc-row-link">${esc(r.docNumber)}</a></td>
+                                <td>${esc(r.clientName)}</td>
+                                <td><span class="bc-type-tag">${esc(r.method)}</span></td>
+                                <td class="bc-text-xs">${esc(r.note || '—')}</td>
+                                <td class="bc-num bc-kpi-pos"><strong>${esc(formatMoney(r.amount, r.currency))}</strong></td>
+                                <td class="bc-num bc-text-xs">${r.tdsAmount > 0 ? esc(formatMoney(r.tdsAmount, r.currency)) : '—'}</td>
+                                <td class="bc-num"><strong>${esc(formatMoney(r.amount + r.tdsAmount, r.currency))}</strong></td>
+                                <td class="bc-right"><button type="button" class="bc-icon-btn" title="Print Receipt" data-action="pay-receipt" data-idx="${i}">${icon('printer', 14)}</button></td>
+                              </tr>`,
+                            )
+                            .join('')}
+                        </tbody>
+                      </table>
+                    </div>`
+                  : `<div class="bc-empty"><p>No payments logged yet. Open any invoice to record partial payments or upload a Bank Statement CSV.</p></div>`
+              }
+            </div>`
+      }
     </div>
   `;
 }
@@ -9214,6 +9533,12 @@ function openReceiptModal(row, business) {
 }
 
 function bindPaymentsEvents(root, ctx) {
+  root.querySelectorAll('[data-pay-tab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.payTab;
+      ctx.rerender();
+    }),
+  );
   root.querySelectorAll('[data-pay-filter]').forEach((b) =>
     b.addEventListener('click', () => {
       methodFilter = b.dataset.payFilter;
@@ -9234,6 +9559,59 @@ function bindPaymentsEvents(root, ctx) {
     exportPaymentsCsv(ctx.getState().documents);
     ctx.toast('Exported payments & TDS CSV.', 'success');
   });
+
+  root.querySelector('#bank-sample-csv')?.addEventListener('click', () => {
+    downloadFile('billcraft-sample-bank-statement.csv', getSampleBankStatementCsv(), 'text/csv;charset=utf-8');
+  });
+
+  root.querySelector('#bank-csv-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    reconError = '';
+    const parsed = parseBankStatementCsv(await file.text());
+    if (!parsed.ok) {
+      reconRows = [];
+      reconError = parsed.error;
+    } else {
+      const s = ctx.getState();
+      reconRows = matchDepositsToInvoices(parsed.transactions, s.documents, s.clients);
+    }
+    ctx.rerender();
+  });
+
+  root.querySelectorAll('[data-recon-apply]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = reconRows[Number(btn.dataset.reconApply)];
+      if (!r?.match || r.applied) return;
+      ctx.updateState((s) => {
+        const target = s.documents.find((d) => d.id === r.match.docId);
+        if (!target) return;
+        target.payments = target.payments || [];
+        target.payments.push({
+          id: uid('pay'),
+          date: r.date || todayIso(),
+          amount: r.amount,
+          tdsAmount: 0,
+          method: 'Bank / UPI (CSV Match)',
+          note: r.ref || r.description.slice(0, 40),
+        });
+        const nt = computeDocumentTotals(target);
+        target.status = nt.balanceDue <= 0.005 ? 'paid' : 'partial';
+        logAudit('Bank CSV Match', `${target.number}: ${formatMoney(r.amount, target.currency)}`);
+      });
+      r.applied = true;
+      ctx.toast(`Matched ${formatMoney(r.amount, r.match.currency)} to ${r.match.docNumber}!`, 'success');
+    });
+  });
+
+  root.querySelectorAll('[data-recon-ignore]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = reconRows[Number(btn.dataset.reconIgnore)];
+      if (r) r.ignored = true;
+      ctx.rerender();
+    });
+  });
+
   root.querySelectorAll('[data-action="pay-receipt"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const s = ctx.getState();
@@ -9271,6 +9649,201 @@ function bindPaymentsEvents(root, ctx) {
 
 Object.defineProperty(__exp, "renderPaymentsView", { get: () => renderPaymentsView, enumerable: true });
 Object.defineProperty(__exp, "bindPaymentsEvents", { get: () => bindPaymentsEvents, enumerable: true });
+
+  };
+  __mods["src/lib/bank_match.js"] = function(__exp, __req) {
+const { buildCsv, computeDocumentTotals, getEffectiveStatus, parseCsv, round2, todayIso } = __req("src/lib/format.js");
+/**
+ * Pure client-side Bank Statement CSV parser & smart deposit-to-invoice matcher.
+ * Supports HDFC, ICICI, SBI, Axis, Kotak, and generic bank exports (zero backend).
+ * Never marks any invoice Paid automatically — user reviews and confirms every match.
+ */
+
+function getSampleBankStatementCsv() {
+  return buildCsv(
+    ['Date', 'Description', 'Ref / UTR', 'Debit', 'Credit'],
+    [
+      [todayIso(), 'UPI/CR/432198765432/KIRAN GROWTH INV-2026-002', 'UTR432198765432', '', '59000.00'],
+      [todayIso(), 'NEFT CR-HDFC0001234-AWS HOSTING REFUND', 'NEFT99881122', '', '2450.00'],
+      [todayIso(), 'UPI/DR/FIGMA SUBSCRIPTION', 'DR882100', '1200.00', ''],
+    ],
+  );
+}
+
+function norm(s) {
+  return String(s || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function findCol(headers, aliases) {
+  const n = headers.map(norm);
+  for (const a of aliases) {
+    const idx = n.indexOf(norm(a));
+    if (idx >= 0) return idx;
+  }
+  for (const a of aliases) {
+    const target = norm(a);
+    const idx = n.findIndex((h) => h.includes(target));
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
+function parseAmount(raw) {
+  const clean = String(raw || '')
+    .replace(/[₹$€£,\s]/g, '')
+    .trim();
+  if (!clean) return 0;
+  const num = Number(clean);
+  return Number.isFinite(num) ? round2(Math.abs(num)) : 0;
+}
+
+function normalizeBankDate(raw) {
+  const s = String(raw || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/);
+  if (m) {
+    const dd = m[1].padStart(2, '0');
+    const mm = m[2].padStart(2, '0');
+    const yyyy = m[3].length === 2 ? `20${m[3]}` : m[3];
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return todayIso();
+}
+
+function parseBankStatementCsv(csvText) {
+  const rows = parseCsv(csvText);
+  if (rows.length < 2) {
+    return { ok: false, error: 'CSV must include a header row and at least one transaction row.', transactions: [] };
+  }
+  // Find actual header line (some Indian bank CSVs prepend 1-2 account metadata lines)
+  let headerIdx = 0;
+  for (let i = 0; i < Math.min(rows.length, 6); i++) {
+    const joined = rows[i].map(norm).join(' ');
+    if (joined.includes('date') && (joined.includes('credit') || joined.includes('deposit') || joined.includes('amount') || joined.includes('narration') || joined.includes('desc'))) {
+      headerIdx = i;
+      break;
+    }
+  }
+
+  const headers = rows[headerIdx];
+  const iDate = findCol(headers, ['date', 'txndate', 'valuedate', 'transactiondate']);
+  const iDesc = findCol(headers, ['description', 'narration', 'particulars', 'remarks', 'details']);
+  const iRef = findCol(headers, ['refutr', 'utr', 'refno', 'chqrefno', 'reference', 'cheque']);
+  const iCredit = findCol(headers, ['credit', 'deposit', 'depositamt', 'cramt', 'creditamount']);
+  const iDebit = findCol(headers, ['debit', 'withdrawal', 'withdrawalamt', 'dramt', 'debitamount']);
+  const iAmount = findCol(headers, ['amount', 'txnamount']);
+  const iType = findCol(headers, ['type', 'drcr', 'crdr']);
+
+  if (iCredit < 0 && iAmount < 0) {
+    return { ok: false, error: 'Could not detect Credit / Deposit or Amount column in CSV header.', transactions: [] };
+  }
+
+  const transactions = [];
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const line = rows[r];
+    let credit = 0;
+    if (iCredit >= 0) {
+      credit = parseAmount(line[iCredit]);
+    } else if (iAmount >= 0) {
+      const amtRaw = String(line[iAmount] || '').trim();
+      const typeRaw = iType >= 0 ? String(line[iType] || '').toUpperCase() : '';
+      if (typeRaw.includes('CR') || (!typeRaw && !amtRaw.startsWith('-'))) {
+        credit = parseAmount(amtRaw);
+      }
+    }
+    const debit = iDebit >= 0 ? parseAmount(line[iDebit]) : 0;
+    if (credit <= 0 || debit > credit) continue;
+
+    transactions.push({
+      id: `btxn_${r}`,
+      date: iDate >= 0 ? normalizeBankDate(line[iDate]) : todayIso(),
+      description: iDesc >= 0 ? String(line[iDesc] || '').trim() : '',
+      ref: iRef >= 0 ? String(line[iRef] || '').trim() : '',
+      amount: credit,
+    });
+  }
+
+  return { ok: true, transactions };
+}
+
+/**
+ * Matches bank credit transactions against open (non-void, non-paid) invoices.
+ * Returns each transaction annotated with ranked match candidate + confidence reason.
+ */
+function matchDepositsToInvoices(transactions, documents = [], clients = []) {
+  const clientMap = new Map(clients.map((c) => [c.id, c]));
+  const openInvoices = (documents || [])
+    .filter((d) => ['invoice', 'debit_note'].includes(d.type))
+    .map((d) => ({ doc: d, totals: computeDocumentTotals(d), status: getEffectiveStatus(d), client: clientMap.get(d.clientId) || d.clientSnapshot }))
+    .filter((x) => !['void', 'paid'].includes(x.status) && x.totals.balanceDue > 0.01);
+
+  return transactions.map((txn) => {
+    const descNorm = norm(txn.description + ' ' + txn.ref);
+    let best = null;
+    let bestScore = 0;
+    const reasons = [];
+
+    for (const inv of openInvoices) {
+      let score = 0;
+      const rList = [];
+      const invNumNorm = norm(inv.doc.number);
+      const clientNameNorm = norm(inv.client?.name || '');
+
+      if (invNumNorm && invNumNorm.length >= 4 && descNorm.includes(invNumNorm)) {
+        score += 60;
+        rList.push('Invoice # matched');
+      }
+      if (Math.abs(txn.amount - inv.totals.balanceDue) <= 1.0) {
+        score += 45;
+        rList.push('Exact balance due');
+      } else if (Math.abs(txn.amount - inv.totals.total) <= 1.0) {
+        score += 30;
+        rList.push('Exact invoice total');
+      }
+      if (clientNameNorm && clientNameNorm.length >= 4) {
+        const firstWord = norm((inv.client?.name || '').split(/\s+/)[0]);
+        if (descNorm.includes(clientNameNorm)) {
+          score += 25;
+          rList.push('Client name matched');
+        } else if (firstWord.length >= 4 && descNorm.includes(firstWord)) {
+          score += 12;
+          rList.push('Client keyword matched');
+        }
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = inv;
+        reasons.length = 0;
+        reasons.push(...rList);
+      }
+    }
+
+    const confidence = bestScore >= 60 ? 'high' : bestScore >= 40 ? 'medium' : 'none';
+    return {
+      ...txn,
+      match: best && confidence !== 'none'
+        ? {
+            docId: best.doc.id,
+            docNumber: best.doc.number,
+            clientName: best.client?.name || '—',
+            balanceDue: best.totals.balanceDue,
+            currency: best.doc.currency || 'INR',
+            confidence,
+            score: bestScore,
+            reasons,
+          }
+        : null,
+    };
+  });
+}
+
+Object.defineProperty(__exp, "getSampleBankStatementCsv", { get: () => getSampleBankStatementCsv, enumerable: true });
+Object.defineProperty(__exp, "parseBankStatementCsv", { get: () => parseBankStatementCsv, enumerable: true });
+Object.defineProperty(__exp, "matchDepositsToInvoices", { get: () => matchDepositsToInvoices, enumerable: true });
 
   };
   __mods["src/views/pay_view.js"] = function(__exp, __req) {
@@ -9744,6 +10317,7 @@ const { esc, formatDate, safeUrl } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, validateGstin } = __req("src/lib/india.js");
 const { clearAllData, createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, importJsonBackup, listBusinesses, loadSampleData, logAudit, parseBackupJson, switchBusinessWorkspace } = __req("src/lib/store.js");
+const { canUseCloudSync, FIRESTORE_RULES_SNIPPET, getSyncStatus, isAutoSyncEnabled, pullWorkspaceFromCloud, pushWorkspaceToCloud, setAutoSyncEnabled, syncWorkspaceSmart } = __req("src/lib/cloud_sync.js");
 const { INVOICE_TEMPLATES, PRINT_FORMATS } = __req("src/lib/templates.js");
 const { resetWizard } = __req("src/views/wizard.js");
 function renderSettingsView(state) {
@@ -9965,6 +10539,28 @@ function renderSettingsView(state) {
                 : ''
             }
             <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" id="settings-signout-btn">${icon('logout', 15)} Sign Out / Switch Account</button>
+          </div>
+
+          <div class="bc-card bc-form-stack">
+            <h3>${icon('database', 17)} Cloud Sync (Firebase Firestore)</h3>
+            ${
+              canUseCloudSync()
+                ? `<div class="bc-plan-pill-box">
+                    <span>Status:</span>
+                    <span class="bc-badge ${getSyncStatus().state === 'synced' ? 'bc-badge-paid' : getSyncStatus().state === 'error' ? 'bc-badge-overdue' : 'bc-badge-neutral'}">${esc(getSyncStatus().message)}</span>
+                  </div>
+                  <p class="bc-text-xs bc-text-muted" style="margin:0;">Last cloud sync: <strong>${state.lastCloudSyncAt ? esc(state.lastCloudSyncAt.slice(0, 16).replace('T', ' ')) : 'Not synced yet'}</strong>. Syncs your active business privately under <code>users/{uid}/workspaces</code> (see <code>CLOUD_SYNC_SETUP.md</code>).</p>
+                  <label class="bc-check"><input type="checkbox" id="cloud-autosync-toggle" ${isAutoSyncEnabled() ? 'checked' : ''} /><span>Auto-sync changes across devices</span></label>
+                  <div class="bc-btn-stack">
+                    <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="cloud-sync-smart">${icon('repeat', 14)} Sync Now (Smart Push / Pull)</button>
+                    <div class="bc-inline-group">
+                      <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" style="flex:1;" id="cloud-push-btn">${icon('upload', 13)} Push → Cloud</button>
+                      <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" style="flex:1;" id="cloud-pull-btn">${icon('download', 13)} Pull ← Cloud</button>
+                    </div>
+                    <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm bc-btn-block" id="cloud-copy-rules">${icon('copy', 13)} Copy Firestore Security Rules</button>
+                  </div>`
+                : `<p class="bc-text-xs bc-text-muted" style="margin:0;">Sign in with <strong>Google</strong> or <strong>Cloud Email/Password</strong> to enable free cross-device sync via Firebase Cloud Firestore (see <code>CLOUD_SYNC_SETUP.md</code>). Your data remains safely stored locally.</p>`
+            }
           </div>
 
           <div class="bc-card bc-form-stack">
@@ -10224,6 +10820,48 @@ function bindSettingsEvents(root, ctx) {
       loadSampleData(getCurrentUser());
       ctx.toast('Sample data loaded.', 'success');
     });
+  });
+
+  root.querySelector('#cloud-autosync-toggle')?.addEventListener('change', (e) => {
+    setAutoSyncEnabled(e.target.checked);
+    ctx.toast(e.target.checked ? 'Auto-sync enabled.' : 'Auto-sync paused (local only).', 'info');
+    ctx.rerender();
+  });
+
+  root.querySelector('#cloud-sync-smart')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await syncWorkspaceSmart();
+    btn.disabled = false;
+    ctx.toast(res.message, res.ok ? 'success' : 'warning');
+    ctx.rerender();
+  });
+
+  root.querySelector('#cloud-push-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await pushWorkspaceToCloud();
+    btn.disabled = false;
+    ctx.toast(res.message, res.ok ? 'success' : 'warning');
+    ctx.rerender();
+  });
+
+  root.querySelector('#cloud-pull-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await pullWorkspaceFromCloud();
+    btn.disabled = false;
+    ctx.toast(res.message, res.ok ? 'success' : 'warning');
+    ctx.rerender();
+  });
+
+  root.querySelector('#cloud-copy-rules')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(FIRESTORE_RULES_SNIPPET);
+      ctx.toast('Firestore security rules copied!', 'success');
+    } catch {
+      ctx.toast('Copy rules from CLOUD_SYNC_SETUP.md.', 'info');
+    }
   });
 
   root.querySelector('[data-action="clear-all"]')?.addEventListener('click', () => {
@@ -11156,6 +11794,328 @@ function bindSuppliersEvents(root, ctx) {
 
 Object.defineProperty(__exp, "renderSuppliersView", { get: () => renderSuppliersView, enumerable: true });
 Object.defineProperty(__exp, "bindSuppliersEvents", { get: () => bindSuppliersEvents, enumerable: true });
+
+  };
+  __mods["src/views/time_tracker.js"] = function(__exp, __req) {
+const { addDaysIso, esc, formatDate, formatMoney, round2, todayIso, uid } = __req("src/lib/format.js");
+const { icon } = __req("src/lib/icons.js");
+const { resolveGstMode } = __req("src/lib/india.js");
+const { bumpSequence, generateNextNumber, getClientById, logAudit } = __req("src/lib/store.js");
+let filterStatus = 'unbilled'; // 'unbilled' | 'billed' | 'all'
+let tickerId = null;
+
+function formatElapsed(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
+function stopTicker() {
+  if (tickerId) {
+    clearInterval(tickerId);
+    tickerId = null;
+  }
+}
+
+function renderTimeTrackerView(state) {
+  const cur = state.business.defaultCurrency || 'INR';
+  const entries = state.timeEntries || [];
+  const timer = state.activeTimer || null;
+
+  const unbilled = entries.filter((e) => !e.billedDocId);
+  const billed = entries.filter((e) => Boolean(e.billedDocId));
+  const unbilledHours = round2(unbilled.reduce((s, e) => s + Number(e.hours || 0), 0));
+  const unbilledAmount = round2(unbilled.reduce((s, e) => s + Number(e.hours || 0) * Number(e.rate || 0), 0));
+  const billedHours = round2(billed.reduce((s, e) => s + Number(e.hours || 0), 0));
+
+  const visible = (filterStatus === 'unbilled' ? unbilled : filterStatus === 'billed' ? billed : entries)
+    .slice()
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const elapsedMs = timer?.startedAt ? Date.now() - timer.startedAt : 0;
+
+  return `
+    <div class="bc-page">
+      <div class="bc-page-head">
+        <div>
+          <h1 class="bc-page-title">Project Time Tracker</h1>
+          <p class="bc-page-sub">Track billable hours with a live timer (survives page refreshes) and convert unbilled entries into a GST invoice in 1 click.</p>
+        </div>
+        <div class="bc-head-actions">
+          ${unbilled.length ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="bill-all-unbilled">${icon('fileText', 15)} Convert Unbilled → Invoice</button>` : ''}
+          <button type="button" class="bc-btn bc-btn-primary" data-action="add-time-manual">${icon('plus', 15)} Log Hours</button>
+        </div>
+      </div>
+
+      <div class="bc-kpi-grid bc-kpi-3">
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Unbilled Hours</div>
+          <div class="bc-kpi-val">${esc(unbilledHours.toFixed(2))} h</div>
+          <div class="bc-kpi-meta">${unbilled.length} open entry(ies)</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Unbilled Value (${esc(cur)})</div>
+          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(unbilledAmount, cur))}</div>
+          <div class="bc-kpi-meta">Ready to convert to invoice</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Billed Hours</div>
+          <div class="bc-kpi-val">${esc(billedHours.toFixed(2))} h</div>
+          <div class="bc-kpi-meta">${billed.length} invoiced entry(ies)</div>
+        </div>
+      </div>
+
+      <div class="bc-card bc-timer-card">
+        <div class="bc-timer-row">
+          <div class="bc-timer-fields">
+            <input type="text" id="tm-task" class="bc-input" placeholder="What are you working on?" value="${esc(timer?.task || '')}" ${timer ? 'disabled' : ''} />
+            <select id="tm-client" class="bc-input" ${timer ? 'disabled' : ''}>
+              <option value="">— Any Client —</option>
+              ${state.clients.map((c) => `<option value="${esc(c.id)}" ${timer?.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            </select>
+            <input type="number" id="tm-rate" step="0.01" min="0" class="bc-input" style="max-width:130px;" placeholder="Rate/hr (${esc(cur)})" value="${esc(timer?.rate ?? 1500)}" ${timer ? 'disabled' : ''} />
+          </div>
+          <div class="bc-timer-ctrl">
+            <span class="bc-timer-display ${timer ? 'running' : ''}" id="tm-clock">${formatElapsed(elapsedMs)}</span>
+            ${
+              timer
+                ? `<button type="button" class="bc-btn bc-btn-danger" id="tm-stop-btn">${icon('ban', 15)} Stop & Save</button>`
+                : `<button type="button" class="bc-btn bc-btn-primary" id="tm-start-btn">${icon('clock', 15)} Start Timer</button>`
+            }
+          </div>
+        </div>
+      </div>
+
+      <div class="bc-card">
+        <div class="bc-toolbar">
+          <div class="bc-filter-pills">
+            ${[
+              ['unbilled', `Unbilled (${unbilled.length})`],
+              ['billed', `Billed (${billed.length})`],
+              ['all', `All (${entries.length})`],
+            ]
+              .map(([k, lbl]) => `<button type="button" class="bc-pill ${filterStatus === k ? 'active' : ''}" data-tm-filter="${k}">${esc(lbl)}</button>`)
+              .join('')}
+          </div>
+        </div>
+        ${
+          visible.length
+            ? `<div class="bc-table-wrap">
+                <table class="bc-table">
+                  <thead><tr><th>Date</th><th>Task / Project</th><th>Client</th><th class="bc-num">Hours</th><th class="bc-num">Rate/hr</th><th class="bc-num">Amount</th><th>Status</th><th class="bc-right">Actions</th></tr></thead>
+                  <tbody>
+                    ${visible
+                      .map((e) => {
+                        const cl = getClientById(e.clientId);
+                        const amt = round2((Number(e.hours) || 0) * (Number(e.rate) || 0));
+                        return `<tr>
+                          <td>${esc(formatDate(e.date))}</td>
+                          <td><strong>${esc(e.task || 'Billable Work')}</strong></td>
+                          <td>${esc(cl?.name || '—')}</td>
+                          <td class="bc-num">${esc(Number(e.hours || 0).toFixed(2))}</td>
+                          <td class="bc-num">${esc(formatMoney(e.rate || 0, e.currency || cur))}</td>
+                          <td class="bc-num"><strong>${esc(formatMoney(amt, e.currency || cur))}</strong></td>
+                          <td>${e.billedDocId ? `<a href="#/builder?id=${encodeURIComponent(e.billedDocId)}" class="bc-badge bc-badge-paid">Billed</a>` : `<span class="bc-badge bc-badge-partial">Unbilled</span>`}</td>
+                          <td class="bc-right">
+                            <div class="bc-row-actions">
+                              ${!e.billedDocId ? `<button type="button" class="bc-icon-btn bc-accent-text" title="Convert to Invoice" data-action="bill-one-time" data-id="${esc(e.id)}">${icon('convert', 14)}</button>` : ''}
+                              <button type="button" class="bc-icon-btn bc-danger-icon" title="Delete" data-action="del-time" data-id="${esc(e.id)}">${icon('trash', 14)}</button>
+                            </div>
+                          </td>
+                        </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+            : `<div class="bc-empty"><p>No time entries yet. Start the live timer above or log hours manually.</p></div>`
+        }
+      </div>
+    </div>`;
+}
+
+function convertEntriesToInvoice(entryIds, ctx) {
+  const s = ctx.getState();
+  const entries = (s.timeEntries || []).filter((e) => entryIds.includes(e.id) && !e.billedDocId);
+  if (!entries.length) {
+    ctx.toast('No unbilled time entries selected.', 'info');
+    return;
+  }
+  const clientId = entries.find((e) => e.clientId)?.clientId || s.clients[0]?.id || '';
+  const client = getClientById(clientId);
+  const b = s.business;
+  const cur = client?.currency || b.defaultCurrency || 'INR';
+  const pos = client?.stateCode || b.stateCode || '';
+  const taxMode = resolveGstMode({ business: b, client, placeOfSupply: pos });
+  const days = Math.max(0, Number(b.defaultTermsDays) || 14);
+  const newId = uid('doc');
+
+  ctx.updateState((st) => {
+    const number = generateNextNumber('invoice');
+    st.documents.unshift({
+      id: newId,
+      type: 'invoice',
+      number,
+      poNumber: '',
+      clientId,
+      placeOfSupply: pos,
+      issueDate: todayIso(),
+      dueDate: addDaysIso(todayIso(), days),
+      status: 'draft',
+      currency: cur,
+      taxMode,
+      taxLabel: b.defaultTaxLabel || 'GST',
+      taxRate: taxMode === 'none' ? 0 : Number(b.defaultTaxRate ?? 18),
+      discountType: 'percent',
+      discountValue: 0,
+      template: b.template || 'studio',
+      printFormat: b.printFormat || 'a4',
+      accentColor: b.accentColor || '#059669',
+      items: entries.map((e) => ({
+        id: uid('it'),
+        description: `${e.task || 'Billable Work'} (${e.date})`,
+        hsn: b.defaultHsn || '998314',
+        qty: round2(Number(e.hours) || 0),
+        rate: round2(Number(e.rate) || 0),
+        discountPct: 0,
+        taxRate: '',
+      })),
+      payments: [],
+      notes: b.defaultNotes || '',
+      terms: `Net ${days} days.`,
+      showUpiQr: Boolean(cur === 'INR' && b.upiId),
+      createdAt: todayIso(),
+    });
+    bumpSequence('invoice');
+    for (const e of st.timeEntries || []) {
+      if (entryIds.includes(e.id)) e.billedDocId = newId;
+    }
+    logAudit('Converted Time to Invoice', `${entries.length} time entry(ies) → ${number}`);
+  });
+  ctx.toast(`Created draft invoice from ${entries.length} time entry(ies)!`, 'success');
+  window.location.hash = `#/builder?id=${encodeURIComponent(newId)}`;
+}
+
+function bindTimeTrackerEvents(root, ctx) {
+  stopTicker();
+  const activeTimer = ctx.getState().activeTimer;
+  if (activeTimer?.startedAt) {
+    tickerId = setInterval(() => {
+      const clock = document.getElementById('tm-clock');
+      if (!clock) {
+        stopTicker();
+        return;
+      }
+      clock.textContent = formatElapsed(Date.now() - activeTimer.startedAt);
+    }, 1000);
+  }
+
+  root.querySelectorAll('[data-tm-filter]').forEach((b) =>
+    b.addEventListener('click', () => {
+      filterStatus = b.dataset.tmFilter;
+      ctx.rerender();
+    }),
+  );
+
+  root.querySelector('#tm-start-btn')?.addEventListener('click', () => {
+    const task = root.querySelector('#tm-task')?.value.trim() || 'Billable Work';
+    const clientId = root.querySelector('#tm-client')?.value || '';
+    const rate = Math.max(0, Number(root.querySelector('#tm-rate')?.value) || 0);
+    ctx.updateState((s) => {
+      s.activeTimer = { startedAt: Date.now(), task, clientId, rate };
+    });
+    ctx.toast('Timer started!', 'success');
+  });
+
+  root.querySelector('#tm-stop-btn')?.addEventListener('click', () => {
+    stopTicker();
+    ctx.updateState((s) => {
+      const t = s.activeTimer;
+      if (!t?.startedAt) return;
+      const hours = Math.max(0.02, round2((Date.now() - t.startedAt) / 3600000));
+      s.timeEntries = s.timeEntries || [];
+      s.timeEntries.unshift({
+        id: uid('tm'),
+        date: todayIso(),
+        task: t.task || 'Billable Work',
+        clientId: t.clientId || '',
+        hours,
+        rate: Number(t.rate) || 0,
+        currency: s.business.defaultCurrency || 'INR',
+        billedDocId: '',
+      });
+      s.activeTimer = null;
+      logAudit('Logged Time', `${t.task}: ${hours}h`);
+    });
+    ctx.toast('Timer stopped and saved!', 'success');
+  });
+
+  root.querySelector('[data-action="add-time-manual"]')?.addEventListener('click', () => {
+    const s = ctx.getState();
+    const cur = s.business.defaultCurrency || 'INR';
+    const host = document.getElementById('modal-host');
+    host.innerHTML = `
+      <div class="bc-modal-backdrop" data-modal-close>
+        <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Log Hours">
+          <div class="bc-modal-head"><h2 class="bc-modal-title">Log Billable Hours</h2><button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button></div>
+          <form class="bc-modal-body bc-form-stack" id="tm-manual-form">
+            <label class="bc-field"><span>Task / Project *</span><input type="text" name="task" class="bc-input" required placeholder="e.g. API Integration" /></label>
+            <label class="bc-field"><span>Client</span><select name="clientId" class="bc-input"><option value="">— Any Client —</option>${s.clients.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
+            <div class="bc-field-row">
+              <label class="bc-field"><span>Date</span><input type="date" name="date" class="bc-input" value="${todayIso()}" required /></label>
+              <label class="bc-field"><span>Hours *</span><input type="number" step="0.01" min="0.01" name="hours" class="bc-input" value="1" required /></label>
+              <label class="bc-field"><span>Rate/hr (${esc(cur)})</span><input type="number" step="0.01" min="0" name="rate" class="bc-input" value="1500" required /></label>
+            </div>
+            <div class="bc-modal-foot"><button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button><button type="submit" class="bc-btn bc-btn-primary">Save Entry</button></div>
+          </form>
+        </div>
+      </div>`;
+    host.querySelectorAll('[data-modal-close]').forEach((el) => el.addEventListener('click', (e) => { if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = ''; }));
+    host.querySelector('#tm-manual-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      ctx.updateState((st) => {
+        st.timeEntries = st.timeEntries || [];
+        st.timeEntries.unshift({
+          id: uid('tm'),
+          date: f.date.value || todayIso(),
+          task: f.task.value.trim(),
+          clientId: f.clientId.value,
+          hours: round2(Number(f.hours.value) || 0),
+          rate: round2(Number(f.rate.value) || 0),
+          currency: cur,
+          billedDocId: '',
+        });
+        logAudit('Logged Time', `${f.task.value.trim()}: ${f.hours.value}h`);
+      });
+      host.innerHTML = '';
+      ctx.toast('Hours logged.', 'success');
+    });
+  });
+
+  root.querySelector('[data-action="bill-all-unbilled"]')?.addEventListener('click', () => {
+    const ids = (ctx.getState().timeEntries || []).filter((e) => !e.billedDocId).map((e) => e.id);
+    convertEntriesToInvoice(ids, ctx);
+  });
+
+  root.querySelectorAll('[data-action="bill-one-time"]').forEach((b) =>
+    b.addEventListener('click', () => convertEntriesToInvoice([b.dataset.id], ctx)),
+  );
+
+  root.querySelectorAll('[data-action="del-time"]').forEach((b) =>
+    b.addEventListener('click', () => {
+      ctx.updateState((s) => {
+        s.timeEntries = (s.timeEntries || []).filter((e) => e.id !== b.dataset.id);
+      });
+      ctx.toast('Time entry deleted.', 'info');
+    }),
+  );
+}
+
+Object.defineProperty(__exp, "renderTimeTrackerView", { get: () => renderTimeTrackerView, enumerable: true });
+Object.defineProperty(__exp, "bindTimeTrackerEvents", { get: () => bindTimeTrackerEvents, enumerable: true });
 
   };
   __req("src/main.js");

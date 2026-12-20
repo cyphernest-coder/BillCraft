@@ -26,23 +26,27 @@ export function renderLandingView(state) {
   const faqs = [
     {
       q: 'Is BillCraft really free right now?',
-      a: 'Yes! Right now every feature is 100% free — unlimited invoices, quotes, clients, GST reports, UPI QR codes, logo & signature upload, catalog, and recurring retainers with no watermarks.',
+      a: 'Yes! Every feature is currently 100% free — unlimited invoices, quotes, credit/debit notes, delivery challans, inventory tracking, GSTR-1 JSON export, UPI QR codes, Time Tracker, Bank CSV matching, and zero watermarks.',
     },
     {
-      q: 'How does GST (CGST + SGST vs IGST) work?',
-      a: 'Enter your company GSTIN once in our guided setup wizard. When you pick a client, BillCraft compares your state vs the client state and automatically applies CGST + SGST (same state) or IGST (inter-state).',
+      q: 'How does GST (CGST + SGST vs IGST), RCM & TDS work?',
+      a: 'Enter your company GSTIN once (validated with the official Mod-36 checksum). BillCraft automatically applies CGST + SGST or IGST from state codes, supports HSN/SAC, mixed GST slabs, tax-inclusive pricing, Reverse Charge (RCM), and TDS deduction presets (1%, 2%, 5%, 10%).',
     },
     {
-      q: 'Where is my business data stored?',
-      a: 'Your invoices, GSTIN, clients, and reports stay isolated to your own profile in your browser localStorage. Download JSON backups anytime. Owners can also enable free Firebase Auth (AUTH_SETUP.md) for real cloud Google Sign-In.',
+      q: 'Where is my business data stored — can I sync across devices?',
+      a: 'By default, data stays private in your browser localStorage with versioned JSON v2.0 backups (Merge or Overwrite). Signed-in Google / Cloud Email users can also turn on optional Firebase Cloud Firestore sync in Settings to sync across phone and laptop.',
     },
     {
-      q: 'Can I accept UPI payments directly on my invoice?',
-      a: 'Yes. Add your UPI ID during setup and BillCraft renders a real, scannable UPI QR code (GPay, PhonePe, Paytm, BHIM) with the exact balance due straight on the printable A4 PDF.',
+      q: 'Can I accept UPI payments & send payment links?',
+      a: 'Yes. Add your UPI ID to embed a real scannable GPay/PhonePe/Paytm QR directly on PDFs, or share a stateless "?pay=" View & Pay link via WhatsApp/Email with a 1-tap UPI app button.',
     },
     {
-      q: 'Can I file or share my GST summary with my CA?',
-      a: 'Yes — open the GST / Tax Report page to view Monthly, Quarterly, or Financial Year taxable turnover, CGST, SGST, and IGST totals, and export an accountant-ready CSV.',
+      q: 'Does BillCraft support GSTR-1 JSON, thermal receipts & inventory?',
+      a: 'Yes! Export official GSTR-1 JSON (b2b, b2cs, cdnr, hsn) and GSTR-3B prep summaries with purchase ITC, print in A4 Standard, A5 Compact, or 80mm Thermal POS, and auto-deduct product stock with low-stock alerts.',
+    },
+    {
+      q: 'Does BillCraft directly file GST returns or run background cron emails?',
+      a: 'No — BillCraft is a preparation and invoicing platform. You export GSTR-1 JSON/CSV for the GST Offline Tool or your CA, and use 1-click WhatsApp/Email reminders inside the app. Direct IRP/E-Invoice filing requires a licensed GSP backend.',
     },
   ];
 
@@ -73,19 +77,19 @@ export function renderLandingView(state) {
       <section class="bc-hero">
         <div class="bc-container bc-hero-grid">
           <div class="bc-hero-copy">
-            <div class="bc-hero-pill">${icon('sparkle', 14)} ${APP_CONFIG.freeForNow ? '100% Free · INR & India GST Built In' : 'Built for Indian & Global Freelancers'}</div>
-            <h1 class="bc-hero-title">GST invoices in 60 seconds.<br><span class="bc-accent-text">Get paid faster via UPI.</span></h1>
+            <div class="bc-hero-pill">${icon('sparkle', 14)} ${APP_CONFIG.freeForNow ? '100% Free · GST, Inventory, UPI QR & Cloud Sync Ready' : 'Built for Indian & Global Freelancers'}</div>
+            <h1 class="bc-hero-title">Complete GST billing &amp; business hub.<br><span class="bc-accent-text">Free. Private. Ready in 60s.</span></h1>
             <p class="bc-hero-lead">
-              Create your profile, enter your company & GSTIN once in our guided setup, and generate clean A4 tax invoices with auto CGST/SGST/IGST, scannable UPI QR codes, digital signatures, and 1-click WhatsApp reminders.
+              Create Tax Invoices, Proformas, Quotes, Credit/Debit Notes &amp; Delivery Challans in A4, A5, or 80mm Thermal POS — with auto CGST/SGST/IGST, live stock deduction, GSTR-1 JSON, UPI QR payment links, Time Tracker, and Bank CSV matching.
             </p>
             <div class="bc-hero-ctas">
               <a href="${makeInvoiceHref}" class="bc-btn bc-btn-primary bc-btn-lg">Make Invoice Free ${icon('arrowRight', 16)}</a>
               <a href="${user ? '#/dashboard' : '#/auth?next=/dashboard'}" class="bc-btn bc-btn-secondary bc-btn-lg">${user ? 'Open Dashboard' : 'Sign In / Create Profile'}</a>
             </div>
             <div class="bc-hero-trust">
-              <span>${icon('shield', 15)} Private per-profile storage</span>
-              <span>${icon('tax', 15)} INR & Auto GSTIN check</span>
-              <span>${icon('qr', 15)} Real scannable UPI QR</span>
+              <span>${icon('shield', 15)} Local-first + optional Cloud Sync</span>
+              <span>${icon('tax', 15)} GSTR-1 JSON &amp; Mod-36 GSTIN</span>
+              <span>${icon('qr', 15)} UPI QR &amp; ?pay= links</span>
             </div>
           </div>
 
@@ -103,7 +107,7 @@ export function renderLandingView(state) {
                 </div>
                 <div class="bc-text-right">
                   <div class="bc-mock-kicker">${heroCurrency === 'INR' ? 'TAX INVOICE' : 'INVOICE'}</div>
-                  <div class="bc-mock-num">INV-2026-042</div>
+                  <div class="bc-mock-num">INV/26-27/042</div>
                 </div>
               </div>
               <div class="bc-mock-meta">
@@ -138,7 +142,7 @@ export function renderLandingView(state) {
               </div>
               <div class="bc-mock-foot">
                 <span>${icon('qr', 14)} ${heroCurrency === 'INR' ? 'Live UPI QR + Signature' : 'Pay link QR + Signature'}</span>
-                <span class="bc-accent-text">${icon('checkCircle', 14)} Print-Ready A4</span>
+                <span class="bc-accent-text">${icon('checkCircle', 14)} A4 / A5 / 80mm</span>
               </div>
             </div>
           </div>
@@ -147,50 +151,50 @@ export function renderLandingView(state) {
 
       <section id="how" class="bc-lp-strip">
         <div class="bc-container bc-strip-grid">
-          <div><strong>1. Create Profile</strong><span>Google or Email & Password</span></div>
-          <div><strong>2. Quick GST Setup</strong><span>Company, GSTIN, Bank & UPI QR</span></div>
-          <div><strong>3. Make Invoice</strong><span>Auto CGST/SGST vs IGST & PDF</span></div>
-          <div><strong>4. Get Paid Faster</strong><span>UPI QR & WhatsApp reminders</span></div>
+          <div><strong>1. Create Profile</strong><span>Google or Email &amp; Password</span></div>
+          <div><strong>2. Quick GST Setup</strong><span>Company, GSTIN, Bank &amp; UPI QR</span></div>
+          <div><strong>3. Bill &amp; Track Stock</strong><span>A4/A5/Thermal PDF &amp; FY series</span></div>
+          <div><strong>4. Reconcile &amp; File</strong><span>?pay= links, Bank CSV &amp; GSTR-1</span></div>
         </div>
       </section>
 
       <section id="features" class="bc-lp-section">
         <div class="bc-container">
           <div class="bc-section-head">
-            <span class="bc-eyebrow">Complete Small Business Billing</span>
+            <span class="bc-eyebrow">Complete Small Business Platform</span>
             <h2>Everything you need — zero clutter, zero hidden fees</h2>
-            <p>Built around the real workflow of Indian freelancers, agencies, consultants, and service businesses (with global USD/EUR/GBP support too).</p>
+            <p>Built for Indian freelancers, retail shops, agencies, consultants, and distributors — with multi-currency INR, USD, EUR, GBP, AUD &amp; CAD support.</p>
           </div>
           <div class="bc-feature-grid">
             <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('wand', 20)}</div>
-              <h3>5-Step Guided Setup</h3>
-              <p>We ask for your company info, GSTIN (auto-validated!), bank & UPI ID, logo, and signature once — then every invoice fills itself.</p>
+              <div class="bc-feat-icon">${icon('fileText', 20)}</div>
+              <h3>6 Document Types &amp; 3 Print Sizes</h3>
+              <p>Tax Invoice, Proforma, Quote, Credit Note, Debit Note &amp; Delivery Challan with FY numbering (<code>INV/26-27/001</code>), 6 templates, A4, A5 Compact &amp; 80mm Thermal POS.</p>
             </div>
             <div class="bc-feature-card">
               <div class="bc-feat-icon">${icon('tax', 20)}</div>
-              <h3>Smart India GST Engine</h3>
-              <p>Auto-detects CGST + SGST vs IGST from state codes, validates 15-digit GSTIN checksums, handles HSN/SAC codes and mixed GST slabs.</p>
+              <h3>Smart GST, RCM, TDS &amp; GSTR-1 JSON</h3>
+              <p>Mod-36 GSTIN check, auto CGST/SGST vs IGST, mixed slabs, tax-inclusive pricing, Reverse Charge, TDS splits, GSTR-1 JSON (<code>b2b</code>, <code>b2cs</code>, <code>cdnr</code>, <code>hsn</code>) &amp; GSTR-3B prep.</p>
+            </div>
+            <div class="bc-feature-card">
+              <div class="bc-feat-icon">${icon('box', 20)}</div>
+              <h3>Live Inventory &amp; Suppliers (ITC)</h3>
+              <p>Separate products vs services, auto-decrement stock on new invoices, low-stock alerts, movement history, bulk CSV import, and purchase bills feeding ITC.</p>
             </div>
             <div class="bc-feature-card">
               <div class="bc-feat-icon">${icon('qr', 20)}</div>
-              <h3>Live UPI QR & Signature</h3>
-              <p>Embeds a real scannable GPay/PhonePe/Paytm QR with the exact balance due plus your uploaded or typed Authorized Signatory signature.</p>
+              <h3>UPI QR, ?pay= Links &amp; Bank CSV Match</h3>
+              <p>Embed scannable GPay/PhonePe QR codes, share zero-server View &amp; Pay links on WhatsApp, and upload bank statement CSVs to auto-match deposits to open invoices.</p>
             </div>
             <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('catalog', 20)}</div>
-              <h3>Catalog & 1-Click Quotes</h3>
-              <p>Save frequent services with HSN/SAC & GST rates to insert in 1 click. Convert approved quotes to numbered tax invoices instantly.</p>
+              <div class="bc-feat-icon">${icon('clock', 20)}</div>
+              <h3>Project Time Tracker &amp; Retainers</h3>
+              <p>Persistent live Start/Stop timer and billable hours log — convert unbilled work straight into a GST invoice in 1 click, plus recurring retainer automation.</p>
             </div>
             <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('statement', 20)}</div>
-              <h3>GST Report & Statements</h3>
-              <p>Financial-year & quarterly GSTR-1-style tax register CSV plus printable Client Account Statements ready for your CA.</p>
-            </div>
-            <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('message', 20)}</div>
-              <h3>WhatsApp & Email Reminders</h3>
-              <p>Pre-written Polite, Overdue, and Final Notice reminders with exact pending balance and UPI ID — launch in WhatsApp or Email in 1 click.</p>
+              <div class="bc-feat-icon">${icon('database', 20)}</div>
+              <h3>Local AI, Multi-Business &amp; Cloud Sync</h3>
+              <p>Deterministic private AI Assistant, P&amp;L/Aging/Forecast reports, isolated multi-business switcher, JSON v2.0 backups, and optional Firebase Firestore cross-device sync.</p>
             </div>
           </div>
         </div>

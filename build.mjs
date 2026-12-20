@@ -165,14 +165,15 @@ const jsonLd = {
         priceCurrency: 'INR',
       },
       featureList: [
-        'Automatic CGST + SGST vs IGST calculation from state codes',
-        '15-character Indian GSTIN Mod-36 checksum validator with auto State and PAN detection',
-        'Split-pane A4 PDF invoice and quote builder with HSN/SAC codes and mixed GST slabs',
-        'Offline scannable UPI QR codes for GPay, PhonePe, Paytm, and BHIM',
-        'Digital signature upload or typed Authorized Signatory',
-        '1-click WhatsApp and Email payment reminders',
-        'Monthly, Quarterly, and Indian Financial Year GST / Tax Register CSV export',
-        'Client CRM, Account Statements, Items Catalog, Expenses & Profit Ledger, and Recurring Retainers',
+        '6 Document Types: Tax Invoice, Proforma, Quote, Credit Note, Debit Note, Delivery Challan with FY numbering',
+        '6 invoice templates in A4 Standard, A5 Compact, and 80mm Thermal POS print formats',
+        'Automatic CGST + SGST vs IGST, Mod-36 GSTIN validation, RCM, TDS splits, tax-inclusive pricing, HSN/SAC & mixed GST slabs',
+        'Official GSTR-1 JSON export (b2b, b2cs, cdnr, hsn) and GSTR-3B preparation summary with purchase ITC',
+        'Live Inventory & Stock Deduction with low-stock alerts, movement history, and Mod-36 validated bulk CSV import',
+        'Offline scannable UPI QR codes, stateless ?pay= View & Pay links, and WhatsApp/Email reminders',
+        'Project Time Tracker with live Start/Stop timer and 1-click conversion into GST invoices',
+        'Bank Statement CSV Auto-Reconciliation (HDFC, ICICI, SBI, Axis, Kotak)',
+        'Multi-currency (INR, USD, EUR, GBP, AUD, CAD), Multi-Business switcher, local AI Assistant, JSON v2.0 backup, and optional Firebase Firestore Cloud Sync',
       ],
     },
     {
@@ -183,39 +184,31 @@ const jsonLd = {
           name: 'Is BillCraft really free right now?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes! Right now every feature is 100% free — unlimited invoices, quotes, clients, GST reports, UPI QR codes, logo & signature upload, catalog, and recurring retainers with no watermarks.',
+            text: 'Yes! Every feature is currently 100% free — unlimited invoices, quotes, credit/debit notes, delivery challans, inventory tracking, GSTR-1 JSON export, UPI QR codes, Time Tracker, Bank CSV matching, and zero watermarks.',
           },
         },
         {
           '@type': 'Question',
-          name: 'How does GST (CGST + SGST vs IGST) work?',
+          name: 'How does GST (CGST + SGST vs IGST), RCM & TDS work?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Enter your company GSTIN once in our guided setup wizard. When you pick a client, BillCraft compares your state vs the client state and automatically applies CGST + SGST (same state) or IGST (inter-state).',
+            text: 'Enter your company GSTIN once (validated with the official Mod-36 checksum). BillCraft automatically applies CGST + SGST or IGST from state codes, supports HSN/SAC, mixed GST slabs, tax-inclusive pricing, Reverse Charge (RCM), and TDS deduction presets.',
           },
         },
         {
           '@type': 'Question',
-          name: 'Where is my business data stored?',
+          name: 'Where is my business data stored — can I sync across devices?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Your invoices, GSTIN, clients, and reports stay isolated to your own profile in your browser localStorage. Download JSON backups anytime. Owners can also enable free Firebase Auth (AUTH_SETUP.md) for real cloud Google Sign-In.',
+            text: 'By default, data stays private in browser localStorage with versioned JSON v2.0 backups (Merge or Overwrite). Signed-in Google / Cloud Email users can also turn on optional Firebase Cloud Firestore sync in Settings.',
           },
         },
         {
           '@type': 'Question',
-          name: 'Can I accept UPI payments directly on my invoice?',
+          name: 'Does BillCraft support GSTR-1 JSON, thermal receipts & live inventory?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Yes. Add your UPI ID during setup and BillCraft renders a real, scannable UPI QR code (GPay, PhonePe, Paytm, BHIM) with the exact balance due straight on the printable A4 PDF.',
-          },
-        },
-        {
-          '@type': 'Question',
-          name: 'Can I file or share my GST summary with my CA?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'Yes — open the GST / Tax Report page to view Monthly, Quarterly, or Financial Year taxable turnover, CGST, SGST, and IGST totals, and export an accountant-ready CSV.',
+            text: 'Yes! Export GSTR-1 JSON (b2b, b2cs, cdnr, hsn) and GSTR-3B prep summaries with purchase ITC, print in A4, A5 Compact, or 80mm Thermal POS, and auto-deduct product stock with low-stock alerts.',
           },
         },
       ],
@@ -238,7 +231,7 @@ const htmlOut = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${pageTitle}</title>
     <meta name="description" content="${pageDescription}" />
-    <meta name="keywords" content="free GST invoice generator, India GST billing software, UPI QR code invoice, CGST SGST IGST invoice maker, GSTIN validator, freelance invoice app India, GSTR-1 report, quotation maker, profit ledger, BillCraft" />
+    <meta name="keywords" content="free GST invoice generator, GSTR-1 JSON export free, 80mm thermal GST bill maker, A5 GST invoice, UPI QR code invoice, bank statement reconciliation CSV, freelance time tracker invoice, inventory GST billing free, Mod-36 GSTIN validator, BillCraft" />
     <meta name="author" content="BillCraft" />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="geo.region" content="IN" />
@@ -255,14 +248,14 @@ const htmlOut = `<!doctype html>
     <meta property="og:locale" content="en_IN" />
     <meta property="og:site_name" content="BillCraft" />
     <meta property="og:title" content="${pageTitle}" />
-    <meta property="og:description" content="Auto CGST/SGST vs IGST, GSTIN checksum validation, scannable UPI QR codes, digital signatures & WhatsApp reminders. Zero watermarks." />
+    <meta property="og:description" content="6 doc types, A4/A5/80mm Thermal POS, live stock deduction, GSTR-1 JSON, UPI QR ?pay= links, Time Tracker, Bank CSV match & optional Cloud Sync. 100% free." />
     <meta property="og:url" content="${siteUrl}" />
     <meta property="og:image" content="${ogImageUrl}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${pageTitle}" />
-    <meta name="twitter:description" content="Create polished GST-ready invoices with UPI QR codes & WhatsApp reminders. Free & privacy-first." />
+    <meta name="twitter:description" content="Free GST billing, inventory, time tracker, GSTR-1 JSON, Bank CSV match & optional Firebase Firestore Cloud Sync." />
     <meta name="twitter:image" content="${ogImageUrl}" />
     <script type="application/ld+json">${jsonLdString}</script>
     <style>${cssOut}</style>
@@ -273,16 +266,16 @@ const htmlOut = `<!doctype html>
     <div id="toast-host" aria-live="polite"></div>
     <noscript>
       <main style="max-width:720px;margin:40px auto;padding:0 20px;font-family:Arial,sans-serif;line-height:1.6;color:#0f172a;">
-        <h1>BillCraft — Free GST Invoice Generator, Quotes &amp; Profit Ledger</h1>
+        <h1>BillCraft — Free GST Billing, Inventory, Time Tracker &amp; Accounting</h1>
         <p>${pageDescription}</p>
         <h2>Included Free Services</h2>
         <ul>
-          <li>5-step guided company &amp; GSTIN setup (official Mod-36 checksum, auto State &amp; PAN detection)</li>
-          <li>Automatic CGST + SGST vs IGST calculation with HSN/SAC codes and mixed GST slabs (0%, 5%, 12%, 18%, 28%)</li>
-          <li>Split-pane A4 PDF invoices &amp; quotes with offline scannable UPI QR codes and digital signatures</li>
-          <li>1-click WhatsApp &amp; Email payment reminders</li>
-          <li>Monthly, Quarterly &amp; Indian FY (Apr–Mar) GST / Tax Register reports with CSV export</li>
-          <li>Client CRM, Account Statements, Items Catalog, Expenses &amp; Profit Tracker, Recurring Retainers</li>
+          <li>6 Document Types (Tax Invoice, Proforma, Quote, Credit Note, Debit Note, Delivery Challan) in A4, A5 Compact &amp; 80mm Thermal POS</li>
+          <li>Smart India GST (CGST/SGST/IGST, Mod-36 GSTIN, RCM, TDS, tax-inclusive), GSTR-1 JSON &amp; GSTR-3B prep with purchase ITC</li>
+          <li>Live Inventory &amp; Stock Deduction with low-stock alerts, movement history, and bulk CSV import/export</li>
+          <li>Offline scannable UPI QR codes, stateless ?pay= View &amp; Pay links, and Bank Statement CSV Auto-Reconciliation</li>
+          <li>Project Time Tracker with persistent timer and 1-click conversion into GST invoices</li>
+          <li>Multi-currency (INR/USD/EUR/GBP/AUD/CAD), Multi-Business switcher, local AI Assistant, JSON v2.0 backup, and optional Firebase Firestore Cloud Sync</li>
         </ul>
         <p>Please enable JavaScript to launch the interactive BillCraft web app.</p>
       </main>

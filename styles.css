@@ -943,6 +943,7 @@ code {
 .bc-field-full { flex: 1 1 100%; }
 .bc-shrink-0 { flex-shrink: 0; }
 .bc-field > span, .bc-mini-field > span { font-size: 12px; font-weight: 600; color: var(--bc-text-muted); white-space: nowrap; }
+.bc-field > span.bc-text-xs { white-space: normal; overflow-wrap: break-word; line-height: 1.35; }
 .bc-input {
   width: 100%;
   min-width: 0;
@@ -2550,4 +2551,41 @@ code {
   body[data-print-format="a5"] .doc-paper { max-width: 148mm !important; margin: 0 auto !important; border: none !important; box-shadow: none !important; }
   body[data-print-format="thermal"] .doc-paper { max-width: 78mm !important; margin: 0 auto !important; border: none !important; box-shadow: none !important; }
 }
+
+/* ================= Time Tracker & Bank Reconciliation ================= */
+.bc-timer-card { border-left: 4px solid var(--bc-accent); }
+.bc-timer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.bc-timer-fields {
+  display: flex;
+  flex: 1 1 360px;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.bc-timer-fields > .bc-input { flex: 1 1 140px; min-width: 0; }
+.bc-timer-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.bc-timer-display {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 22px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--bc-text);
+  min-width: 98px;
+  text-align: center;
+}
+.bc-timer-display.running { color: var(--bc-accent); }
+.bc-row-applied { opacity: 0.72; background: rgba(5, 150, 105, 0.05); }
+.bc-row-ignored { opacity: 0.45; }
+
 

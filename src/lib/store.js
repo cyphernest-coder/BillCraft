@@ -102,6 +102,7 @@ export function createEmptyState(user = null) {
     isDemoData: false,
     onboardingComplete: false,
     lastBackupAt: '',
+    lastCloudSyncAt: '',
     ui: { theme: 'light', pricingCurrency: 'INR', pricingCycle: 'annual' },
     business: b,
     clients: [],
@@ -112,6 +113,8 @@ export function createEmptyState(user = null) {
     expenses: [],
     purchases: [],
     recurring: [],
+    timeEntries: [],
+    activeTimer: null,
     automations: defaultAutomations(),
     auditLog: [],
   };
@@ -362,6 +365,7 @@ function normalizeState(parsed) {
     ...parsed,
     schemaVersion: 2,
     lastBackupAt: parsed.lastBackupAt || '',
+    lastCloudSyncAt: parsed.lastCloudSyncAt || '',
     ui: { ...base.ui, ...(parsed.ui || {}) },
     business: { ...defaultBusiness(), ...(parsed.business || {}) },
     clients: Array.isArray(parsed.clients) ? parsed.clients : [],
@@ -372,6 +376,8 @@ function normalizeState(parsed) {
     expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
     purchases: Array.isArray(parsed.purchases) ? parsed.purchases : [],
     recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
+    timeEntries: Array.isArray(parsed.timeEntries) ? parsed.timeEntries : [],
+    activeTimer: parsed.activeTimer && parsed.activeTimer.startedAt ? parsed.activeTimer : null,
     automations: { ...defaultAutomations(), ...(parsed.automations || {}) },
     auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
   };
@@ -772,6 +778,7 @@ export function importJsonBackup(jsonText, mode = 'overwrite') {
       const exp = mergeById(s.expenses, parsed.data.expenses);
       const pur = mergeById(s.purchases, parsed.data.purchases);
       const rec = mergeById(s.recurring, parsed.data.recurring);
+      const tm = mergeById(s.timeEntries, parsed.data.timeEntries);
       s.clients = c.merged;
       s.suppliers = sup.merged;
       s.catalog = cat.merged;
@@ -779,6 +786,7 @@ export function importJsonBackup(jsonText, mode = 'overwrite') {
       s.expenses = exp.merged;
       s.purchases = pur.merged;
       s.recurring = rec.merged;
+      s.timeEntries = tm.merged;
       if (!s.business.name && parsed.data.business.name) {
         s.business = { ...defaultBusiness(), ...parsed.data.business };
       }

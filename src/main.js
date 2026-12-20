@@ -18,6 +18,7 @@ import {
   switchBusinessWorkspace,
   updateState,
 } from './lib/store.js';
+import { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } from './lib/cloud_sync.js';
 import { bindAssistantEvents, renderAssistantView } from './views/assistant.js';
 import { bindAuthEvents, renderAuthView } from './views/auth.js';
 import { bindAutomationEvents, renderAutomationView } from './views/automation.js';
@@ -36,6 +37,7 @@ import { bindRecurringEvents, renderRecurringView } from './views/recurring.js';
 import { bindReportsEvents, renderReportsView } from './views/reports.js';
 import { bindSettingsEvents, renderSettingsView } from './views/settings.js';
 import { bindSuppliersEvents, renderSuppliersView } from './views/suppliers.js';
+import { bindTimeTrackerEvents, renderTimeTrackerView } from './views/time_tracker.js';
 import { bindWizardEvents, renderWizardView, resetWizard } from './views/wizard.js';
 
 let mobileNavOpen = false;
@@ -234,7 +236,8 @@ function renderShell(activePath, contentHtml) {
         ['/documents', 'fileText', 'Invoices & Docs', overdueCount],
         ['/builder', 'plus', 'Make Invoice', 0],
         ['/clients', 'users', 'Customers', 0],
-        ['/payments', 'creditCard', 'Payments & TDS', 0],
+        ['/payments', 'creditCard', 'Payments & Bank', 0],
+        ['/time', 'clock', 'Time Tracker', 0],
       ],
     },
     {
@@ -432,6 +435,9 @@ function render() {
   } else if (path === '/payments') {
     bodyHtml = renderPaymentsView(state);
     bindFn = bindPaymentsEvents;
+  } else if (path === '/time') {
+    bodyHtml = renderTimeTrackerView(state);
+    bindFn = bindTimeTrackerEvents;
   } else if (path === '/catalog') {
     bodyHtml = renderCatalogView(state);
     bindFn = bindCatalogEvents;
@@ -548,7 +554,25 @@ subscribeAuth((user) => {
   setActiveUser(user);
 });
 
-subscribe(() => {
+let autoSyncTimer = null;
+let lastPushedSyncStamp = '';
+
+subscribe((st) => {
+  if (canUseCloudSync() && isAutoSyncEnabled()) {
+    const stamp = st?.lastCloudSyncAt || '';
+    if (stamp !== lastPushedSyncStamp) {
+      lastPushedSyncStamp = stamp;
+    } else {
+      clearTimeout(autoSyncTimer);
+      autoSyncTimer = setTimeout(() => {
+        if (canUseCloudSync() && isAutoSyncEnabled() && getSyncStatus().state !== 'syncing') {
+          pushWorkspaceToCloud().then((r) => {
+            if (r?.syncedAt) lastPushedSyncStamp = r.syncedAt;
+          });
+        }
+      }, 4500);
+    }
+  }
   const active = document.activeElement;
   const { path } = parseRoute();
   if ((path === '/builder' || path === '/setup') && active && (active.dataset?.bind || active.dataset?.itemField || active.dataset?.wb || active.dataset?.wc)) {

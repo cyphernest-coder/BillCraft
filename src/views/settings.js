@@ -16,6 +16,16 @@ import {
   parseBackupJson,
   switchBusinessWorkspace,
 } from '../lib/store.js';
+import {
+  canUseCloudSync,
+  FIRESTORE_RULES_SNIPPET,
+  getSyncStatus,
+  isAutoSyncEnabled,
+  pullWorkspaceFromCloud,
+  pushWorkspaceToCloud,
+  setAutoSyncEnabled,
+  syncWorkspaceSmart,
+} from '../lib/cloud_sync.js';
 import { INVOICE_TEMPLATES, PRINT_FORMATS } from '../lib/templates.js';
 import { resetWizard } from './wizard.js';
 
@@ -238,6 +248,28 @@ export function renderSettingsView(state) {
                 : ''
             }
             <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" id="settings-signout-btn">${icon('logout', 15)} Sign Out / Switch Account</button>
+          </div>
+
+          <div class="bc-card bc-form-stack">
+            <h3>${icon('database', 17)} Cloud Sync (Firebase Firestore)</h3>
+            ${
+              canUseCloudSync()
+                ? `<div class="bc-plan-pill-box">
+                    <span>Status:</span>
+                    <span class="bc-badge ${getSyncStatus().state === 'synced' ? 'bc-badge-paid' : getSyncStatus().state === 'error' ? 'bc-badge-overdue' : 'bc-badge-neutral'}">${esc(getSyncStatus().message)}</span>
+                  </div>
+                  <p class="bc-text-xs bc-text-muted" style="margin:0;">Last cloud sync: <strong>${state.lastCloudSyncAt ? esc(state.lastCloudSyncAt.slice(0, 16).replace('T', ' ')) : 'Not synced yet'}</strong>. Syncs your active business privately under <code>users/{uid}/workspaces</code> (see <code>CLOUD_SYNC_SETUP.md</code>).</p>
+                  <label class="bc-check"><input type="checkbox" id="cloud-autosync-toggle" ${isAutoSyncEnabled() ? 'checked' : ''} /><span>Auto-sync changes across devices</span></label>
+                  <div class="bc-btn-stack">
+                    <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="cloud-sync-smart">${icon('repeat', 14)} Sync Now (Smart Push / Pull)</button>
+                    <div class="bc-inline-group">
+                      <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" style="flex:1;" id="cloud-push-btn">${icon('upload', 13)} Push → Cloud</button>
+                      <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" style="flex:1;" id="cloud-pull-btn">${icon('download', 13)} Pull ← Cloud</button>
+                    </div>
+                    <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm bc-btn-block" id="cloud-copy-rules">${icon('copy', 13)} Copy Firestore Security Rules</button>
+                  </div>`
+                : `<p class="bc-text-xs bc-text-muted" style="margin:0;">Sign in with <strong>Google</strong> or <strong>Cloud Email/Password</strong> to enable free cross-device sync via Firebase Cloud Firestore (see <code>CLOUD_SYNC_SETUP.md</code>). Your data remains safely stored locally.</p>`
+            }
           </div>
 
           <div class="bc-card bc-form-stack">
@@ -497,6 +529,48 @@ export function bindSettingsEvents(root, ctx) {
       loadSampleData(getCurrentUser());
       ctx.toast('Sample data loaded.', 'success');
     });
+  });
+
+  root.querySelector('#cloud-autosync-toggle')?.addEventListener('change', (e) => {
+    setAutoSyncEnabled(e.target.checked);
+    ctx.toast(e.target.checked ? 'Auto-sync enabled.' : 'Auto-sync paused (local only).', 'info');
+    ctx.rerender();
+  });
+
+  root.querySelector('#cloud-sync-smart')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await syncWorkspaceSmart();
+    btn.disabled = false;
+    ctx.toast(res.message, res.ok ? 'success' : 'warning');
+    ctx.rerender();
+  });
+
+  root.querySelector('#cloud-push-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await pushWorkspaceToCloud();
+    btn.disabled = false;
+    ctx.toast(res.message, res.ok ? 'success' : 'warning');
+    ctx.rerender();
+  });
+
+  root.querySelector('#cloud-pull-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await pullWorkspaceFromCloud();
+    btn.disabled = false;
+    ctx.toast(res.message, res.ok ? 'success' : 'warning');
+    ctx.rerender();
+  });
+
+  root.querySelector('#cloud-copy-rules')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(FIRESTORE_RULES_SNIPPET);
+      ctx.toast('Firestore security rules copied!', 'success');
+    } catch {
+      ctx.toast('Copy rules from CLOUD_SYNC_SETUP.md.', 'info');
+    }
   });
 
   root.querySelector('[data-action="clear-all"]')?.addEventListener('click', () => {

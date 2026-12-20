@@ -1,10 +1,14 @@
-import { exportPaymentsCsv } from '../lib/exports.js';
-import { esc, formatDate, formatMoney, getEffectiveStatus, round2 } from '../lib/format.js';
+import { getSampleBankStatementCsv, matchDepositsToInvoices, parseBankStatementCsv } from '../lib/bank_match.js';
+import { downloadFile, exportPaymentsCsv } from '../lib/exports.js';
+import { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, round2, todayIso, uid } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
-import { getClientById } from '../lib/store.js';
+import { getClientById, logAudit } from '../lib/store.js';
 
+let activeTab = 'ledger'; // 'ledger' | 'reconcile'
 let searchQuery = '';
 let methodFilter = 'all';
+let reconRows = [];
+let reconError = '';
 
 export function renderPaymentsView(state) {
   const cur = state.business.defaultCurrency || 'INR';
@@ -42,12 +46,14 @@ export function renderPaymentsView(state) {
     return true;
   });
 
+  const matchedCount = reconRows.filter((r) => r.match && !r.applied && !r.ignored).length;
+
   return `
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
-          <h1 class="bc-page-title">Payments & TDS Ledger</h1>
-          <p class="bc-page-sub">Track partial payments, UPI/NEFT references, Net Cash Received vs TDS Receivable & printable payment receipts.</p>
+          <h1 class="bc-page-title">Payments, TDS & Bank Match</h1>
+          <p class="bc-page-sub">Track partial payments, Net Cash vs TDS Receivable, print receipts, or auto-match Bank Statement CSV deposits to open invoices.</p>
         </div>
         <div class="bc-head-actions">
           <button type="button" class="bc-btn bc-btn-secondary" data-action="export-payments-csv">${icon('download', 15)} Export CSV</button>
@@ -73,65 +79,126 @@ export function renderPaymentsView(state) {
         </div>
       </div>
 
-      <div class="bc-card">
-        <div class="bc-toolbar">
-          <div class="bc-filter-pills">
-            ${[
-              ['all', 'All Methods'],
-              ['upi', 'UPI'],
-              ['bank', 'NEFT/Bank'],
-              ['cash', 'Cash'],
-              ['cheque', 'Cheque'],
-              ['card', 'Card'],
-            ]
-              .map(([k, lbl]) => `<button type="button" class="bc-pill ${methodFilter === k ? 'active' : ''}" data-pay-filter="${k}">${lbl}</button>`)
-              .join('')}
-          </div>
-          <div class="bc-search-box">
-            ${icon('search', 15)}
-            <input type="search" id="pay-search" placeholder="Search invoice #, client, UTR..." value="${esc(searchQuery)}" />
-          </div>
-        </div>
-
-        ${
-          filtered.length
-            ? `<div class="bc-table-wrap">
-                <table class="bc-table">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Invoice #</th>
-                      <th>Client</th>
-                      <th>Method</th>
-                      <th>UTR / Ref</th>
-                      <th class="bc-num">Net Cash</th>
-                      <th class="bc-num">TDS</th>
-                      <th class="bc-num">Gross</th>
-                      <th class="bc-right">Receipt</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${filtered
-                      .map(
-                        (r, i) => `<tr>
-                          <td>${esc(formatDate(r.date))}</td>
-                          <td><a href="#/builder?id=${encodeURIComponent(r.docId)}" class="bc-row-link">${esc(r.docNumber)}</a></td>
-                          <td>${esc(r.clientName)}</td>
-                          <td><span class="bc-type-tag">${esc(r.method)}</span></td>
-                          <td class="bc-text-xs">${esc(r.note || '—')}</td>
-                          <td class="bc-num bc-kpi-pos"><strong>${esc(formatMoney(r.amount, r.currency))}</strong></td>
-                          <td class="bc-num bc-text-xs">${r.tdsAmount > 0 ? esc(formatMoney(r.tdsAmount, r.currency)) : '—'}</td>
-                          <td class="bc-num"><strong>${esc(formatMoney(r.amount + r.tdsAmount, r.currency))}</strong></td>
-                          <td class="bc-right"><button type="button" class="bc-icon-btn" title="Print Receipt" data-action="pay-receipt" data-idx="${i}">${icon('printer', 14)}</button></td>
-                        </tr>`,
-                      )
-                      .join('')}
-                  </tbody>
-                </table>
-              </div>`
-            : `<div class="bc-empty"><p>No payments logged yet. Open any invoice to record partial payments or TDS deductions.</p></div>`
-        }
+      <div class="bc-tabs-row">
+        <button type="button" class="bc-tab-btn ${activeTab === 'ledger' ? 'active' : ''}" data-pay-tab="ledger">Payments & TDS Ledger (${rows.length})</button>
+        <button type="button" class="bc-tab-btn ${activeTab === 'reconcile' ? 'active' : ''}" data-pay-tab="reconcile">${icon('checkCircle', 14)} Bank CSV Reconciliation${matchedCount ? ` (${matchedCount})` : ''}</button>
       </div>
+
+      ${
+        activeTab === 'reconcile'
+          ? `<div class="bc-card bc-form-stack">
+              <div class="bc-card-head" style="flex-wrap:wrap;gap:10px;">
+                <div>
+                  <h3 style="margin:0;">Bank Statement CSV Auto-Reconciliation</h3>
+                  <p class="bc-text-xs bc-text-muted" style="margin:4px 0 0;">Upload HDFC, ICICI, SBI, Axis, Kotak, or any bank CSV locally in your browser. Deposits are matched against open invoices — nothing is marked Paid without your confirmation.</p>
+                </div>
+                <div class="bc-inline-group" style="flex-wrap:wrap;">
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="bank-sample-csv">${icon('download', 14)} Sample CSV</button>
+                  <label class="bc-btn bc-btn-primary bc-btn-sm">${icon('upload', 14)} Upload Bank CSV<input type="file" id="bank-csv-file" accept=".csv,text/csv" hidden /></label>
+                </div>
+              </div>
+              ${reconError ? `<div class="bc-banner-warn">${esc(reconError)}</div>` : ''}
+              ${
+                reconRows.length
+                  ? `<div class="bc-table-wrap">
+                      <table class="bc-table">
+                        <thead><tr><th>Date</th><th>Description / UTR</th><th class="bc-num">Credit</th><th>Suggested Invoice Match</th><th class="bc-right">Action</th></tr></thead>
+                        <tbody>
+                          ${reconRows
+                            .map((r, i) => `
+                              <tr class="${r.applied ? 'bc-row-applied' : r.ignored ? 'bc-row-ignored' : ''}">
+                                <td>${esc(formatDate(r.date))}</td>
+                                <td><strong>${esc(r.description || 'Deposit')}</strong>${r.ref ? `<div class="bc-text-xs bc-text-muted">Ref: ${esc(r.ref)}</div>` : ''}</td>
+                                <td class="bc-num bc-kpi-pos"><strong>${esc(formatMoney(r.amount, cur))}</strong></td>
+                                <td>
+                                  ${
+                                    r.match
+                                      ? `<a href="#/builder?id=${encodeURIComponent(r.match.docId)}" class="bc-row-link">${esc(r.match.docNumber)}</a>
+                                         <div class="bc-text-xs bc-text-muted">${esc(r.match.clientName)} · Due ${esc(formatMoney(r.match.balanceDue, r.match.currency))}</div>
+                                         <span class="bc-badge ${r.match.confidence === 'high' ? 'bc-badge-paid' : 'bc-badge-partial'}">${esc(r.match.reasons.join(' · '))}</span>`
+                                      : `<span class="bc-text-xs bc-text-muted">No automatic match found</span>`
+                                  }
+                                </td>
+                                <td class="bc-right">
+                                  ${
+                                    r.applied
+                                      ? `<span class="bc-badge bc-badge-paid">Recorded</span>`
+                                      : r.ignored
+                                        ? `<span class="bc-badge bc-badge-neutral">Ignored</span>`
+                                        : `<div class="bc-row-actions">
+                                            ${r.match ? `<button type="button" class="bc-btn bc-btn-primary bc-btn-sm" data-recon-apply="${i}">Record Match</button>` : ''}
+                                            <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" data-recon-ignore="${i}">Ignore</button>
+                                          </div>`
+                                  }
+                                </td>
+                              </tr>`)
+                            .join('')}
+                        </tbody>
+                      </table>
+                    </div>`
+                  : `<div class="bc-empty"><p>Upload your bank statement CSV above — parsed 100% locally in your browser (zero server upload).</p></div>`
+              }
+            </div>`
+          : `<div class="bc-card">
+              <div class="bc-toolbar">
+                <div class="bc-filter-pills">
+                  ${[
+                    ['all', 'All Methods'],
+                    ['upi', 'UPI'],
+                    ['bank', 'NEFT/Bank'],
+                    ['cash', 'Cash'],
+                    ['cheque', 'Cheque'],
+                    ['card', 'Card'],
+                  ]
+                    .map(([k, lbl]) => `<button type="button" class="bc-pill ${methodFilter === k ? 'active' : ''}" data-pay-filter="${k}">${lbl}</button>`)
+                    .join('')}
+                </div>
+                <div class="bc-search-box">
+                  ${icon('search', 15)}
+                  <input type="search" id="pay-search" placeholder="Search invoice #, client, UTR..." value="${esc(searchQuery)}" />
+                </div>
+              </div>
+
+              ${
+                filtered.length
+                  ? `<div class="bc-table-wrap">
+                      <table class="bc-table">
+                        <thead>
+                          <tr>
+                            <th>Date</th>
+                            <th>Invoice #</th>
+                            <th>Client</th>
+                            <th>Method</th>
+                            <th>UTR / Ref</th>
+                            <th class="bc-num">Net Cash</th>
+                            <th class="bc-num">TDS</th>
+                            <th class="bc-num">Gross</th>
+                            <th class="bc-right">Receipt</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${filtered
+                            .map(
+                              (r, i) => `<tr>
+                                <td>${esc(formatDate(r.date))}</td>
+                                <td><a href="#/builder?id=${encodeURIComponent(r.docId)}" class="bc-row-link">${esc(r.docNumber)}</a></td>
+                                <td>${esc(r.clientName)}</td>
+                                <td><span class="bc-type-tag">${esc(r.method)}</span></td>
+                                <td class="bc-text-xs">${esc(r.note || '—')}</td>
+                                <td class="bc-num bc-kpi-pos"><strong>${esc(formatMoney(r.amount, r.currency))}</strong></td>
+                                <td class="bc-num bc-text-xs">${r.tdsAmount > 0 ? esc(formatMoney(r.tdsAmount, r.currency)) : '—'}</td>
+                                <td class="bc-num"><strong>${esc(formatMoney(r.amount + r.tdsAmount, r.currency))}</strong></td>
+                                <td class="bc-right"><button type="button" class="bc-icon-btn" title="Print Receipt" data-action="pay-receipt" data-idx="${i}">${icon('printer', 14)}</button></td>
+                              </tr>`,
+                            )
+                            .join('')}
+                        </tbody>
+                      </table>
+                    </div>`
+                  : `<div class="bc-empty"><p>No payments logged yet. Open any invoice to record partial payments or upload a Bank Statement CSV.</p></div>`
+              }
+            </div>`
+      }
     </div>
   `;
 }
@@ -186,6 +253,12 @@ function openReceiptModal(row, business) {
 }
 
 export function bindPaymentsEvents(root, ctx) {
+  root.querySelectorAll('[data-pay-tab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.payTab;
+      ctx.rerender();
+    }),
+  );
   root.querySelectorAll('[data-pay-filter]').forEach((b) =>
     b.addEventListener('click', () => {
       methodFilter = b.dataset.payFilter;
@@ -206,6 +279,59 @@ export function bindPaymentsEvents(root, ctx) {
     exportPaymentsCsv(ctx.getState().documents);
     ctx.toast('Exported payments & TDS CSV.', 'success');
   });
+
+  root.querySelector('#bank-sample-csv')?.addEventListener('click', () => {
+    downloadFile('billcraft-sample-bank-statement.csv', getSampleBankStatementCsv(), 'text/csv;charset=utf-8');
+  });
+
+  root.querySelector('#bank-csv-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    reconError = '';
+    const parsed = parseBankStatementCsv(await file.text());
+    if (!parsed.ok) {
+      reconRows = [];
+      reconError = parsed.error;
+    } else {
+      const s = ctx.getState();
+      reconRows = matchDepositsToInvoices(parsed.transactions, s.documents, s.clients);
+    }
+    ctx.rerender();
+  });
+
+  root.querySelectorAll('[data-recon-apply]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = reconRows[Number(btn.dataset.reconApply)];
+      if (!r?.match || r.applied) return;
+      ctx.updateState((s) => {
+        const target = s.documents.find((d) => d.id === r.match.docId);
+        if (!target) return;
+        target.payments = target.payments || [];
+        target.payments.push({
+          id: uid('pay'),
+          date: r.date || todayIso(),
+          amount: r.amount,
+          tdsAmount: 0,
+          method: 'Bank / UPI (CSV Match)',
+          note: r.ref || r.description.slice(0, 40),
+        });
+        const nt = computeDocumentTotals(target);
+        target.status = nt.balanceDue <= 0.005 ? 'paid' : 'partial';
+        logAudit('Bank CSV Match', `${target.number}: ${formatMoney(r.amount, target.currency)}`);
+      });
+      r.applied = true;
+      ctx.toast(`Matched ${formatMoney(r.amount, r.match.currency)} to ${r.match.docNumber}!`, 'success');
+    });
+  });
+
+  root.querySelectorAll('[data-recon-ignore]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = reconRows[Number(btn.dataset.reconIgnore)];
+      if (r) r.ignored = true;
+      ctx.rerender();
+    });
+  });
+
   root.querySelectorAll('[data-action="pay-receipt"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const s = ctx.getState();

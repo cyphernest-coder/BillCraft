@@ -67,6 +67,8 @@ import { decodePayPayload, encodePayPayload } from '../src/lib/paylink.js';
 import { getSampleCatalogCsv, getSampleClientsCsv, previewCatalogCsvImport, previewClientsCsvImport } from '../src/lib/csv_import.js';
 import { buildGstr1Json, computeGstr3bSummary } from '../src/lib/exports.js';
 import { answerBusinessQuestion } from '../src/lib/assistant.js';
+import { getSampleBankStatementCsv, matchDepositsToInvoices, parseBankStatementCsv } from '../src/lib/bank_match.js';
+import { canUseCloudSync, FIRESTORE_RULES_SNIPPET } from '../src/lib/cloud_sync.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -506,6 +508,39 @@ test('FY numbering, conversions, credit notes, stock tracking, backup v2.0, GSTR
   switchBusinessWorkspace('default');
   assert.ok(getState().documents.length > 0);
   assert.ok(biz2);
+});
+
+// 15. Bank Statement CSV parser + smart invoice auto-matcher + Firestore Cloud Sync guards
+test('Bank CSV auto-matcher detects credits & ranks invoice matches; Cloud Sync guards unauthenticated users', () => {
+  const sample = getSampleBankStatementCsv();
+  const parsed = parseBankStatementCsv(sample);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.transactions.length, 2); // excludes debit row
+
+  const docs = [
+    { id: 'inv_m1', type: 'invoice', number: 'INV-2026-002', clientId: 'c1', status: 'sent', currency: 'INR', taxMode: 'gst_intra', taxRate: 18, items: [{ description: 'Work', qty: 1, rate: 50000 }], payments: [] },
+    { id: 'inv_m2', type: 'invoice', number: 'INV-2026-003', clientId: 'c2', status: 'sent', currency: 'INR', taxMode: 'gst_intra', taxRate: 18, items: [{ description: 'Other', qty: 1, rate: 1000 }], payments: [] },
+  ];
+  const clients = [
+    { id: 'c1', name: 'Kiran Growth Digital' },
+    { id: 'c2', name: 'Other Client' },
+  ];
+  const matched = matchDepositsToInvoices(parsed.transactions, docs, clients);
+  assert.ok(matched[0].match);
+  assert.equal(matched[0].match.docId, 'inv_m1');
+  assert.equal(matched[0].match.confidence, 'high');
+  assert.equal(matched[1].match, null);
+
+  // HDFC-style preamble rows + DD/MM/YYYY format
+  const hdfcCsv = 'Account Statement\nAccount No: 1234\nDate,Narration,Chq/Ref No,Withdrawal Amt,Deposit Amt\n20/12/2026,NEFT INV-2026-002,UTR99,,59000.00\n';
+  const hp = parseBankStatementCsv(hdfcCsv);
+  assert.equal(hp.ok, true);
+  assert.equal(hp.transactions[0].date, '2026-12-20');
+  assert.equal(hp.transactions[0].amount, 59000);
+
+  // Cloud sync requires Firebase-signed-in user and enforces per-user Firestore rule snippet
+  assert.equal(canUseCloudSync(), false);
+  assert.ok(FIRESTORE_RULES_SNIPPET.includes('request.auth.uid == userId'));
 });
 
 console.log(`\nAll ${passed} tests passed.\n`);
