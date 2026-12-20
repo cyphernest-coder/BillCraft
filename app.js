@@ -11,11 +11,14 @@
   __mods["src/main.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
 const { getCurrentUser, isAuthenticated, refreshEmailVerification, sendVerificationEmail, signOut, subscribeAuth } = __req("src/lib/auth.js");
+const { downloadFile } = __req("src/lib/exports.js");
 const { esc, getEffectiveStatus } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { buildReminderTemplates, mailtoUrl, whatsappUrl } = __req("src/lib/reminders.js");
-const { getClientById, getDocumentById, getState, setActiveUser, subscribe, updateState } = __req("src/lib/store.js");
+const { createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, getClientById, getDocumentById, getState, listBusinesses, setActiveUser, shouldRemindBackup, subscribe, switchBusinessWorkspace, updateState } = __req("src/lib/store.js");
+const { bindAssistantEvents, renderAssistantView } = __req("src/views/assistant.js");
 const { bindAuthEvents, renderAuthView } = __req("src/views/auth.js");
+const { bindAutomationEvents, renderAutomationView } = __req("src/views/automation.js");
 const { bindBuilderEvents, renderBuilderView } = __req("src/views/builder.js");
 const { bindCatalogEvents, renderCatalogView } = __req("src/views/catalog.js");
 const { bindClientsEvents, openClientModal, renderClientsView } = __req("src/views/clients.js");
@@ -23,15 +26,37 @@ const { bindDashboardEvents, renderDashboardView } = __req("src/views/dashboard.
 const { bindDocumentsEvents, renderDocumentsView } = __req("src/views/documents.js");
 const { bindExpensesEvents, renderExpensesView } = __req("src/views/expenses.js");
 const { bindGstReportEvents, renderGstReportView } = __req("src/views/gst_report.js");
+const { renderHelpView } = __req("src/views/help.js");
 const { bindLandingEvents, renderLandingView } = __req("src/views/landing.js");
+const { bindPaymentsEvents, renderPaymentsView } = __req("src/views/payments.js");
+const { bindPublicPayEvents, renderPublicPayView } = __req("src/views/pay_view.js");
 const { bindRecurringEvents, renderRecurringView } = __req("src/views/recurring.js");
+const { bindReportsEvents, renderReportsView } = __req("src/views/reports.js");
 const { bindSettingsEvents, renderSettingsView } = __req("src/views/settings.js");
+const { bindSuppliersEvents, renderSuppliersView } = __req("src/views/suppliers.js");
 const { bindWizardEvents, renderWizardView, resetWizard } = __req("src/views/wizard.js");
 let mobileNavOpen = false;
 let verifyBannerDismissed = false;
+let backupBannerDismissed = false;
 
 // Bind active storage workspace to currently signed-in user on boot
 setActiveUser(getCurrentUser());
+
+function getStatelessPayToken() {
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const token = qs.get('pay');
+    if (token) return token;
+  } catch {
+    // ignore
+  }
+  const raw = window.location.hash || '';
+  if (raw.startsWith('#/pay?')) {
+    const hp = new URLSearchParams(raw.slice(6));
+    return hp.get('pay') || hp.get('token') || '';
+  }
+  return '';
+}
 
 function parseRoute() {
   const raw = window.location.hash || '#/';
@@ -104,8 +129,8 @@ function openReminderModal(docId) {
         <div class="bc-modal" role="dialog" aria-modal="true" aria-label="Send Reminder">
           <div class="bc-modal-head">
             <div>
-              <h2 class="bc-modal-title">${doc.type === 'quote' ? 'Share Quote' : 'Share / Payment Reminder'} — ${esc(doc.number)}</h2>
-              <p class="bc-modal-sub">${esc(client?.name || 'Client')} · Pick a tone and send in 1 click.</p>
+              <h2 class="bc-modal-title">${doc.type === 'quote' || doc.type === 'proforma' ? 'Share Document' : 'Share / Payment Reminder'} — ${esc(doc.number)}</h2>
+              <p class="bc-modal-sub">${esc(client?.name || 'Client')} · Includes stateless View & Pay link when applicable.</p>
             </div>
             <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
           </div>
@@ -114,7 +139,7 @@ function openReminderModal(docId) {
               ${templates.map((tp, i) => `<button type="button" class="bc-pill ${i === activeIdx ? 'active' : ''}" data-tone="${i}">${esc(tp.label)}</button>`).join('')}
             </div>
             <label class="bc-field"><span>Email Subject</span><input type="text" class="bc-input" id="rem-subject" value="${esc(t.subject)}" /></label>
-            <label class="bc-field"><span>Message</span><textarea rows="7" class="bc-input" id="rem-body">${esc(t.body)}</textarea></label>
+            <label class="bc-field"><span>Message</span><textarea rows="8" class="bc-input" id="rem-body">${esc(t.body)}</textarea></label>
             <div class="bc-reminder-actions">
               <button type="button" class="bc-btn bc-btn-secondary" id="rem-copy-btn">${icon('copy', 15)} Copy Text</button>
               <a href="${esc(mailHref)}" class="bc-btn bc-btn-secondary" id="rem-mail-link">${icon('mail', 15)} Open Email</a>
@@ -169,6 +194,7 @@ const ctx = {
   rerender: () => render(),
   onAuthSuccess: (user, isNew, next = '/setup') => {
     verifyBannerDismissed = false;
+    backupBannerDismissed = false;
     setActiveUser(user);
     resetWizard();
     const st = getState();
@@ -186,17 +212,52 @@ function renderShell(activePath, contentHtml) {
   const user = getCurrentUser();
   const isDark = state.ui.theme === 'dark';
   const overdueCount = state.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) === 'overdue').length;
+  const lowStockCount = (state.catalog || []).filter((i) => i.itemType === 'product' && Number(i.stockQty || 0) <= Number(i.minStock || 0)).length;
+  const businesses = listBusinesses();
+  const activeBizId = getActiveBusinessId();
+  const showBackupBanner = shouldRemindBackup(state) && !backupBannerDismissed;
 
-  const navItems = [
-    ['/dashboard', 'dashboard', 'Overview', 0],
-    ['/documents', 'fileText', 'Invoices & Quotes', overdueCount],
-    ['/builder', 'plus', 'Make Invoice', 0],
-    ['/clients', 'users', 'Clients', 0],
-    ['/catalog', 'catalog', 'Items Catalog', 0],
-    ['/gst-report', 'tax', 'GST / Tax Report', 0],
-    ['/expenses', 'wallet', 'Expenses & Profit', 0],
-    ['/recurring', 'repeat', 'Recurring', 0],
-    ['/settings', 'settings', 'Settings', 0],
+  const navGroups = [
+    {
+      label: 'OVERVIEW',
+      items: [
+        ['/dashboard', 'dashboard', 'Dashboard', 0],
+        ['/reports', 'barChart', 'Reports & Analytics', 0],
+      ],
+    },
+    {
+      label: 'SALES',
+      items: [
+        ['/documents', 'fileText', 'Invoices & Docs', overdueCount],
+        ['/builder', 'plus', 'Make Invoice', 0],
+        ['/clients', 'users', 'Customers', 0],
+        ['/payments', 'creditCard', 'Payments & TDS', 0],
+      ],
+    },
+    {
+      label: 'MANAGEMENT',
+      items: [
+        ['/catalog', 'box', 'Products & Stock', lowStockCount],
+        ['/expenses', 'wallet', 'Expenses', 0],
+        ['/suppliers', 'truck', 'Suppliers & ITC', 0],
+        ['/gst-report', 'tax', 'GST & Taxation', 0],
+      ],
+    },
+    {
+      label: 'INTELLIGENCE',
+      items: [
+        ['/assistant', 'bot', 'AI Assistant', 0],
+        ['/automation', 'zap', 'Automation', 0],
+        ['/recurring', 'repeat', 'Recurring', 0],
+      ],
+    },
+    {
+      label: 'SYSTEM',
+      items: [
+        ['/settings', 'settings', 'Settings', 0],
+        ['/help', 'help', 'Help & Support', 0],
+      ],
+    },
   ];
 
   return `
@@ -219,15 +280,31 @@ function renderShell(activePath, contentHtml) {
           <button type="button" class="bc-icon-btn bc-mobile-only" id="mobile-close-btn" aria-label="Close menu">${icon('x', 18)}</button>
         </div>
 
+        <div class="bc-biz-switcher">
+          <label class="bc-sr-only" for="side-biz-select">Switch business workspace</label>
+          <select id="side-biz-select" class="bc-biz-select" title="Switch Business">
+            ${businesses.map((bz) => `<option value="${esc(bz.id)}" ${bz.id === activeBizId ? 'selected' : ''}>${esc(bz.name)}</option>`).join('')}
+            <option value="__new__">+ New Business Workspace</option>
+          </select>
+        </div>
+
         <nav class="bc-side-nav">
-          ${navItems
+          ${navGroups
             .map(
-              ([href, ic, label, badge]) => `
-              <a href="#${href}" class="bc-nav-item ${activePath === href ? 'active' : ''}">
-                ${icon(ic, 17)}
-                <span>${esc(label)}</span>
-                ${badge > 0 ? `<span class="bc-nav-badge-red">${badge}</span>` : ''}
-              </a>`,
+              (grp) => `
+              <div class="bc-nav-group">
+                <div class="bc-nav-group-label">${esc(grp.label)}</div>
+                ${grp.items
+                  .map(
+                    ([href, ic, label, badge]) => `
+                    <a href="#${href}" class="bc-nav-item ${activePath === href ? 'active' : ''}">
+                      ${icon(ic, 16)}
+                      <span>${esc(label)}</span>
+                      ${badge > 0 ? `<span class="bc-nav-badge-red">${badge}</span>` : ''}
+                    </a>`,
+                  )
+                  .join('')}
+              </div>`,
             )
             .join('')}
         </nav>
@@ -266,6 +343,20 @@ function renderShell(activePath, contentHtml) {
               </div>`
             : ''
         }
+        ${
+          showBackupBanner
+            ? `<div class="bc-backup-banner bc-no-print" role="status">
+                <div class="bc-verify-banner-text">
+                  ${icon('shield', 16)}
+                  <span>You have <strong>${state.documents.filter((d) => d.type === 'invoice').length}</strong> invoices and haven't backed up in 7+ days. Download a safe JSON copy now.</span>
+                </div>
+                <div class="bc-verify-banner-actions">
+                  <button type="button" class="bc-btn bc-btn-primary bc-btn-sm" id="banner-backup-btn">${icon('download', 13)} Download Backup</button>
+                  <button type="button" class="bc-icon-btn" id="banner-backup-dismiss" aria-label="Dismiss backup reminder">${icon('x', 15)}</button>
+                </div>
+              </div>`
+            : ''
+        }
         ${contentHtml}
       </main>
     </div>
@@ -276,6 +367,15 @@ function render() {
   applyTheme();
   const root = document.getElementById('app');
   if (!root) return;
+
+  // Stateless public "?pay=<base64>" View & Pay link (bypasses auth gate completely)
+  const payToken = getStatelessPayToken();
+  if (payToken) {
+    root.innerHTML = renderPublicPayView(payToken);
+    bindPublicPayEvents(root, showToast);
+    return;
+  }
+
   const { path, params } = parseRoute();
 
   // Public routes
@@ -326,21 +426,39 @@ function render() {
   } else if (path === '/clients') {
     bodyHtml = renderClientsView(state);
     bindFn = bindClientsEvents;
+  } else if (path === '/payments') {
+    bodyHtml = renderPaymentsView(state);
+    bindFn = bindPaymentsEvents;
   } else if (path === '/catalog') {
     bodyHtml = renderCatalogView(state);
     bindFn = bindCatalogEvents;
-  } else if (path === '/gst-report') {
-    bodyHtml = renderGstReportView(state);
-    bindFn = bindGstReportEvents;
   } else if (path === '/expenses') {
     bodyHtml = renderExpensesView(state);
     bindFn = bindExpensesEvents;
+  } else if (path === '/suppliers') {
+    bodyHtml = renderSuppliersView(state);
+    bindFn = bindSuppliersEvents;
+  } else if (path === '/gst-report') {
+    bodyHtml = renderGstReportView(state);
+    bindFn = bindGstReportEvents;
+  } else if (path === '/reports') {
+    bodyHtml = renderReportsView(state);
+    bindFn = bindReportsEvents;
+  } else if (path === '/assistant') {
+    bodyHtml = renderAssistantView(state);
+    bindFn = bindAssistantEvents;
+  } else if (path === '/automation') {
+    bodyHtml = renderAutomationView(state);
+    bindFn = bindAutomationEvents;
   } else if (path === '/recurring') {
     bodyHtml = renderRecurringView(state);
     bindFn = bindRecurringEvents;
   } else if (path === '/settings') {
     bodyHtml = renderSettingsView(state);
     bindFn = bindSettingsEvents;
+  } else if (path === '/help') {
+    bodyHtml = renderHelpView(state);
+    bindFn = null;
   } else {
     window.location.hash = '#/dashboard';
     return;
@@ -360,6 +478,32 @@ function render() {
   root.querySelector('#mobile-close-btn')?.addEventListener('click', closeNav);
   root.querySelector('#sidebar-backdrop')?.addEventListener('click', closeNav);
   root.querySelectorAll('.bc-nav-item').forEach((el) => el.addEventListener('click', closeNav));
+
+  root.querySelector('#side-biz-select')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (val === '__new__') {
+      const name = window.prompt('Enter new business name:');
+      if (name && name.trim()) {
+        createBusinessWorkspace(name.trim());
+        showToast(`Created workspace "${name.trim()}".`, 'success');
+      } else {
+        render();
+      }
+      return;
+    }
+    switchBusinessWorkspace(val);
+    showToast('Switched business workspace.', 'success');
+  });
+
+  root.querySelector('#banner-backup-btn')?.addEventListener('click', () => {
+    downloadFile(`billcraft-backup-v2-${new Date().toISOString().slice(0, 10)}.json`, exportJsonBackup(), 'application/json');
+    showToast('Backup JSON v2.0 downloaded!', 'success');
+  });
+  root.querySelector('#banner-backup-dismiss')?.addEventListener('click', () => {
+    backupBannerDismissed = true;
+    render();
+  });
+
   root.querySelector('#verify-resend-btn')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -1174,6 +1318,365 @@ Object.defineProperty(__exp, "signOut", { get: () => signOut, enumerable: true }
 Object.defineProperty(__exp, "updateCurrentUserProfile", { get: () => updateCurrentUserProfile, enumerable: true });
 
   };
+  __mods["src/lib/exports.js"] = function(__exp, __req) {
+const { buildCsv, computeDocumentTotals, getEffectiveStatus, getGstr1Period, round2, todayIso } = __req("src/lib/format.js");
+const { formatPlaceOfSupply, validateGstin } = __req("src/lib/india.js");
+const { getClientById } = __req("src/lib/store.js");
+function downloadFile(filename, content, mimeType = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportDocumentsCsv(documents) {
+  const headers = [
+    'Number', 'PO Number', 'Type', 'Status', 'Client', 'Place of Supply',
+    'Issue Date', 'Due Date', 'Currency', 'Subtotal', 'Discount', 'Taxable Value',
+    'CGST', 'SGST', 'IGST', 'Tax Total', 'RCM', 'Shipping', 'Round-Off',
+    'Grand Total', 'Cash Paid', 'TDS Deducted', 'Balance Due', 'Tax Mode',
+  ];
+  const rows = documents.map((doc) => {
+    const t = computeDocumentTotals(doc);
+    const client = getClientById(doc.clientId);
+    return [
+      doc.number,
+      doc.poNumber || '',
+      doc.type,
+      getEffectiveStatus(doc),
+      client?.name || doc.clientSnapshot?.name || '',
+      formatPlaceOfSupply(doc.placeOfSupply || client?.stateCode || ''),
+      doc.issueDate,
+      doc.dueDate,
+      doc.currency,
+      t.subtotal.toFixed(2),
+      t.totalDiscount.toFixed(2),
+      t.taxableAmount.toFixed(2),
+      t.cgst.toFixed(2),
+      t.sgst.toFixed(2),
+      t.igst.toFixed(2),
+      t.taxTotal.toFixed(2),
+      t.rcm ? 'Yes' : 'No',
+      t.shippingCharge.toFixed(2),
+      t.roundOffAmt.toFixed(2),
+      t.total.toFixed(2),
+      t.netCashPaid.toFixed(2),
+      t.tdsTotal.toFixed(2),
+      t.balanceDue.toFixed(2),
+      doc.taxMode || 'gst_intra',
+    ];
+  });
+  downloadFile(`billcraft-documents-${todayIso()}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
+}
+
+function exportClientsCsv(clients, documents) {
+  const headers = ['Client Name', 'Contact', 'Email', 'Phone', 'State', 'GSTIN / Tax ID', 'Currency', 'Total Billed', 'Total Paid', 'TDS', 'Balance Due'];
+  const rows = clients.map((c) => {
+    const clientInvoices = documents.filter((d) => d.clientId === c.id && d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
+    const billed = clientInvoices.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
+    const paid = clientInvoices.reduce((s, d) => s + computeDocumentTotals(d).netCashPaid, 0);
+    const tds = clientInvoices.reduce((s, d) => s + computeDocumentTotals(d).tdsTotal, 0);
+    const due = clientInvoices.reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0);
+    return [c.name, c.contactName, c.email, c.phone, c.state || '', c.taxId || '', c.currency, billed.toFixed(2), paid.toFixed(2), tds.toFixed(2), due.toFixed(2)];
+  });
+  downloadFile(`billcraft-clients-${todayIso()}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
+}
+
+function exportCatalogCsv(catalog) {
+  const headers = ['Item Name', 'Type', 'SKU', 'Category', 'HSN/SAC', 'Unit', 'Purchase Price', 'Rate', 'GST %', 'Stock Qty', 'Min Stock', 'Description'];
+  const rows = catalog.map((it) => [
+    it.name,
+    it.itemType || 'service',
+    it.sku || '',
+    it.category || '',
+    it.hsn || '',
+    it.unit || '',
+    Number(it.purchasePrice || 0).toFixed(2),
+    Number(it.rate || 0).toFixed(2),
+    String(it.taxRate ?? 18),
+    String(it.stockQty ?? 0),
+    String(it.minStock ?? 0),
+    it.description || '',
+  ]);
+  downloadFile(`billcraft-catalog-${todayIso()}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
+}
+
+function exportExpensesCsv(expenses) {
+  const headers = ['Date', 'Category', 'Vendor', 'Method', 'Currency', 'Amount', 'Tax Amount', 'Recurring', 'Note'];
+  const rows = expenses.map((e) => [
+    e.date,
+    e.category,
+    e.vendor,
+    e.method || '',
+    e.currency,
+    Number(e.amount || 0).toFixed(2),
+    Number(e.taxAmount || 0).toFixed(2),
+    e.recurring || 'No',
+    e.note || '',
+  ]);
+  downloadFile(`billcraft-expenses-${todayIso()}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
+}
+
+function exportPaymentsCsv(documents) {
+  const headers = ['Date', 'Invoice #', 'Client', 'Method', 'Reference / UTR', 'Currency', 'Net Cash Received', 'TDS Deducted', 'Gross Settled'];
+  const rows = [];
+  for (const doc of documents) {
+    if (getEffectiveStatus(doc) === 'void') continue;
+    const client = getClientById(doc.clientId);
+    for (const p of doc.payments || []) {
+      const cash = round2(Number(p.amount) || 0);
+      const tds = round2(Number(p.tdsAmount) || 0);
+      rows.push([p.date, doc.number, client?.name || doc.clientSnapshot?.name || '', p.method || '', p.note || '', doc.currency || 'INR', cash.toFixed(2), tds.toFixed(2), round2(cash + tds).toFixed(2)]);
+    }
+  }
+  downloadFile(`billcraft-payments-${todayIso()}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
+}
+
+function exportGstReportCsv(invoices, periodLabel = 'all') {
+  const headers = [
+    'Document Number', 'Type', 'Document Date', 'Receiver Name', 'Receiver GSTIN',
+    'Place of Supply', 'Supply Type', 'RCM', 'Currency', 'Taxable Value',
+    'Default Rate (%)', 'CGST', 'SGST', 'IGST', 'Total Tax', 'Invoice Value',
+  ];
+  const rows = invoices
+    .filter((d) => ['invoice', 'credit_note', 'debit_note'].includes(d.type) && getEffectiveStatus(d) !== 'void')
+    .map((doc) => {
+      const t = computeDocumentTotals(doc);
+      const c = getClientById(doc.clientId);
+      const supplyType = doc.taxMode === 'gst_intra' ? 'Intra-State' : doc.taxMode === 'gst_inter' ? 'Inter-State' : doc.taxMode || 'None';
+      return [
+        doc.number,
+        doc.type,
+        doc.issueDate,
+        c?.name || doc.clientSnapshot?.name || '',
+        c?.taxId || doc.clientSnapshot?.taxId || 'Unregistered / B2C',
+        formatPlaceOfSupply(doc.placeOfSupply || c?.stateCode || c?.state || ''),
+        supplyType,
+        t.rcm ? 'Y' : 'N',
+        doc.currency,
+        t.taxableAmount.toFixed(2),
+        t.hasLineTax ? 'Mixed' : String(doc.taxRate || 0),
+        t.cgst.toFixed(2),
+        t.sgst.toFixed(2),
+        t.igst.toFixed(2),
+        t.taxTotal.toFixed(2),
+        t.total.toFixed(2),
+      ];
+    });
+  const slug = String(periodLabel).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  downloadFile(`billcraft-gst-register-${slug}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
+}
+
+/**
+ * Formats date YYYY-MM-DD -> DD-MM-YYYY for Indian GST Offline Tool JSON schema.
+ */
+function toGstrDate(iso) {
+  const parts = String(iso || '').slice(0, 10).split('-');
+  if (parts.length !== 3) return iso || '';
+  return `${parts[2]}-${parts[1]}-${parts[0]}`;
+}
+
+/**
+ * Builds an Indian GST Offline Tool compatible GSTR-1 JSON object
+ * with b2b, b2cs, cdnr, and hsn summary sections strictly from actual records.
+ */
+function buildGstr1Json(documents, business, clients = [], fp = getGstr1Period(todayIso())) {
+  const sellerGstin = String(business?.taxId || '').trim().toUpperCase();
+  const sellerPos = business?.stateCode || validateGstin(sellerGstin).stateCode || '29';
+  const clientMap = new Map(clients.map((c) => [c.id, c]));
+
+  const b2bMap = new Map();
+  const b2csMap = new Map();
+  const cdnrMap = new Map();
+  const hsnMap = new Map();
+  let curGt = 0;
+
+  const validDocs = (documents || []).filter(
+    (d) => ['invoice', 'credit_note', 'debit_note'].includes(d.type) && getEffectiveStatus(d) !== 'void' && (d.currency || 'INR') === 'INR',
+  );
+
+  for (const doc of validDocs) {
+    const t = computeDocumentTotals(doc);
+    const client = clientMap.get(doc.clientId) || doc.clientSnapshot || {};
+    const ctin = String(client?.taxId || '').trim().toUpperCase();
+    const isB2b = validateGstin(ctin).valid;
+    const pos = String(doc.placeOfSupply || client?.stateCode || validateGstin(ctin).stateCode || sellerPos).padStart(2, '0');
+    const isInter = doc.taxMode === 'gst_inter' || pos !== sellerPos;
+    const sign = doc.type === 'credit_note' ? -1 : 1;
+
+    // Group invoice items by effective GST slab
+    const rateBuckets = new Map();
+    for (const it of t.items) {
+      const rt = doc.taxMode === 'none' ? 0 : round2(Number(it.effectiveTaxRate ?? doc.taxRate ?? 0));
+      const txval = round2(Number(it.lineTaxable ?? it.net ?? 0));
+      const taxAmt = round2(Number(it.itemTaxAmt ?? 0));
+      const prev = rateBuckets.get(rt) || { txval: 0, iamt: 0, camt: 0, samt: 0 };
+      prev.txval = round2(prev.txval + txval);
+      if (isInter) {
+        prev.iamt = round2(prev.iamt + taxAmt);
+      } else {
+        const half = round2(taxAmt / 2);
+        prev.camt = round2(prev.camt + half);
+        prev.samt = round2(prev.samt + (taxAmt - half));
+      }
+      rateBuckets.set(rt, prev);
+
+      // HSN/SAC summary
+      const hsnCode = String(it.hsn || business?.defaultHsn || '998314').trim();
+      const hsnKey = `${hsnCode}|${rt}`;
+      const hPrev = hsnMap.get(hsnKey) || { hsn_sc: hsnCode, desc: String(it.description || '').slice(0, 30), uqc: 'OTH', qty: 0, val: 0, txval: 0, iamt: 0, camt: 0, samt: 0, rt };
+      hPrev.qty = round2(hPrev.qty + sign * Number(it.qty || 0));
+      hPrev.txval = round2(hPrev.txval + sign * txval);
+      hPrev.val = round2(hPrev.val + sign * (txval + taxAmt));
+      if (isInter) hPrev.iamt = round2(hPrev.iamt + sign * taxAmt);
+      else {
+        const half = round2(taxAmt / 2);
+        hPrev.camt = round2(hPrev.camt + sign * half);
+        hPrev.samt = round2(hPrev.samt + sign * (taxAmt - half));
+      }
+      hsnMap.set(hsnKey, hPrev);
+    }
+
+    const itms = [...rateBuckets.entries()].map(([rt, b], idx) => ({
+      num: idx + 1,
+      itm_det: {
+        txval: b.txval,
+        rt,
+        iamt: b.iamt,
+        camt: b.camt,
+        samt: b.samt,
+        csamt: 0,
+      },
+    }));
+
+    if (doc.type === 'invoice') {
+      curGt = round2(curGt + t.total);
+      if (isB2b) {
+        if (!b2bMap.has(ctin)) b2bMap.set(ctin, { ctin, inv: [] });
+        b2bMap.get(ctin).inv.push({
+          inum: doc.number,
+          idt: toGstrDate(doc.issueDate),
+          val: t.total,
+          pos,
+          rchrg: t.rcm ? 'Y' : 'N',
+          inv_typ: 'R',
+          itms,
+        });
+      } else {
+        for (const [rt, b] of rateBuckets.entries()) {
+          const sply_ty = isInter ? 'INTER' : 'INTRA';
+          const key = `${sply_ty}|${pos}|${rt}`;
+          const prev = b2csMap.get(key) || { sply_ty, pos, typ: 'OE', rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+          prev.txval = round2(prev.txval + b.txval);
+          prev.iamt = round2(prev.iamt + b.iamt);
+          prev.camt = round2(prev.camt + b.camt);
+          prev.samt = round2(prev.samt + b.samt);
+          b2csMap.set(key, prev);
+        }
+      }
+    } else if (isB2b) {
+      if (!cdnrMap.has(ctin)) cdnrMap.set(ctin, { ctin, nt: [] });
+      cdnrMap.get(ctin).nt.push({
+        ntty: doc.type === 'credit_note' ? 'C' : 'D',
+        nt_num: doc.number,
+        nt_dt: toGstrDate(doc.issueDate),
+        inum: doc.originalInvoiceNumber || '',
+        idt: toGstrDate(doc.originalInvoiceDate || ''),
+        val: t.total,
+        pos,
+        rchrg: t.rcm ? 'Y' : 'N',
+        itms,
+      });
+    }
+  }
+
+  return {
+    gstin: sellerGstin,
+    fp,
+    gt: curGt,
+    cur_gt: curGt,
+    version: 'GST3.1.4',
+    hash: 'hash',
+    b2b: [...b2bMap.values()],
+    b2cs: [...b2csMap.values()],
+    cdnr: [...cdnrMap.values()],
+    hsn: {
+      data: [...hsnMap.values()].map((h, i) => ({ num: i + 1, ...h, csamt: 0 })),
+    },
+  };
+}
+
+function exportGstr1Json(documents, business, clients = [], periodLabel = 'all') {
+  const fp = getGstr1Period(todayIso());
+  const payload = buildGstr1Json(documents, business, clients, fp);
+  const slug = String(periodLabel).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  downloadFile(`billcraft-gstr1-${fp}-${slug}.json`, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+  return payload;
+}
+
+function computeGstr3bSummary(documents = [], purchases = [], primaryCur = 'INR') {
+  const validInvs = documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || primaryCur) === primaryCur);
+  const cns = documents.filter((d) => d.type === 'credit_note' && getEffectiveStatus(d) !== 'void' && (d.currency || primaryCur) === primaryCur);
+  const dns = documents.filter((d) => d.type === 'debit_note' && getEffectiveStatus(d) !== 'void' && (d.currency || primaryCur) === primaryCur);
+
+  let taxableOut = 0;
+  let exemptOut = 0;
+  let rcmOut = 0;
+  let cgstOut = 0;
+  let sgstOut = 0;
+  let igstOut = 0;
+
+  for (const inv of validInvs) {
+    const t = computeDocumentTotals(inv);
+    if (t.rcm) {
+      rcmOut = round2(rcmOut + t.taxableAmount);
+      continue;
+    }
+    if (inv.taxMode === 'none' || t.taxTotal === 0) exemptOut = round2(exemptOut + t.taxableAmount);
+    else taxableOut = round2(taxableOut + t.taxableAmount);
+    cgstOut = round2(cgstOut + t.cgst);
+    sgstOut = round2(sgstOut + t.sgst);
+    igstOut = round2(igstOut + t.igst);
+  }
+  for (const cn of cns) {
+    const t = computeDocumentTotals(cn);
+    taxableOut = round2(taxableOut - t.taxableAmount);
+    cgstOut = round2(cgstOut - t.cgst);
+    sgstOut = round2(sgstOut - t.sgst);
+    igstOut = round2(igstOut - t.igst);
+  }
+  for (const dn of dns) {
+    const t = computeDocumentTotals(dn);
+    taxableOut = round2(taxableOut + t.taxableAmount);
+    cgstOut = round2(cgstOut + t.cgst);
+    sgstOut = round2(sgstOut + t.sgst);
+    igstOut = round2(igstOut + t.igst);
+  }
+
+  const itcTotal = round2(purchases.filter((p) => (p.currency || primaryCur) === primaryCur).reduce((s, p) => s + Number(p.taxAmount || 0), 0));
+  const totalOutTax = round2(cgstOut + sgstOut + igstOut);
+  const netPayable = round2(Math.max(0, totalOutTax - itcTotal));
+
+  return { taxableOut, exemptOut, rcmOut, cgstOut, sgstOut, igstOut, totalOutTax, itcTotal, netPayable };
+}
+
+Object.defineProperty(__exp, "downloadFile", { get: () => downloadFile, enumerable: true });
+Object.defineProperty(__exp, "exportDocumentsCsv", { get: () => exportDocumentsCsv, enumerable: true });
+Object.defineProperty(__exp, "exportClientsCsv", { get: () => exportClientsCsv, enumerable: true });
+Object.defineProperty(__exp, "exportCatalogCsv", { get: () => exportCatalogCsv, enumerable: true });
+Object.defineProperty(__exp, "exportExpensesCsv", { get: () => exportExpensesCsv, enumerable: true });
+Object.defineProperty(__exp, "exportPaymentsCsv", { get: () => exportPaymentsCsv, enumerable: true });
+Object.defineProperty(__exp, "exportGstReportCsv", { get: () => exportGstReportCsv, enumerable: true });
+Object.defineProperty(__exp, "buildGstr1Json", { get: () => buildGstr1Json, enumerable: true });
+Object.defineProperty(__exp, "exportGstr1Json", { get: () => exportGstr1Json, enumerable: true });
+Object.defineProperty(__exp, "computeGstr3bSummary", { get: () => computeGstr3bSummary, enumerable: true });
+
+  };
   __mods["src/lib/format.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
 /**
@@ -1316,13 +1819,71 @@ function monthKey(isoDate) {
 }
 
 /**
- * Computes complete financial breakdown for an invoice or quote.
+ * Parses an RFC-4180 CSV string into an array of row arrays (handles quoted fields,
+ * escaped quotes, commas inside quotes, and CRLF/LF newlines).
+ */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (src[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => String(c || '').trim() !== ''));
+}
+
+/**
+ * Computes complete financial breakdown for an invoice, quote, proforma,
+ * credit note, debit note, or delivery challan.
  *
  * Tax modes:
  * - 'none': no tax
  * - 'flat': single Tax/VAT rate applied after discount (or per line item if specified)
  * - 'gst_intra': India GST split equally into CGST (rate/2) + SGST (rate/2)
  * - 'gst_inter': India IGST (full rate)
+ *
+ * Supports:
+ * - pricingMode: 'exclusive' (default) | 'inclusive' (tax extracted from item rate)
+ * - rcm: boolean (Reverse Charge Mechanism — GST shown for reference, excluded from payable total)
+ * - shippingCharge: number (added before round-off)
+ * - roundOffEnabled: boolean (rounds grand total to nearest whole unit)
+ * - payments[].tdsAmount / tdsRate: tracks Gross Settled vs Net Cash Received vs TDS Receivable
  */
 function computeDocumentTotals(doc) {
   const items = Array.isArray(doc?.items) ? doc.items : [];
@@ -1331,21 +1892,44 @@ function computeDocumentTotals(doc) {
   let hasLineTax = false;
   const fallbackRate = Math.max(0, Number(doc?.taxRate) || 0);
   const taxMode = doc?.taxMode || 'gst_intra';
+  const pricingMode = doc?.pricingMode === 'inclusive' ? 'inclusive' : 'exclusive';
+  const rcm = Boolean(doc?.rcm) && taxMode !== 'none';
+  const shippingCharge = round2(Math.max(0, Number(doc?.shippingCharge) || 0));
+  const roundOffEnabled = Boolean(doc?.roundOffEnabled);
 
   const computedItems = items.map((item) => {
     const qty = Math.max(0, Number(item.qty) || 0);
     const rate = Math.max(0, Number(item.rate) || 0);
-    const gross = round2(qty * rate);
-    const discPct = Math.min(100, Math.max(0, Number(item.discountPct) || 0));
-    const discAmt = round2(gross * (discPct / 100));
-    const net = round2(gross - discAmt);
-    subtotal += gross;
-    itemDiscountTotal += discAmt;
     const itemTaxRate = item.taxRate === '' || item.taxRate == null ? null : Math.max(0, Number(item.taxRate) || 0);
     if (taxMode !== 'none' && itemTaxRate !== null) {
       hasLineTax = true;
     }
-    return { ...item, qty, rate, gross, discountPct: discPct, discountAmt: discAmt, net, explicitTaxRate: itemTaxRate };
+    const effectiveRate = taxMode === 'none' ? 0 : itemTaxRate !== null ? itemTaxRate : fallbackRate;
+    const rawGross = round2(qty * rate);
+    const discPct = Math.min(100, Math.max(0, Number(item.discountPct) || 0));
+    const rawDiscAmt = round2(rawGross * (discPct / 100));
+    const rawNet = round2(rawGross - rawDiscAmt);
+
+    // If tax-inclusive, extract the pre-tax base so GST lines always add up cleanly
+    const divisor = pricingMode === 'inclusive' && effectiveRate > 0 ? 1 + effectiveRate / 100 : 1;
+    const gross = divisor > 1 ? round2(rawGross / divisor) : rawGross;
+    const discAmt = divisor > 1 ? round2(rawDiscAmt / divisor) : rawDiscAmt;
+    const net = divisor > 1 ? round2(rawNet / divisor) : rawNet;
+
+    subtotal += gross;
+    itemDiscountTotal += discAmt;
+    return {
+      ...item,
+      qty,
+      rate,
+      gross,
+      discountPct: discPct,
+      discountAmt: discAmt,
+      net,
+      rawNet,
+      explicitTaxRate: itemTaxRate,
+      effectiveTaxRate: effectiveRate,
+    };
   });
 
   subtotal = round2(subtotal);
@@ -1369,7 +1953,7 @@ function computeDocumentTotals(doc) {
   let taxLines = [];
 
   if (taxMode !== 'none') {
-    if (hasLineTax) {
+    if (hasLineTax || pricingMode === 'inclusive') {
       // Proportional invoice discount distributed across lines for accurate mixed-slab GST
       taxTotal = round2(
         computedItems.reduce((sum, it) => {
@@ -1377,6 +1961,7 @@ function computeDocumentTotals(doc) {
           const effectiveRate = it.explicitTaxRate !== null ? it.explicitTaxRate : fallbackRate;
           const lineTax = round2(lineTaxable * (effectiveRate / 100));
           it.itemTaxAmt = lineTax;
+          it.lineTaxable = lineTaxable;
           it.effectiveTaxRate = effectiveRate;
           return sum + lineTax;
         }, 0),
@@ -1384,11 +1969,14 @@ function computeDocumentTotals(doc) {
     } else if (fallbackRate > 0) {
       taxTotal = round2(taxableAmount * (fallbackRate / 100));
       computedItems.forEach((it) => {
+        const lineTaxable = round2(it.net * discountRatio);
+        it.lineTaxable = lineTaxable;
         it.effectiveTaxRate = fallbackRate;
-        it.itemTaxAmt = round2(round2(it.net * discountRatio) * (fallbackRate / 100));
+        it.itemTaxAmt = round2(lineTaxable * (fallbackRate / 100));
       });
     } else {
       computedItems.forEach((it) => {
+        it.lineTaxable = round2(it.net * discountRatio);
         it.effectiveTaxRate = 0;
         it.itemTaxAmt = 0;
       });
@@ -1417,14 +2005,24 @@ function computeDocumentTotals(doc) {
     }
   } else {
     computedItems.forEach((it) => {
+      it.lineTaxable = round2(it.net * discountRatio);
       it.effectiveTaxRate = 0;
       it.itemTaxAmt = 0;
     });
   }
 
-  const total = round2(taxableAmount + taxTotal);
+  // Under Reverse Charge Mechanism (RCM), the recipient pays GST directly to the government,
+  // so tax is reported on the invoice but excluded from the supplier's payable total.
+  const payableTax = rcm ? 0 : taxTotal;
+  const preRoundTotal = round2(taxableAmount + payableTax + shippingCharge);
+  const roundedTotal = roundOffEnabled ? Math.round(preRoundTotal) : preRoundTotal;
+  const roundOffAmt = round2(roundedTotal - preRoundTotal);
+  const total = round2(roundedTotal);
+
   const payments = Array.isArray(doc?.payments) ? doc.payments : [];
-  const amountPaid = round2(payments.reduce((sum, p) => sum + Math.max(0, Number(p.amount) || 0), 0));
+  const tdsTotal = round2(payments.reduce((sum, p) => sum + Math.max(0, Number(p.tdsAmount) || 0), 0));
+  const netCashPaid = round2(payments.reduce((sum, p) => sum + Math.max(0, Number(p.amount) || 0), 0));
+  const amountPaid = round2(netCashPaid + tdsTotal);
   const balanceDue = round2(Math.max(0, total - amountPaid));
 
   return {
@@ -1435,12 +2033,21 @@ function computeDocumentTotals(doc) {
     totalDiscount: round2(itemDiscountTotal + docDiscountAmt),
     taxableAmount,
     taxTotal,
+    payableTax,
+    rcm,
+    pricingMode,
+    shippingCharge,
+    roundOffEnabled,
+    roundOffAmt,
     cgst,
     sgst,
     igst,
     hasLineTax,
     taxLines,
+    preRoundTotal,
     total,
+    tdsTotal,
+    netCashPaid,
     amountPaid,
     balanceDue,
   };
@@ -1452,7 +2059,7 @@ function computeDocumentTotals(doc) {
 function getEffectiveStatus(doc, refIso = todayIso()) {
   if (!doc) return 'draft';
   if (doc.status === 'void') return 'void';
-  if (doc.type === 'quote') {
+  if (['quote', 'challan', 'proforma'].includes(doc.type)) {
     return doc.status || 'draft';
   }
   const totals = computeDocumentTotals(doc);
@@ -1461,6 +2068,9 @@ function getEffectiveStatus(doc, refIso = todayIso()) {
   }
   if (doc.status === 'draft') {
     return 'draft';
+  }
+  if (doc.type === 'credit_note' || doc.type === 'debit_note') {
+    return doc.status || 'issued';
   }
   if (doc.dueDate && daysUntil(doc.dueDate, refIso) < 0) {
     return 'overdue';
@@ -1477,6 +2087,22 @@ function getIndianFY(isoDate = todayIso()) {
   const m = d.getMonth() + 1;
   const startYear = m >= 4 ? y : y - 1;
   return `FY ${startYear}-${String(startYear + 1).slice(-2)}`;
+}
+
+function getIndianFYShort(isoDate = todayIso()) {
+  const d = parseIsoDate(isoDate) || new Date();
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  const startYear = m >= 4 ? y : y - 1;
+  return `${String(startYear).slice(-2)}-${String(startYear + 1).slice(-2)}`;
+}
+
+/**
+ * GSTR-1 return period code in MMYYYY format (e.g. "122026").
+ */
+function getGstr1Period(isoDate = todayIso()) {
+  const d = parseIsoDate(isoDate) || new Date();
+  return `${String(d.getMonth() + 1).padStart(2, '0')}${d.getFullYear()}`;
 }
 
 function getIndianQuarter(isoDate = todayIso()) {
@@ -1619,9 +2245,12 @@ Object.defineProperty(__exp, "parseIsoDate", { get: () => parseIsoDate, enumerab
 Object.defineProperty(__exp, "formatDate", { get: () => formatDate, enumerable: true });
 Object.defineProperty(__exp, "daysUntil", { get: () => daysUntil, enumerable: true });
 Object.defineProperty(__exp, "monthKey", { get: () => monthKey, enumerable: true });
+Object.defineProperty(__exp, "parseCsv", { get: () => parseCsv, enumerable: true });
 Object.defineProperty(__exp, "computeDocumentTotals", { get: () => computeDocumentTotals, enumerable: true });
 Object.defineProperty(__exp, "getEffectiveStatus", { get: () => getEffectiveStatus, enumerable: true });
 Object.defineProperty(__exp, "getIndianFY", { get: () => getIndianFY, enumerable: true });
+Object.defineProperty(__exp, "getIndianFYShort", { get: () => getIndianFYShort, enumerable: true });
+Object.defineProperty(__exp, "getGstr1Period", { get: () => getGstr1Period, enumerable: true });
 Object.defineProperty(__exp, "getIndianQuarter", { get: () => getIndianQuarter, enumerable: true });
 Object.defineProperty(__exp, "amountInWords", { get: () => amountInWords, enumerable: true });
 Object.defineProperty(__exp, "buildUpiUri", { get: () => buildUpiUri, enumerable: true });
@@ -1629,164 +2258,219 @@ Object.defineProperty(__exp, "uid", { get: () => uid, enumerable: true });
 Object.defineProperty(__exp, "debounce", { get: () => debounce, enumerable: true });
 
   };
-  __mods["src/lib/icons.js"] = function(__exp, __req) {
+  __mods["src/lib/india.js"] = function(__exp, __req) {
 /**
- * Crisp 24x24 inline SVG icon library (zero external dependencies).
+ * Indian GST states, GSTIN validation (including official Mod-36 checksum),
+ * automatic intra-state vs inter-state detection, and common HSN/SAC presets.
  */
-const PATHS = {
-  logo: '<rect x="3" y="3" width="18" height="18" rx="4" stroke="currentColor" stroke-width="2"/><path d="M8 8h8M8 12h6M8 16h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="2" fill="currentColor"/>',
-  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
-  fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/>',
-  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
-  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
-  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
-  wallet: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M16 12h.01"/><path d="M2 10h20"/>',
-  repeat: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
-  catalog: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
-  tax: '<path d="M9 14l6-6"/><circle cx="9.5" cy="8.5" r="1.5"/><circle cx="14.5" cy="13.5" r="1.5"/><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/>',
-  building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M16 10h.01M8 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
-  signature: '<path d="M3 17c3.333-3.333 5-6 5-8s-1-3-2-3-2 2-1 5 4 6 6 6 3-3 4-5 1 4 3 4 3-1 3-1"/><line x1="3" y1="21" x2="21" y2="21"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
-  check: '<polyline points="20 6 9 17 4 12"/>',
-  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
-  x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
-  alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-  ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
-  printer: '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
-  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
-  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
-  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-  send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
-  message: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
-  mail: '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>',
-  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
-  edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
-  arrowRight: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
-  arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
-  search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
-  sparkle: '<path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/>',
-  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
-  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
-  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
-  crown: '<path d="M2 18l2-11 5 4 3-6 3 6 5-4 2 11z"/><line x1="2" y1="21" x2="22" y2="21"/>',
-  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
-  sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
-  menu: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
-  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
-  trendingUp: '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>',
-  qr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2M20 14v2"/>',
-  external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
-  dollar: '<line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
-  globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
-  convert: '<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/>',
-  wand: '<path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8L19 13M17.8 6.2L19 5M3 21l9-9M12.2 6.2L11 5"/>',
-  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
-  eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
-  statement: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h8M8 17h5"/>',
-};
 
-let logoSeq = 0;
+const INDIAN_STATES = [
+  { code: '01', name: 'Jammu & Kashmir' },
+  { code: '02', name: 'Himachal Pradesh' },
+  { code: '03', name: 'Punjab' },
+  { code: '04', name: 'Chandigarh' },
+  { code: '05', name: 'Uttarakhand' },
+  { code: '06', name: 'Haryana' },
+  { code: '07', name: 'Delhi' },
+  { code: '08', name: 'Rajasthan' },
+  { code: '09', name: 'Uttar Pradesh' },
+  { code: '10', name: 'Bihar' },
+  { code: '11', name: 'Sikkim' },
+  { code: '12', name: 'Arunachal Pradesh' },
+  { code: '13', name: 'Nagaland' },
+  { code: '14', name: 'Manipur' },
+  { code: '15', name: 'Mizoram' },
+  { code: '16', name: 'Tripura' },
+  { code: '17', name: 'Meghalaya' },
+  { code: '18', name: 'Assam' },
+  { code: '19', name: 'West Bengal' },
+  { code: '20', name: 'Jharkhand' },
+  { code: '21', name: 'Odisha' },
+  { code: '22', name: 'Chhattisgarh' },
+  { code: '23', name: 'Madhya Pradesh' },
+  { code: '24', name: 'Gujarat' },
+  { code: '26', name: 'Dadra & Nagar Haveli and Daman & Diu' },
+  { code: '27', name: 'Maharashtra' },
+  { code: '29', name: 'Karnataka' },
+  { code: '30', name: 'Goa' },
+  { code: '31', name: 'Lakshadweep' },
+  { code: '32', name: 'Kerala' },
+  { code: '33', name: 'Tamil Nadu' },
+  { code: '34', name: 'Puducherry' },
+  { code: '35', name: 'Andaman & Nicobar Islands' },
+  { code: '36', name: 'Telangana' },
+  { code: '37', name: 'Andhra Pradesh' },
+  { code: '38', name: 'Ladakh' },
+  { code: '97', name: 'Other Territory' },
+];
 
-function logoMark(size = 32, className = '') {
-  const id = `bcl_${++logoSeq}`;
-  return `<svg class="bc-icon bc-logo-svg ${className}" width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="${id}_bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#10b981"/><stop offset="52%" stop-color="#059669"/><stop offset="100%" stop-color="#047857"/></linearGradient><linearGradient id="${id}_gl" x1="0" y1="0" x2="0" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient><linearGradient id="${id}_sh" x1="16" y1="12" x2="46" y2="52" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#ecfdf5"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#${id}_bg)"/><rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/><path d="M18 2h28a16 16 0 0 1 16 16v8C48 22 22 24 2 28V18A16 16 0 0 1 18 2z" fill="url(#${id}_gl)"/><g transform="translate(-1.5 0)"><path d="M18.5 12h17.8L46 21.7V47a4.5 4.5 0 0 1-4.5 4.5h-23A4.5 4.5 0 0 1 14 47V16.5A4.5 4.5 0 0 1 18.5 12z" fill="url(#${id}_sh)"/><path d="M36.3 12v6.7a3 3 0 0 0 3 3H46L36.3 12z" fill="#6ee7b7"/><rect x="20" y="22.5" width="11.5" height="3.2" rx="1.6" fill="#059669"/><rect x="20" y="29.5" width="18" height="3.2" rx="1.6" fill="#059669" fill-opacity="0.88"/><rect x="20" y="36.5" width="12.5" height="3.2" rx="1.6" fill="#10b981" fill-opacity="0.65"/><circle cx="43.5" cy="44" r="10.2" fill="#047857"/><circle cx="43.5" cy="44" r="8.2" fill="#0f172a"/><path d="M39.8 44.1l2.5 2.5 4.9-5.1" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
+const COMMON_SAC_CODES = [
+  { code: '998314', label: 'IT Design & Software Development' },
+  { code: '998313', label: 'IT Consulting & Support' },
+  { code: '998361', label: 'Advertising & Digital Marketing' },
+  { code: '998391', label: 'Graphic / UI / UX Design' },
+  { code: '998386', label: 'Photography & Video Editing' },
+  { code: '998311', label: 'Management Consulting' },
+  { code: '998222', label: 'Accounting & Bookkeeping' },
+  { code: '999293', label: 'Coaching / Training / Tutoring' },
+  { code: '998399', label: 'Other Professional Services' },
+];
+
+const GSTIN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+function getStateByCode(code) {
+  const c = String(code || '').padStart(2, '0');
+  return INDIAN_STATES.find((s) => s.code === c) || null;
 }
 
-function icon(name, size = 18, className = '') {
-  if (name === 'logo') return logoMark(size, className);
-  const body = PATHS[name] || PATHS.fileText;
-  return `<svg class="bc-icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+function getStateByName(name) {
+  const n = String(name || '').trim().toLowerCase();
+  if (!n) return null;
+  return INDIAN_STATES.find((s) => s.name.toLowerCase() === n) || null;
 }
 
-function googleIcon(size = 18) {
-  return `<svg class="bc-icon" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/></svg>`;
-}
-
-Object.defineProperty(__exp, "icon", { get: () => icon, enumerable: true });
-Object.defineProperty(__exp, "googleIcon", { get: () => googleIcon, enumerable: true });
-
-  };
-  __mods["src/lib/reminders.js"] = function(__exp, __req) {
-const { computeDocumentTotals, daysUntil, formatDate, formatMoney } = __req("src/lib/format.js");
 /**
- * Generates ready-to-send email & WhatsApp payment follow-ups or quote pitches.
+ * Computes the official 15th check digit for the first 14 characters of an Indian GSTIN.
  */
-function buildReminderTemplates(doc, client, business) {
-  const totals = computeDocumentTotals(doc);
-  const currency = doc.currency || business.defaultCurrency || 'USD';
-  const amountDue = formatMoney(doc.type === 'quote' ? totals.total : totals.balanceDue, currency);
-  const clientName = client?.contactName || client?.name || 'there';
-  const sender = business.ownerName || business.name || 'Billing Team';
-  const dueDiff = daysUntil(doc.dueDate);
-  const overdueDays = Math.max(0, -dueDiff);
-  const payLine = doc.payLink || business.paymentLink ? `\n\nPay online: ${doc.payLink || business.paymentLink}` : '';
-  const upiLine = doc.showUpiQr && business.upiId ? `\nUPI ID: ${business.upiId}` : '';
+function computeGstinCheckDigit(first14) {
+  const s = String(first14 || '').toUpperCase();
+  if (s.length !== 14) return '';
+  let factor = 2;
+  let sum = 0;
+  for (let i = 13; i >= 0; i--) {
+    const codePoint = GSTIN_CHARS.indexOf(s[i]);
+    if (codePoint < 0) return '';
+    let addend = factor * codePoint;
+    factor = factor === 2 ? 1 : 2;
+    addend = Math.floor(addend / 36) + (addend % 36);
+    sum += addend;
+  }
+  const rem = sum % 36;
+  const check = (36 - rem) % 36;
+  return GSTIN_CHARS[check];
+}
 
-  if (doc.type === 'quote') {
-    return [
-      {
-        id: 'quote_send',
-        label: 'Send Quote',
-        subject: `Proposal / Quote ${doc.number} from ${business.name || sender}`,
-        body: `Hi ${clientName},\n\nGreat speaking with you! I've attached Quote ${doc.number} for ${amountDue}, valid until ${formatDate(doc.dueDate)}.\n\nPlease reply to approve or let me know if you'd like any adjustments so we can kick off.\n\nBest,\n${sender}`,
-      },
-      {
-        id: 'quote_followup',
-        label: 'Follow Up on Quote',
-        subject: `Quick follow-up on Quote ${doc.number}`,
-        body: `Hi ${clientName},\n\nJust checking in to make sure Quote ${doc.number} (${amountDue}) landed safely in your inbox. Happy to hop on a quick call if you have questions.\n\nBest,\n${sender}`,
-      },
-    ];
+/**
+ * Validates an Indian GSTIN string.
+ * Returns { valid, formatOk, checksumOk, stateCode, stateName, pan, message }.
+ */
+function validateGstin(raw) {
+  const gstin = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!gstin) {
+    return { valid: false, empty: true, formatOk: false, checksumOk: false, stateCode: '', stateName: '', pan: '', message: '' };
+  }
+  if (gstin.length !== 15) {
+    return {
+      valid: false,
+      empty: false,
+      formatOk: false,
+      checksumOk: false,
+      stateCode: '',
+      stateName: '',
+      pan: '',
+      message: `GSTIN must be 15 characters (${gstin.length}/15).`,
+    };
+  }
+  const stateCode = gstin.slice(0, 2);
+  const state = getStateByCode(stateCode);
+  const formatOk = GSTIN_REGEX.test(gstin);
+  const pan = gstin.slice(2, 12);
+
+  if (!formatOk || !state) {
+    return {
+      valid: false,
+      empty: false,
+      formatOk: false,
+      checksumOk: false,
+      stateCode: state ? state.code : '',
+      stateName: state ? state.name : '',
+      pan: /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan) ? pan : '',
+      message: !state ? `Unknown GST state code "${stateCode}".` : 'Format should look like 29ABCDE1234F1Z5.',
+    };
   }
 
-  return [
-    {
-      id: 'polite',
-      label: 'Polite Reminder',
-      subject: `Invoice ${doc.number} — ${amountDue} due ${formatDate(doc.dueDate)}`,
-      body: `Hi ${clientName},\n\nHope your week is going well! Sharing a quick reminder for Invoice ${doc.number} (${amountDue}), due on ${formatDate(doc.dueDate)}.${payLine}${upiLine}\n\nThank you!\n${sender}`,
-    },
-    {
-      id: 'friendly',
-      label: 'Friendly Overdue Nudge',
-      subject: `Friendly reminder: Invoice ${doc.number} is ${overdueDays > 0 ? overdueDays + ' days overdue' : 'pending'}`,
-      body: `Hi ${clientName},\n\nJust floating Invoice ${doc.number} for ${amountDue} back to the top of your inbox${overdueDays > 0 ? ` — it passed the due date of ${formatDate(doc.dueDate)} (${overdueDays} days ago)` : ''}. If payment is already on the way, please disregard!\n\nLet me know if you need the PDF resent.${payLine}${upiLine}\n\nBest,\n${sender}`,
-    },
-    {
-      id: 'firm',
-      label: 'Final Notice',
-      subject: `Action required: Overdue Invoice ${doc.number} (${amountDue})`,
-      body: `Hi ${clientName},\n\nThis is a follow-up regarding Invoice ${doc.number} for ${amountDue}, which was due on ${formatDate(doc.dueDate)}. Could you please confirm the scheduled payment date so we can keep your account current and avoid any pause in work?${payLine}${upiLine}\n\nThank you for your prompt attention.\n${sender}`,
-    },
-  ];
+  const expected = computeGstinCheckDigit(gstin.slice(0, 14));
+  const checksumOk = expected === gstin[14];
+  return {
+    valid: checksumOk,
+    empty: false,
+    formatOk: true,
+    checksumOk,
+    stateCode: state.code,
+    stateName: state.name,
+    pan,
+    message: checksumOk
+      ? `Valid GSTIN · ${state.name} (${state.code})`
+      : `Checksum mismatch (expected last character "${expected}"). Double-check your GSTIN.`,
+  };
 }
 
-function mailtoUrl(email, subject, body) {
-  const to = encodeURIComponent(String(email || '').trim());
-  return `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+/**
+ * Determines whether supply is intra-state (CGST + SGST) or inter-state (IGST).
+ */
+function resolveGstMode({ business, client, placeOfSupply }) {
+  if (!business) return 'gst_intra';
+  if (business.gstRegistered === false && business.defaultTaxMode === 'none') return 'none';
+  if (business.defaultTaxMode === 'none') return 'none';
+  if (business.defaultTaxMode === 'flat') return 'flat';
+
+  const sellerCode = business.stateCode || getStateByName(business.state)?.code || validateGstin(business.taxId).stateCode || '';
+  const supplyCode =
+    getStateByCode(placeOfSupply)?.code ||
+    getStateByName(placeOfSupply)?.code ||
+    client?.stateCode ||
+    getStateByName(client?.state)?.code ||
+    validateGstin(client?.taxId).stateCode ||
+    '';
+
+  if (sellerCode && supplyCode) {
+    return sellerCode === supplyCode ? 'gst_intra' : 'gst_inter';
+  }
+  return business.defaultTaxMode === 'gst_inter' ? 'gst_inter' : 'gst_intra';
 }
 
-function whatsappUrl(phone, body) {
-  const digits = String(phone || '').replace(/[^\d]/g, '');
-  const base = digits ? `https://wa.me/${digits}` : 'https://wa.me/';
-  return `${base}?text=${encodeURIComponent(body)}`;
+function formatPlaceOfSupply(stateCodeOrName) {
+  const s = getStateByCode(stateCodeOrName) || getStateByName(stateCodeOrName);
+  return s ? `${s.name} (${s.code})` : String(stateCodeOrName || '');
 }
 
-Object.defineProperty(__exp, "buildReminderTemplates", { get: () => buildReminderTemplates, enumerable: true });
-Object.defineProperty(__exp, "mailtoUrl", { get: () => mailtoUrl, enumerable: true });
-Object.defineProperty(__exp, "whatsappUrl", { get: () => whatsappUrl, enumerable: true });
+Object.defineProperty(__exp, "getStateByCode", { get: () => getStateByCode, enumerable: true });
+Object.defineProperty(__exp, "getStateByName", { get: () => getStateByName, enumerable: true });
+Object.defineProperty(__exp, "computeGstinCheckDigit", { get: () => computeGstinCheckDigit, enumerable: true });
+Object.defineProperty(__exp, "validateGstin", { get: () => validateGstin, enumerable: true });
+Object.defineProperty(__exp, "resolveGstMode", { get: () => resolveGstMode, enumerable: true });
+Object.defineProperty(__exp, "formatPlaceOfSupply", { get: () => formatPlaceOfSupply, enumerable: true });
+Object.defineProperty(__exp, "INDIAN_STATES", { get: () => INDIAN_STATES, enumerable: true });
+Object.defineProperty(__exp, "COMMON_SAC_CODES", { get: () => COMMON_SAC_CODES, enumerable: true });
 
   };
   __mods["src/lib/store.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { addDaysIso, monthKey, todayIso, uid } = __req("src/lib/format.js");
+const { addDaysIso, daysUntil, getIndianFYShort, monthKey, todayIso, uid } = __req("src/lib/format.js");
 const BASE_STORAGE_KEY = 'billcraft_state_v2';
+const BIZ_INDEX_KEY = 'billcraft_businesses_v1';
 const LICENSE_KEY = 'billcraft_license_v1';
 
 let activeUserId = null;
+let activeBusinessId = 'default';
 
-function storageKeyForUser(userId = activeUserId) {
-  return userId ? `${BASE_STORAGE_KEY}_${userId}` : `${BASE_STORAGE_KEY}_guest`;
+const DOC_TYPE_META = {
+  invoice: { label: 'Tax Invoice', short: 'Invoice', prefixKey: 'invoicePrefix', seqKey: 'nextInvoiceSeq', defaultPrefix: 'INV' },
+  proforma: { label: 'Proforma Invoice', short: 'Proforma', prefixKey: 'proformaPrefix', seqKey: 'nextProformaSeq', defaultPrefix: 'PI' },
+  quote: { label: 'Quote / Estimate', short: 'Quote', prefixKey: 'quotePrefix', seqKey: 'nextQuoteSeq', defaultPrefix: 'QT' },
+  credit_note: { label: 'Credit Note', short: 'Credit Note', prefixKey: 'creditNotePrefix', seqKey: 'nextCreditNoteSeq', defaultPrefix: 'CN' },
+  debit_note: { label: 'Debit Note', short: 'Debit Note', prefixKey: 'debitNotePrefix', seqKey: 'nextDebitNoteSeq', defaultPrefix: 'DN' },
+  challan: { label: 'Delivery Challan', short: 'Challan', prefixKey: 'challanPrefix', seqKey: 'nextChallanSeq', defaultPrefix: 'DC' },
+};
+
+function bizIndexKey(userId = activeUserId) {
+  return userId ? `${BIZ_INDEX_KEY}_${userId}` : `${BIZ_INDEX_KEY}_guest`;
+}
+
+function storageKeyForUser(userId = activeUserId, bizId = activeBusinessId) {
+  const base = userId ? `${BASE_STORAGE_KEY}_${userId}` : `${BASE_STORAGE_KEY}_guest`;
+  return !bizId || bizId === 'default' ? base : `${base}__biz_${bizId}`;
 }
 
 function defaultBusiness() {
@@ -1818,16 +2502,38 @@ function defaultBusiness() {
     defaultTaxRate: APP_CONFIG.defaults.taxRate ?? 18,
     defaultTermsDays: APP_CONFIG.defaults.termsDays ?? 14,
     defaultNotes: 'Thank you for your business! Please quote the invoice number in your payment reference.',
+    numberingStyle: 'fy', // 'fy' (INV/26-27/001) | 'year' (INV-2026-001)
     invoicePrefix: 'INV',
+    proformaPrefix: 'PI',
     quotePrefix: 'QT',
+    creditNotePrefix: 'CN',
+    debitNotePrefix: 'DN',
+    challanPrefix: 'DC',
     nextInvoiceSeq: 1,
+    nextProformaSeq: 1,
     nextQuoteSeq: 1,
+    nextCreditNoteSeq: 1,
+    nextDebitNoteSeq: 1,
+    nextChallanSeq: 1,
     accentColor: '#059669',
     template: 'studio',
+    printFormat: 'a4', // 'a4' | 'a5' | 'thermal'
     logoDataUrl: '',
     signatureDataUrl: '',
     signatureText: '',
     hideBranding: APP_CONFIG.freeForNow ? true : false,
+  };
+}
+
+function defaultAutomations() {
+  return {
+    overdueAlerts: true,
+    lowStockAlerts: true,
+    expiringQuotesAlerts: true,
+    backupReminder: true,
+    autoDecrementStock: true,
+    lastRunAt: '',
+    history: [],
   };
 }
 
@@ -1842,13 +2548,19 @@ function createEmptyState(user = null) {
     schemaVersion: 2,
     isDemoData: false,
     onboardingComplete: false,
+    lastBackupAt: '',
     ui: { theme: 'light', pricingCurrency: 'INR', pricingCycle: 'annual' },
     business: b,
     clients: [],
+    suppliers: [],
     catalog: [],
+    stockMovements: [],
     documents: [],
     expenses: [],
+    purchases: [],
     recurring: [],
+    automations: defaultAutomations(),
+    auditLog: [],
   };
 }
 
@@ -2095,20 +2807,87 @@ function normalizeState(parsed) {
   return {
     ...base,
     ...parsed,
+    schemaVersion: 2,
+    lastBackupAt: parsed.lastBackupAt || '',
     ui: { ...base.ui, ...(parsed.ui || {}) },
     business: { ...defaultBusiness(), ...(parsed.business || {}) },
     clients: Array.isArray(parsed.clients) ? parsed.clients : [],
+    suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
     catalog: Array.isArray(parsed.catalog) ? parsed.catalog : [],
+    stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
     documents: Array.isArray(parsed.documents) ? parsed.documents : [],
     expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+    purchases: Array.isArray(parsed.purchases) ? parsed.purchases : [],
     recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
+    automations: { ...defaultAutomations(), ...(parsed.automations || {}) },
+    auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
   };
+}
+
+function readBizIndex(userId = activeUserId) {
+  if (typeof localStorage === 'undefined') return [{ id: 'default', name: 'Primary Business' }];
+  try {
+    const raw = localStorage.getItem(bizIndexKey(userId));
+    if (!raw) return [{ id: 'default', name: 'Primary Business' }];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || !parsed.length) return [{ id: 'default', name: 'Primary Business' }];
+    return parsed;
+  } catch {
+    return [{ id: 'default', name: 'Primary Business' }];
+  }
+}
+
+function writeBizIndex(list, userId = activeUserId) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(bizIndexKey(userId), JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function listBusinesses() {
+  const idx = readBizIndex();
+  return idx.map((b) =>
+    b.id === activeBusinessId && state?.business?.name ? { ...b, name: state.business.name } : b,
+  );
+}
+
+function getActiveBusinessId() {
+  return activeBusinessId;
+}
+
+function createBusinessWorkspace(name) {
+  const cleanName = String(name || '').trim() || 'New Business';
+  const id = uid('biz');
+  const idx = readBizIndex();
+  idx.push({ id, name: cleanName, createdAt: todayIso() });
+  writeBizIndex(idx);
+  activeBusinessId = id;
+  state = createEmptyState(null);
+  state.business.name = cleanName;
+  persist();
+  notify();
+  return id;
+}
+
+function switchBusinessWorkspace(bizId) {
+  const idx = readBizIndex();
+  const target = idx.find((b) => b.id === bizId);
+  if (!target) return false;
+  activeBusinessId = target.id;
+  state = loadStateForUser({ uid: activeUserId });
+  if (!state.business.name && target.name && target.name !== 'Primary Business') {
+    state.business.name = target.name;
+  }
+  notify();
+  return true;
 }
 
 function loadStateForUser(user = null) {
   if (typeof localStorage === 'undefined') return createEmptyState(user);
   try {
-    const raw = localStorage.getItem(storageKeyForUser(user?.uid || null));
+    const raw = localStorage.getItem(storageKeyForUser(user?.uid || null, activeBusinessId));
     if (!raw) return createEmptyState(user);
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return createEmptyState(user);
@@ -2125,6 +2904,13 @@ function persist() {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(storageKeyForUser(), JSON.stringify(state));
+    // Keep business switcher name synced with business profile
+    const idx = readBizIndex();
+    const cur = idx.find((b) => b.id === activeBusinessId);
+    if (cur && state.business?.name && cur.name !== state.business.name) {
+      cur.name = state.business.name;
+      writeBizIndex(idx);
+    }
   } catch {
     // ignore storage quota errors
   }
@@ -2139,6 +2925,11 @@ function notify() {
  */
 function setActiveUser(user) {
   activeUserId = user?.uid || null;
+  activeBusinessId = 'default';
+  const idx = readBizIndex(activeUserId);
+  if (!idx.some((b) => b.id === activeBusinessId)) {
+    activeBusinessId = idx[0]?.id || 'default';
+  }
   state = loadStateForUser(user);
   notify();
 }
@@ -2150,6 +2941,17 @@ function getState() {
 function subscribe(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+function logAudit(action, detail = '') {
+  if (!Array.isArray(state.auditLog)) state.auditLog = [];
+  state.auditLog.unshift({
+    id: uid('aud'),
+    at: new Date().toISOString(),
+    action: String(action || 'update'),
+    detail: String(detail || '').slice(0, 180),
+  });
+  if (state.auditLog.length > 200) state.auditLog = state.auditLog.slice(0, 200);
 }
 
 function updateState(mutator) {
@@ -2164,29 +2966,30 @@ function replaceState(nextState) {
   notify();
 }
 
-function generateNextNumber(type = 'invoice') {
+function generateNextNumber(type = 'invoice', refIso = todayIso()) {
   const b = state.business;
-  const year = new Date().getFullYear();
-  if (type === 'quote') {
-    const prefix = (b.quotePrefix || 'QT').toUpperCase();
-    const seq = Math.max(1, Number(b.nextQuoteSeq) || 1);
+  const meta = DOC_TYPE_META[type] || DOC_TYPE_META.invoice;
+  const prefix = String(b[meta.prefixKey] || meta.defaultPrefix).toUpperCase();
+  const seq = Math.max(1, Number(b[meta.seqKey]) || 1);
+  if (b.numberingStyle === 'year') {
+    const year = String(refIso || todayIso()).slice(0, 4);
     return `${prefix}-${year}-${String(seq).padStart(3, '0')}`;
   }
-  const prefix = (b.invoicePrefix || 'INV').toUpperCase();
-  const seq = Math.max(1, Number(b.nextInvoiceSeq) || 1);
-  return `${prefix}-${year}-${String(seq).padStart(3, '0')}`;
+  const fyShort = getIndianFYShort(refIso);
+  return `${prefix}/${fyShort}/${String(seq).padStart(3, '0')}`;
 }
 
 function bumpSequence(type = 'invoice') {
-  if (type === 'quote') {
-    state.business.nextQuoteSeq = Math.max(1, Number(state.business.nextQuoteSeq) || 1) + 1;
-  } else {
-    state.business.nextInvoiceSeq = Math.max(1, Number(state.business.nextInvoiceSeq) || 1) + 1;
-  }
+  const meta = DOC_TYPE_META[type] || DOC_TYPE_META.invoice;
+  state.business[meta.seqKey] = Math.max(1, Number(state.business[meta.seqKey]) || 1) + 1;
 }
 
 function getClientById(clientId) {
   return state.clients.find((c) => c.id === clientId) || null;
+}
+
+function getSupplierById(supplierId) {
+  return (state.suppliers || []).find((s) => s.id === supplierId) || null;
 }
 
 function getDocumentById(docId) {
@@ -2198,21 +3001,67 @@ function countDocsInCurrentMonth(docs = state.documents) {
   return docs.filter((d) => monthKey(d.issueDate || d.createdAt) === curMonth).length;
 }
 
+function adjustStock(catalogItemId, deltaQty, reason = 'Manual adjustment', refDoc = '') {
+  const qtyDelta = Number(deltaQty) || 0;
+  if (!qtyDelta) return;
+  const item = state.catalog.find((i) => i.id === catalogItemId);
+  if (!item || item.itemType !== 'product') return;
+  const prev = Number(item.stockQty || 0);
+  const next = Math.max(0, Math.round((prev + qtyDelta) * 100) / 100);
+  item.stockQty = next;
+  state.stockMovements = state.stockMovements || [];
+  state.stockMovements.unshift({
+    id: uid('stk'),
+    date: todayIso(),
+    itemId: item.id,
+    itemName: item.name,
+    delta: qtyDelta,
+    balance: next,
+    reason,
+    refDoc,
+  });
+  if (state.stockMovements.length > 300) state.stockMovements = state.stockMovements.slice(0, 300);
+}
+
 function saveDocument(docData, isNew = false) {
   updateState((s) => {
+    const client = s.clients.find((c) => c.id === docData.clientId) || null;
     const clean = {
       ...docData,
       id: docData.id || uid('doc'),
       updatedAt: todayIso(),
+      // Preserve historical snapshot so editing client/business later doesn't silently rewrite issued PDFs
+      clientSnapshot: client
+        ? { name: client.name, taxId: client.taxId || '', state: client.state || '', stateCode: client.stateCode || '', address: client.address || '', email: client.email || '', phone: client.phone || '' }
+        : docData.clientSnapshot || null,
+      businessSnapshot: {
+        name: s.business.name || '',
+        taxId: s.business.taxId || '',
+        pan: s.business.pan || '',
+        state: s.business.state || '',
+        stateCode: s.business.stateCode || '',
+        address: s.business.address || '',
+        city: s.business.city || '',
+      },
     };
     if (isNew) {
       clean.createdAt = todayIso();
       s.documents.unshift(clean);
       bumpSequence(clean.type);
+      // Auto-decrement inventory stock when saving a new invoice for tracked products
+      if (clean.type === 'invoice' && s.automations?.autoDecrementStock !== false) {
+        for (const it of clean.items || []) {
+          if (it.catalogItemId) {
+            adjustStock(it.catalogItemId, -(Number(it.qty) || 0), 'Invoice sale', clean.number);
+          }
+        }
+      }
+      logAudit(`Created ${DOC_TYPE_META[clean.type]?.short || clean.type}`, `${clean.number}`);
     } else {
       const idx = s.documents.findIndex((d) => d.id === clean.id);
       if (idx >= 0) {
         s.documents[idx] = { ...s.documents[idx], ...clean };
+        logAudit(`Updated ${DOC_TYPE_META[clean.type]?.short || clean.type}`, `${clean.number}`);
       } else {
         clean.createdAt = todayIso();
         s.documents.unshift(clean);
@@ -2221,15 +3070,15 @@ function saveDocument(docData, isNew = false) {
   });
 }
 
-function convertQuoteToInvoice(quoteId) {
-  const quote = getDocumentById(quoteId);
-  if (!quote || quote.type !== 'quote') return null;
+function convertDocToInvoice(docId) {
+  const src = getDocumentById(docId);
+  if (!src || !['quote', 'proforma', 'challan'].includes(src.type)) return null;
   const newInvId = uid('doc');
   updateState((s) => {
     const number = generateNextNumber('invoice');
     const dueDays = Math.max(0, Number(s.business.defaultTermsDays) || 14);
     const inv = {
-      ...JSON.parse(JSON.stringify(quote)),
+      ...JSON.parse(JSON.stringify(src)),
       id: newInvId,
       type: 'invoice',
       number,
@@ -2237,16 +3086,50 @@ function convertQuoteToInvoice(quoteId) {
       dueDate: addDaysIso(todayIso(), dueDays),
       status: 'sent',
       payments: [],
-      convertedFrom: quote.number,
+      convertedFrom: src.number,
       createdAt: todayIso(),
       updatedAt: todayIso(),
     };
     s.documents.unshift(inv);
     bumpSequence('invoice');
-    const qRef = s.documents.find((d) => d.id === quoteId);
-    if (qRef) qRef.status = 'accepted';
+    const srcRef = s.documents.find((d) => d.id === docId);
+    if (srcRef) srcRef.status = srcRef.type === 'challan' ? 'converted' : 'accepted';
+    logAudit('Converted to Invoice', `${src.number} → ${number}`);
   });
   return newInvId;
+}
+
+function convertQuoteToInvoice(quoteId) {
+  return convertDocToInvoice(quoteId);
+}
+
+function createCreditNoteFromInvoice(invoiceId) {
+  const inv = getDocumentById(invoiceId);
+  if (!inv || inv.type !== 'invoice') return null;
+  const cnId = uid('doc');
+  updateState((s) => {
+    const number = generateNextNumber('credit_note');
+    const cn = {
+      ...JSON.parse(JSON.stringify(inv)),
+      id: cnId,
+      type: 'credit_note',
+      number,
+      originalInvoiceNumber: inv.number,
+      originalInvoiceDate: inv.issueDate,
+      issueDate: todayIso(),
+      dueDate: todayIso(),
+      status: 'issued',
+      payments: [],
+      notes: `Credit Note issued against Invoice ${inv.number} dated ${inv.issueDate}.`,
+      createdAt: todayIso(),
+      updatedAt: todayIso(),
+    };
+    delete cn.convertedFrom;
+    s.documents.unshift(cn);
+    bumpSequence('credit_note');
+    logAudit('Created Credit Note', `${number} for ${inv.number}`);
+  });
+  return cnId;
 }
 
 function loadSampleData(user = null) {
@@ -2257,49 +3140,750 @@ function clearAllData(user = null) {
   replaceState(createEmptyState(user));
 }
 
+/**
+ * Returns true if user has >5 invoices and hasn't backed up in the last 7 days.
+ */
+function shouldRemindBackup(st = state) {
+  if (!st || st.automations?.backupReminder === false) return false;
+  const invCount = (st.documents || []).filter((d) => d.type === 'invoice').length;
+  if (invCount <= 5) return false;
+  if (!st.lastBackupAt) return true;
+  return daysUntil(st.lastBackupAt.slice(0, 10), todayIso()) <= -7;
+}
+
+/**
+ * Versioned v2.0 full workspace JSON backup schema:
+ * { version: "2.0", app: "BillCraft", exportedAt, data: {...} }
+ */
 function exportJsonBackup() {
+  state.lastBackupAt = new Date().toISOString();
+  logAudit('Exported Backup', `JSON v2.0 (${state.documents.length} docs, ${state.clients.length} clients)`);
+  persist();
+  notify();
   return JSON.stringify(
     {
+      version: '2.0',
       app: APP_CONFIG.brandName,
       schemaVersion: 2,
-      exportedAt: new Date().toISOString(),
-      state,
+      exportedAt: state.lastBackupAt,
+      data: state,
     },
     null,
     2,
   );
 }
 
-function importJsonBackup(jsonText) {
+/**
+ * Validates and restores a BillCraft backup JSON (supports both v2.0 `{ data }` and legacy `{ state }`).
+ * mode: 'overwrite' | 'merge'
+ */
+function parseBackupJson(jsonText) {
   const parsed = JSON.parse(jsonText);
-  const incoming = parsed?.state && typeof parsed.state === 'object' ? parsed.state : parsed;
+  const incoming = parsed?.data && typeof parsed.data === 'object'
+    ? parsed.data
+    : parsed?.state && typeof parsed.state === 'object'
+      ? parsed.state
+      : parsed;
   if (!incoming || !Array.isArray(incoming.documents) || !Array.isArray(incoming.clients)) {
-    throw new Error('Invalid backup file format. Expected BillCraft JSON export.');
+    throw new Error('Invalid backup file format. Expected BillCraft JSON export containing documents & clients.');
   }
-  replaceState(incoming);
+  return {
+    version: String(parsed?.version || parsed?.schemaVersion || '1.0'),
+    exportedAt: parsed?.exportedAt || '',
+    data: normalizeState(incoming),
+  };
+}
+
+function mergeById(existing = [], incoming = []) {
+  const map = new Map(existing.map((item) => [item.id, item]));
+  let added = 0;
+  for (const item of incoming) {
+    if (!item?.id) continue;
+    if (!map.has(item.id)) {
+      map.set(item.id, item);
+      added++;
+    }
+  }
+  return { merged: [...map.values()], added };
+}
+
+function importJsonBackup(jsonText, mode = 'overwrite') {
+  const parsed = parseBackupJson(jsonText);
+  if (mode === 'merge') {
+    let summary = '';
+    updateState((s) => {
+      const c = mergeById(s.clients, parsed.data.clients);
+      const sup = mergeById(s.suppliers, parsed.data.suppliers);
+      const cat = mergeById(s.catalog, parsed.data.catalog);
+      const docs = mergeById(s.documents, parsed.data.documents);
+      const exp = mergeById(s.expenses, parsed.data.expenses);
+      const pur = mergeById(s.purchases, parsed.data.purchases);
+      const rec = mergeById(s.recurring, parsed.data.recurring);
+      s.clients = c.merged;
+      s.suppliers = sup.merged;
+      s.catalog = cat.merged;
+      s.documents = docs.merged;
+      s.expenses = exp.merged;
+      s.purchases = pur.merged;
+      s.recurring = rec.merged;
+      if (!s.business.name && parsed.data.business.name) {
+        s.business = { ...defaultBusiness(), ...parsed.data.business };
+      }
+      summary = `Merged ${docs.added} docs, ${c.added} clients, ${cat.added} items.`;
+      logAudit('Merged Backup', summary);
+    });
+    return summary;
+  }
+  replaceState(parsed.data);
+  updateState(() => {
+    logAudit('Restored Backup', `Overwrite from v${parsed.version} (${parsed.data.documents.length} docs)`);
+  });
+  return `Restored ${parsed.data.documents.length} docs and ${parsed.data.clients.length} clients.`;
 }
 
 Object.defineProperty(__exp, "STORAGE_KEY", { get: () => BASE_STORAGE_KEY, enumerable: true });
 Object.defineProperty(__exp, "LICENSE_KEY", { get: () => LICENSE_KEY, enumerable: true });
 Object.defineProperty(__exp, "defaultBusiness", { get: () => defaultBusiness, enumerable: true });
+Object.defineProperty(__exp, "defaultAutomations", { get: () => defaultAutomations, enumerable: true });
 Object.defineProperty(__exp, "createEmptyState", { get: () => createEmptyState, enumerable: true });
 Object.defineProperty(__exp, "createSeedState", { get: () => createSeedState, enumerable: true });
+Object.defineProperty(__exp, "listBusinesses", { get: () => listBusinesses, enumerable: true });
+Object.defineProperty(__exp, "getActiveBusinessId", { get: () => getActiveBusinessId, enumerable: true });
+Object.defineProperty(__exp, "createBusinessWorkspace", { get: () => createBusinessWorkspace, enumerable: true });
+Object.defineProperty(__exp, "switchBusinessWorkspace", { get: () => switchBusinessWorkspace, enumerable: true });
 Object.defineProperty(__exp, "setActiveUser", { get: () => setActiveUser, enumerable: true });
 Object.defineProperty(__exp, "getState", { get: () => getState, enumerable: true });
 Object.defineProperty(__exp, "subscribe", { get: () => subscribe, enumerable: true });
+Object.defineProperty(__exp, "logAudit", { get: () => logAudit, enumerable: true });
 Object.defineProperty(__exp, "updateState", { get: () => updateState, enumerable: true });
 Object.defineProperty(__exp, "replaceState", { get: () => replaceState, enumerable: true });
 Object.defineProperty(__exp, "generateNextNumber", { get: () => generateNextNumber, enumerable: true });
 Object.defineProperty(__exp, "bumpSequence", { get: () => bumpSequence, enumerable: true });
 Object.defineProperty(__exp, "getClientById", { get: () => getClientById, enumerable: true });
+Object.defineProperty(__exp, "getSupplierById", { get: () => getSupplierById, enumerable: true });
 Object.defineProperty(__exp, "getDocumentById", { get: () => getDocumentById, enumerable: true });
 Object.defineProperty(__exp, "countDocsInCurrentMonth", { get: () => countDocsInCurrentMonth, enumerable: true });
+Object.defineProperty(__exp, "adjustStock", { get: () => adjustStock, enumerable: true });
 Object.defineProperty(__exp, "saveDocument", { get: () => saveDocument, enumerable: true });
+Object.defineProperty(__exp, "convertDocToInvoice", { get: () => convertDocToInvoice, enumerable: true });
 Object.defineProperty(__exp, "convertQuoteToInvoice", { get: () => convertQuoteToInvoice, enumerable: true });
+Object.defineProperty(__exp, "createCreditNoteFromInvoice", { get: () => createCreditNoteFromInvoice, enumerable: true });
 Object.defineProperty(__exp, "loadSampleData", { get: () => loadSampleData, enumerable: true });
 Object.defineProperty(__exp, "clearAllData", { get: () => clearAllData, enumerable: true });
+Object.defineProperty(__exp, "shouldRemindBackup", { get: () => shouldRemindBackup, enumerable: true });
 Object.defineProperty(__exp, "exportJsonBackup", { get: () => exportJsonBackup, enumerable: true });
+Object.defineProperty(__exp, "parseBackupJson", { get: () => parseBackupJson, enumerable: true });
 Object.defineProperty(__exp, "importJsonBackup", { get: () => importJsonBackup, enumerable: true });
+Object.defineProperty(__exp, "DOC_TYPE_META", { get: () => DOC_TYPE_META, enumerable: true });
+
+  };
+  __mods["src/lib/icons.js"] = function(__exp, __req) {
+/**
+ * Crisp 24x24 inline SVG icon library (zero external dependencies).
+ */
+const PATHS = {
+  logo: '<rect x="3" y="3" width="18" height="18" rx="4" stroke="currentColor" stroke-width="2"/><path d="M8 8h8M8 12h6M8 16h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="2" fill="currentColor"/>',
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  wallet: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M16 12h.01"/><path d="M2 10h20"/>',
+  repeat: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  catalog: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
+  tax: '<path d="M9 14l6-6"/><circle cx="9.5" cy="8.5" r="1.5"/><circle cx="14.5" cy="13.5" r="1.5"/><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/>',
+  building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M16 10h.01M8 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+  signature: '<path d="M3 17c3.333-3.333 5-6 5-8s-1-3-2-3-2 2-1 5 4 6 6 6 3-3 4-5 1 4 3 4 3-1 3-1"/><line x1="3" y1="21" x2="21" y2="21"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+  x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
+  printer: '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+  message: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+  mail: '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
+  arrowRight: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+  arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
+  search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+  sparkle: '<path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  crown: '<path d="M2 18l2-11 5 4 3-6 3 6 5-4 2 11z"/><line x1="2" y1="21" x2="22" y2="21"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
+  menu: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  trendingUp: '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>',
+  qr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2M20 14v2"/>',
+  external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+  dollar: '<line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  convert: '<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/>',
+  wand: '<path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8L19 13M17.8 6.2L19 5M3 21l9-9M12.2 6.2L11 5"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
+  statement: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h8M8 17h5"/>',
+  truck: '<rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>',
+  box: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
+  barChart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  creditCard: '<rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>',
+  zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  bot: '<rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8.01" y2="16"/><line x1="16" y1="16" x2="16.01" y2="16"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  history: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+  layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+  database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+};
+
+let logoSeq = 0;
+
+function logoMark(size = 32, className = '') {
+  const id = `bcl_${++logoSeq}`;
+  return `<svg class="bc-icon bc-logo-svg ${className}" width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="${id}_bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#10b981"/><stop offset="52%" stop-color="#059669"/><stop offset="100%" stop-color="#047857"/></linearGradient><linearGradient id="${id}_gl" x1="0" y1="0" x2="0" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient><linearGradient id="${id}_sh" x1="16" y1="12" x2="46" y2="52" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#ecfdf5"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#${id}_bg)"/><rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/><path d="M18 2h28a16 16 0 0 1 16 16v8C48 22 22 24 2 28V18A16 16 0 0 1 18 2z" fill="url(#${id}_gl)"/><g transform="translate(-1.5 0)"><path d="M18.5 12h17.8L46 21.7V47a4.5 4.5 0 0 1-4.5 4.5h-23A4.5 4.5 0 0 1 14 47V16.5A4.5 4.5 0 0 1 18.5 12z" fill="url(#${id}_sh)"/><path d="M36.3 12v6.7a3 3 0 0 0 3 3H46L36.3 12z" fill="#6ee7b7"/><rect x="20" y="22.5" width="11.5" height="3.2" rx="1.6" fill="#059669"/><rect x="20" y="29.5" width="18" height="3.2" rx="1.6" fill="#059669" fill-opacity="0.88"/><rect x="20" y="36.5" width="12.5" height="3.2" rx="1.6" fill="#10b981" fill-opacity="0.65"/><circle cx="43.5" cy="44" r="10.2" fill="#047857"/><circle cx="43.5" cy="44" r="8.2" fill="#0f172a"/><path d="M39.8 44.1l2.5 2.5 4.9-5.1" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
+}
+
+function icon(name, size = 18, className = '') {
+  if (name === 'logo') return logoMark(size, className);
+  const body = PATHS[name] || PATHS.fileText;
+  return `<svg class="bc-icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+function googleIcon(size = 18) {
+  return `<svg class="bc-icon" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/></svg>`;
+}
+
+Object.defineProperty(__exp, "icon", { get: () => icon, enumerable: true });
+Object.defineProperty(__exp, "googleIcon", { get: () => googleIcon, enumerable: true });
+
+  };
+  __mods["src/lib/reminders.js"] = function(__exp, __req) {
+const { computeDocumentTotals, daysUntil, formatDate, formatMoney } = __req("src/lib/format.js");
+const { buildStatelessPayUrl } = __req("src/lib/paylink.js");
+/**
+ * Generates ready-to-send email & WhatsApp payment follow-ups or quote pitches,
+ * including a stateless "?pay=" View & Pay link with scannable UPI QR.
+ */
+function buildReminderTemplates(doc, client, business) {
+  const totals = computeDocumentTotals(doc);
+  const currency = doc.currency || business.defaultCurrency || 'USD';
+  const amountDue = formatMoney(doc.type === 'quote' ? totals.total : totals.balanceDue, currency);
+  const clientName = client?.contactName || client?.name || 'there';
+  const sender = business.ownerName || business.name || 'Billing Team';
+  const dueDiff = daysUntil(doc.dueDate);
+  const overdueDays = Math.max(0, -dueDiff);
+  const payLine = doc.payLink || business.paymentLink ? `\n\nPay online: ${doc.payLink || business.paymentLink}` : '';
+  const upiLine = doc.showUpiQr && business.upiId ? `\nUPI ID: ${business.upiId}` : '';
+  const statelessPayUrl = doc.type !== 'quote' && (business.upiId || doc.payLink || business.paymentLink)
+    ? `\n\nView & Pay (UPI QR): ${buildStatelessPayUrl(doc, client, business)}`
+    : '';
+
+  if (doc.type === 'quote' || doc.type === 'proforma') {
+    const label = doc.type === 'proforma' ? 'Proforma Invoice' : 'Quote';
+    return [
+      {
+        id: 'quote_send',
+        label: `Send ${label}`,
+        subject: `${label} ${doc.number} from ${business.name || sender}`,
+        body: `Hi ${clientName},\n\nGreat speaking with you! I've attached ${label} ${doc.number} for ${amountDue}, valid until ${formatDate(doc.dueDate)}.\n\nPlease reply to approve or let me know if you'd like any adjustments so we can kick off.\n\nBest,\n${sender}`,
+      },
+      {
+        id: 'quote_followup',
+        label: `Follow Up`,
+        subject: `Quick follow-up on ${label} ${doc.number}`,
+        body: `Hi ${clientName},\n\nJust checking in to make sure ${label} ${doc.number} (${amountDue}) landed safely in your inbox. Happy to hop on a quick call if you have questions.\n\nBest,\n${sender}`,
+      },
+    ];
+  }
+
+  return [
+    {
+      id: 'polite',
+      label: 'Polite Reminder',
+      subject: `Invoice ${doc.number} — ${amountDue} due ${formatDate(doc.dueDate)}`,
+      body: `Hi ${clientName},\n\nHope your week is going well! Sharing a quick reminder for Invoice ${doc.number} (${amountDue}), due on ${formatDate(doc.dueDate)}.${payLine}${upiLine}${statelessPayUrl}\n\nThank you!\n${sender}`,
+    },
+    {
+      id: 'friendly',
+      label: 'Friendly Overdue Nudge',
+      subject: `Friendly reminder: Invoice ${doc.number} is ${overdueDays > 0 ? overdueDays + ' days overdue' : 'pending'}`,
+      body: `Hi ${clientName},\n\nJust floating Invoice ${doc.number} for ${amountDue} back to the top of your inbox${overdueDays > 0 ? ` — it passed the due date of ${formatDate(doc.dueDate)} (${overdueDays} days ago)` : ''}. If payment is already on the way, please disregard!\n\nLet me know if you need the PDF resent.${payLine}${upiLine}${statelessPayUrl}\n\nBest,\n${sender}`,
+    },
+    {
+      id: 'firm',
+      label: 'Final Notice',
+      subject: `Action required: Overdue Invoice ${doc.number} (${amountDue})`,
+      body: `Hi ${clientName},\n\nThis is a follow-up regarding Invoice ${doc.number} for ${amountDue}, which was due on ${formatDate(doc.dueDate)}. Could you please confirm the scheduled payment date so we can keep your account current and avoid any pause in work?${payLine}${upiLine}${statelessPayUrl}\n\nThank you for your prompt attention.\n${sender}`,
+    },
+  ];
+}
+
+function mailtoUrl(email, subject, body) {
+  const to = encodeURIComponent(String(email || '').trim());
+  return `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+function whatsappUrl(phone, body) {
+  const digits = String(phone || '').replace(/[^\d]/g, '');
+  const base = digits ? `https://wa.me/${digits}` : 'https://wa.me/';
+  return `${base}?text=${encodeURIComponent(body)}`;
+}
+
+Object.defineProperty(__exp, "buildReminderTemplates", { get: () => buildReminderTemplates, enumerable: true });
+Object.defineProperty(__exp, "mailtoUrl", { get: () => mailtoUrl, enumerable: true });
+Object.defineProperty(__exp, "whatsappUrl", { get: () => whatsappUrl, enumerable: true });
+
+  };
+  __mods["src/lib/paylink.js"] = function(__exp, __req) {
+const { computeDocumentTotals, round2 } = __req("src/lib/format.js");
+/**
+ * Stateless URL-safe Base64 encoder/decoder for "?pay=<payload>" View & Pay links.
+ * Strictly zero-backend: encodes only minimal invoice payment details needed
+ * by the payer (no client GSTIN, notes, bank account numbers, or private records).
+ */
+
+function toBase64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(b64u) {
+  const clean = String(b64u || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = clean.length % 4 ? '='.repeat(4 - (clean.length % 4)) : '';
+  const bin = atob(clean + pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function encodePayPayload(payload) {
+  const minimal = {
+    v: 1,
+    b: String(payload.businessName || '').trim().slice(0, 60),
+    u: String(payload.upiId || '').trim().slice(0, 60),
+    n: String(payload.invoiceNumber || '').trim().slice(0, 32),
+    a: round2(Math.max(0, Number(payload.amountDue) || 0)),
+    c: String(payload.currency || 'INR').toUpperCase().slice(0, 4),
+    d: String(payload.dueDate || '').slice(0, 10),
+    cl: String(payload.clientName || '').trim().slice(0, 50),
+    l: String(payload.payLink || '').trim().slice(0, 180),
+  };
+  return toBase64Url(JSON.stringify(minimal));
+}
+
+function decodePayPayload(token) {
+  if (!token || typeof token !== 'string' || token.length > 1800) return null;
+  try {
+    const raw = JSON.parse(fromBase64Url(token));
+    if (!raw || typeof raw !== 'object' || !raw.n) return null;
+    const amountDue = round2(Math.max(0, Number(raw.a) || 0));
+    return {
+      version: Number(raw.v) || 1,
+      businessName: String(raw.b || 'BillCraft Seller').slice(0, 60),
+      upiId: String(raw.u || '').slice(0, 60),
+      invoiceNumber: String(raw.n || '').slice(0, 32),
+      amountDue,
+      currency: String(raw.c || 'INR').toUpperCase().slice(0, 4),
+      dueDate: String(raw.d || '').slice(0, 10),
+      clientName: String(raw.cl || '').slice(0, 50),
+      payLink: String(raw.l || '').slice(0, 180),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildStatelessPayUrl(doc, client, business) {
+  const totals = computeDocumentTotals(doc);
+  const amountDue = doc.type === 'quote' ? totals.total : totals.balanceDue > 0 ? totals.balanceDue : totals.total;
+  const token = encodePayPayload({
+    businessName: business?.name || business?.ownerName || 'BillCraft',
+    upiId: business?.upiId || '',
+    invoiceNumber: doc.number || '',
+    amountDue,
+    currency: doc.currency || business?.defaultCurrency || 'INR',
+    dueDate: doc.dueDate || '',
+    clientName: client?.name || '',
+    payLink: doc.payLink || business?.paymentLink || '',
+  });
+  const base =
+    typeof window !== 'undefined' && /^https?:\/\//.test(window.location.origin)
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://cyphernest-coder.github.io/BillCraft/';
+  return `${base}?pay=${token}`;
+}
+
+Object.defineProperty(__exp, "encodePayPayload", { get: () => encodePayPayload, enumerable: true });
+Object.defineProperty(__exp, "decodePayPayload", { get: () => decodePayPayload, enumerable: true });
+Object.defineProperty(__exp, "buildStatelessPayUrl", { get: () => buildStatelessPayUrl, enumerable: true });
+
+  };
+  __mods["src/views/assistant.js"] = function(__exp, __req) {
+const { answerBusinessQuestion, QUICK_QUESTIONS } = __req("src/lib/assistant.js");
+const { esc } = __req("src/lib/format.js");
+const { icon } = __req("src/lib/icons.js");
+let messages = [];
+
+function renderAssistantView(state) {
+  return `
+    <div class="bc-page">
+      <div class="bc-page-head">
+        <div>
+          <h1 class="bc-page-title">AI Business Assistant</h1>
+          <p class="bc-page-sub">Ask questions about your revenue, profit, overdue invoices, GST payable, TDS receivable, stock, and expenses — computed live from your local data.</p>
+        </div>
+        <div class="bc-head-actions">
+          ${messages.length ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="ai-clear">Clear Chat</button>` : ''}
+        </div>
+      </div>
+
+      <div class="bc-banner-info">
+        ${icon('shield', 16)}
+        <span><strong>100% Local & Private:</strong> Answers are generated by deterministic math directly on your browser's workspace data — no external LLM API is called, zero financial records leave your device, and no numbers are invented.</span>
+      </div>
+
+      <div class="bc-card bc-ai-card">
+        <div class="bc-ai-chips">
+          ${QUICK_QUESTIONS.map((q) => `<button type="button" class="bc-pill" data-ai-q="${esc(q)}">${esc(q)}</button>`).join('')}
+        </div>
+
+        <div class="bc-ai-log" id="ai-log">
+          ${
+            messages.length
+              ? messages
+                  .map((m) =>
+                    m.role === 'user'
+                      ? `<div class="bc-ai-msg bc-ai-user"><div class="bc-ai-bubble">${esc(m.text)}</div></div>`
+                      : `<div class="bc-ai-msg bc-ai-bot">
+                          <div class="bc-ai-avatar">${icon('bot', 16)}</div>
+                          <div class="bc-ai-bubble">
+                            <div class="bc-ai-title">${esc(m.res.title)}</div>
+                            <div class="bc-ai-text">${esc(m.res.answer)}</div>
+                            <div class="bc-ai-meta">
+                              <span><strong>Range:</strong> ${esc(m.res.range)}</span>
+                              <span><strong>Formula:</strong> ${esc(m.res.formula)}</span>
+                            </div>
+                            ${
+                              m.res.links?.length
+                                ? `<div class="bc-ai-links">${m.res.links.map((l) => `<a href="${esc(l.href)}" class="bc-btn bc-btn-ghost bc-btn-sm">${esc(l.label)} →</a>`).join('')}</div>`
+                                : ''
+                            }
+                          </div>
+                        </div>`,
+                  )
+                  .join('')
+              : `<div class="bc-empty">
+                  <p>Click any suggested question above or type your own below to inspect <strong>${esc(state.business.name || 'your business')}</strong>.</p>
+                </div>`
+          }
+        </div>
+
+        <form class="bc-ai-form" id="ai-form">
+          <input type="text" id="ai-input" class="bc-input" placeholder="e.g. Which customers owe me money? or What is my net profit?" required />
+          <button type="submit" class="bc-btn bc-btn-primary">${icon('bot', 15)} Ask</button>
+        </form>
+      </div>
+    </div>`;
+}
+
+function bindAssistantEvents(root, ctx) {
+  const ask = (text) => {
+    const q = String(text || '').trim();
+    if (!q) return;
+    const res = answerBusinessQuestion(q, ctx.getState());
+    messages.push({ role: 'user', text: q });
+    messages.push({ role: 'bot', res });
+    if (messages.length > 40) messages = messages.slice(-40);
+    ctx.rerender();
+    const log = document.getElementById('ai-log');
+    if (log) log.scrollTop = log.scrollHeight;
+  };
+
+  root.querySelectorAll('[data-ai-q]').forEach((btn) =>
+    btn.addEventListener('click', () => ask(btn.dataset.aiQ)),
+  );
+  root.querySelector('#ai-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = root.querySelector('#ai-input');
+    if (inp?.value) ask(inp.value);
+  });
+  root.querySelector('[data-action="ai-clear"]')?.addEventListener('click', () => {
+    messages = [];
+    ctx.rerender();
+  });
+}
+
+Object.defineProperty(__exp, "renderAssistantView", { get: () => renderAssistantView, enumerable: true });
+Object.defineProperty(__exp, "bindAssistantEvents", { get: () => bindAssistantEvents, enumerable: true });
+
+  };
+  __mods["src/lib/assistant.js"] = function(__exp, __req) {
+const { computeDocumentTotals, formatMoney, getEffectiveStatus, getIndianFY, monthKey, round2, todayIso } = __req("src/lib/format.js");
+/**
+ * Privacy-first, 100% local deterministic AI Business Assistant.
+ * Computes exact figures directly from the active business workspace —
+ * never hallucinates numbers, never sends financial records to external servers,
+ * and always discloses the date range, formula, and matching record links.
+ */
+
+const QUICK_QUESTIONS = [
+  'How much revenue did I generate this month?',
+  'What is my net profit?',
+  'Which invoices are overdue?',
+  'Which customers owe me money?',
+  'How much GST have I collected?',
+  'Which products sell the most?',
+  'What are my biggest expenses?',
+  'Compare this month to last month',
+  'What is my TDS receivable?',
+  'Are any items low in stock?',
+];
+
+function prevMonthKey(refIso = todayIso()) {
+  const [y, m] = refIso.slice(0, 7).split('-').map(Number);
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function answerBusinessQuestion(question, state) {
+  const q = String(question || '').trim().toLowerCase();
+  const cur = state.business?.defaultCurrency || 'INR';
+  const today = todayIso();
+  const curM = monthKey(today);
+  const lastM = prevMonthKey(today);
+  const curFy = getIndianFY(today);
+
+  const validInvoices = (state.documents || []).filter(
+    (d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur,
+  );
+  const creditNotes = (state.documents || []).filter(
+    (d) => d.type === 'credit_note' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur,
+  );
+  const debitNotes = (state.documents || []).filter(
+    (d) => d.type === 'debit_note' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur,
+  );
+  const expenses = (state.expenses || []).filter((e) => (e.currency || cur) === cur);
+  const purchases = (state.purchases || []).filter((p) => (p.currency || cur) === cur);
+  const clientsMap = new Map((state.clients || []).map((c) => [c.id, c]));
+
+  const invoiceTotals = validInvoices.map((d) => ({ doc: d, t: computeDocumentTotals(d), st: getEffectiveStatus(d) }));
+  const cnTotal = round2(creditNotes.reduce((s, d) => s + computeDocumentTotals(d).total, 0));
+  const dnTotal = round2(debitNotes.reduce((s, d) => s + computeDocumentTotals(d).total, 0));
+
+  const sumCashForMonth = (mk) => {
+    let sum = 0;
+    for (const { doc, t } of invoiceTotals) {
+      for (const p of doc.payments || []) {
+        if (monthKey(p.date) === mk) sum += Number(p.amount || 0);
+      }
+      if (!doc.payments?.length && doc.status === 'paid' && monthKey(doc.issueDate) === mk) sum += t.total;
+    }
+    return round2(sum);
+  };
+
+  const sumBilledForMonth = (mk) =>
+    round2(invoiceTotals.filter((x) => monthKey(x.doc.issueDate) === mk).reduce((s, x) => s + x.t.total, 0));
+
+  // 1. Overdue
+  if (q.includes('overdue') || q.includes('late') || q.includes('follow up') || q.includes('followup')) {
+    const overdue = invoiceTotals.filter((x) => x.st === 'overdue').sort((a, b) => b.t.balanceDue - a.t.balanceDue);
+    const total = round2(overdue.reduce((s, x) => s + x.t.balanceDue, 0));
+    if (!overdue.length) {
+      return {
+        title: 'No overdue invoices right now',
+        answer: `Great news — there are 0 overdue ${cur} invoices as of ${today}.`,
+        range: `As of ${today}`,
+        formula: 'Non-void invoices where status ≠ paid/draft and dueDate < today',
+        links: [{ label: 'View Invoices', href: '#/documents' }],
+      };
+    }
+    return {
+      title: `${overdue.length} overdue invoice(s) totaling ${formatMoney(total, cur)}`,
+      answer: overdue
+        .slice(0, 6)
+        .map((x) => `• ${x.doc.number} (${clientsMap.get(x.doc.clientId)?.name || 'Client'}) — ${formatMoney(x.t.balanceDue, cur)} due ${x.doc.dueDate}`)
+        .join('\n'),
+      range: `As of ${today}`,
+      formula: 'Sum of balanceDue for non-void invoices with dueDate < today',
+      links: overdue.slice(0, 5).map((x) => ({ label: `Open ${x.doc.number}`, href: `#/builder?id=${encodeURIComponent(x.doc.id)}` })),
+    };
+  }
+
+  // 2. Who owes money / Outstanding
+  if (q.includes('owe') || q.includes('outstanding') || q.includes('pending') || q.includes('receivable') && !q.includes('tds')) {
+    const byClient = new Map();
+    for (const x of invoiceTotals) {
+      if (x.t.balanceDue > 0 && x.st !== 'draft') {
+        const name = clientsMap.get(x.doc.clientId)?.name || 'Unassigned Client';
+        byClient.set(name, round2((byClient.get(name) || 0) + x.t.balanceDue));
+      }
+    }
+    const list = [...byClient.entries()].sort((a, b) => b[1] - a[1]);
+    const total = round2(list.reduce((s, [, v]) => s + v, 0));
+    return {
+      title: list.length ? `Outstanding receivables: ${formatMoney(total, cur)}` : 'All issued invoices are paid!',
+      answer: list.length
+        ? list.slice(0, 8).map(([n, v]) => `• ${n}: ${formatMoney(v, cur)}`).join('\n')
+        : 'No unpaid sent/partial/overdue balances found.',
+      range: `All time (${cur})`,
+      formula: 'Sum of (total − cash paid − TDS deducted) across non-draft, non-void invoices',
+      links: [{ label: 'Customers CRM', href: '#/clients' }, { label: 'Payments Ledger', href: '#/payments' }],
+    };
+  }
+
+  // 3. TDS Receivable
+  if (q.includes('tds')) {
+    const tds = round2(invoiceTotals.reduce((s, x) => s + x.t.tdsTotal, 0));
+    const cash = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+    return {
+      title: `TDS Receivable: ${formatMoney(tds, cur)}`,
+      answer: `Across your ${cur} invoices, you recorded ${formatMoney(cash, cur)} in net cash received and ${formatMoney(tds, cur)} deducted as TDS (claimable against Form 26AS / AIS).`,
+      range: `All time (${cur})`,
+      formula: 'Sum of payments[].tdsAmount across non-void invoices',
+      links: [{ label: 'Open Payments Ledger', href: '#/payments' }],
+    };
+  }
+
+  // 4. Low stock / inventory
+  if (q.includes('stock') || q.includes('inventory')) {
+    const products = (state.catalog || []).filter((i) => i.itemType === 'product');
+    const low = products.filter((p) => Number(p.stockQty || 0) <= Number(p.minStock || 0));
+    const val = round2(products.reduce((s, p) => s + Number(p.stockQty || 0) * Number(p.purchasePrice || p.rate || 0), 0));
+    return {
+      title: low.length ? `${low.length} product(s) at or below min stock` : `All ${products.length} tracked products are stocked`,
+      answer: low.length
+        ? low.slice(0, 8).map((p) => `• ${p.name}: ${p.stockQty || 0} ${p.unit || 'pcs'} left (min ${p.minStock || 0})`).join('\n')
+        : `Total estimated inventory valuation: ${formatMoney(val, cur)}.`,
+      range: `Current snapshot`,
+      formula: 'Products where stockQty ≤ minStock; valuation = Σ(stockQty × purchasePrice || rate)',
+      links: [{ label: 'Products & Inventory', href: '#/catalog' }],
+    };
+  }
+
+  // 5. GST collected / tax
+  if (q.includes('gst') || q.includes('tax') || q.includes('gstr')) {
+    const cgst = round2(invoiceTotals.reduce((s, x) => s + x.t.cgst, 0));
+    const sgst = round2(invoiceTotals.reduce((s, x) => s + x.t.sgst, 0));
+    const igst = round2(invoiceTotals.reduce((s, x) => s + x.t.igst, 0));
+    const cnTax = round2(creditNotes.reduce((s, d) => s + computeDocumentTotals(d).taxTotal, 0));
+    const dnTax = round2(debitNotes.reduce((s, d) => s + computeDocumentTotals(d).taxTotal, 0));
+    const itc = round2(purchases.reduce((s, p) => s + Number(p.taxAmount || 0), 0));
+    const netOut = round2(cgst + sgst + igst - cnTax + dnTax);
+    const estPayable = round2(Math.max(0, netOut - itc));
+    return {
+      title: `Output GST: ${formatMoney(netOut, cur)} · Est. Net Payable: ${formatMoney(estPayable, cur)}`,
+      answer: `• CGST: ${formatMoney(cgst, cur)}\n• SGST: ${formatMoney(sgst, cur)}\n• IGST: ${formatMoney(igst, cur)}\n• Credit/Debit Note Adj.: ${formatMoney(dnTax - cnTax, cur)}\n• Input Tax Credit (Purchases): ${formatMoney(itc, cur)}\n\nNote: Prepare & verify with your CA before filing on gst.gov.in.`,
+      range: `All non-void ${cur} invoices & notes`,
+      formula: '(Outward GST − Credit Note GST + Debit Note GST) − Purchase Input GST',
+      links: [{ label: 'Open GST & Tax Center', href: '#/gst-report' }],
+    };
+  }
+
+  // 6. Best-selling products / services
+  if (q.includes('product') || q.includes('service') || q.includes('best') || q.includes('top item') || q.includes('sell')) {
+    const map = new Map();
+    for (const { doc, t } of invoiceTotals) {
+      for (const it of t.items) {
+        const key = (it.description || 'Untitled Item').trim();
+        const prev = map.get(key) || { qty: 0, revenue: 0 };
+        prev.qty = round2(prev.qty + Number(it.qty || 0));
+        prev.revenue = round2(prev.revenue + Number(it.net || 0));
+        map.set(key, prev);
+      }
+    }
+    const sorted = [...map.entries()].sort((a, b) => b[1].revenue - a[1].revenue);
+    return {
+      title: sorted.length ? `Top item: ${sorted[0][0]}` : 'No line-item sales yet',
+      answer: sorted.length
+        ? sorted.slice(0, 6).map(([name, v]) => `• ${name} — ${formatMoney(v.revenue, cur)} (${v.qty} sold)`).join('\n')
+        : 'Create and save invoices to track best-selling products and services.',
+      range: `All non-void ${cur} invoices`,
+      formula: 'Sum of net pre-tax line totals grouped by item description',
+      links: [{ label: 'Reports & Analytics', href: '#/reports' }],
+    };
+  }
+
+  // 7. Biggest expenses
+  if (q.includes('expense') || q.includes('spend') || q.includes('cost')) {
+    const byCat = new Map();
+    for (const e of expenses) {
+      byCat.set(e.category || 'Other', round2((byCat.get(e.category || 'Other') || 0) + Number(e.amount || 0)));
+    }
+    const list = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
+    const expTotal = round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+    const purTotal = round2(purchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+    return {
+      title: `Total expenses: ${formatMoney(expTotal, cur)} (+ ${formatMoney(purTotal, cur)} purchases)`,
+      answer: list.length
+        ? list.slice(0, 6).map(([c, v]) => `• ${c}: ${formatMoney(v, cur)}`).join('\n')
+        : 'No expenses recorded yet.',
+      range: `All time (${cur})`,
+      formula: 'Expenses grouped by category (supplier purchases tracked separately)',
+      links: [{ label: 'Expenses Ledger', href: '#/expenses' }, { label: 'Suppliers & Purchases', href: '#/suppliers' }],
+    };
+  }
+
+  // 8. Compare this month vs last month
+  if (q.includes('compare') || q.includes('last month') || q.includes('growth') || q.includes('trend')) {
+    const thisCash = sumCashForMonth(curM);
+    const lastCash = sumCashForMonth(lastM);
+    const thisBill = sumBilledForMonth(curM);
+    const lastBill = sumBilledForMonth(lastM);
+    const diff = round2(thisCash - lastCash);
+    const pct = lastCash > 0 ? `${diff >= 0 ? '+' : ''}${Math.round((diff / lastCash) * 100)}%` : 'N/A (no prior month cash)';
+    return {
+      title: `Cash Collected: ${curM} vs ${lastM}`,
+      answer: `• ${curM}: ${formatMoney(thisCash, cur)} collected (${formatMoney(thisBill, cur)} billed)\n• ${lastM}: ${formatMoney(lastCash, cur)} collected (${formatMoney(lastBill, cur)} billed)\n• Change: ${formatMoney(diff, cur)} (${pct})`,
+      range: `${lastM} to ${curM}`,
+      formula: 'Sum of payment amounts recorded in each YYYY-MM month',
+      links: [{ label: 'Dashboard', href: '#/dashboard' }, { label: 'Reports & Analytics', href: '#/reports' }],
+    };
+  }
+
+  // 9. Net Profit
+  if (q.includes('profit') || q.includes('margin') || q.includes('p&l')) {
+    const collected = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+    const tds = round2(invoiceTotals.reduce((s, x) => s + x.t.tdsTotal, 0));
+    const billed = round2(invoiceTotals.reduce((s, x) => s + x.t.total, 0) - cnTotal + dnTotal);
+    const exp = round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+    const pur = round2(purchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+    const cashProfit = round2(collected - exp - pur);
+    const accrualProfit = round2(billed - exp - pur);
+    return {
+      title: `Cash Net Profit: ${formatMoney(cashProfit, cur)}`,
+      answer: `• Cash Collected: ${formatMoney(collected, cur)} (TDS withheld: ${formatMoney(tds, cur)})\n• Net Billed (after CN/DN): ${formatMoney(billed, cur)}\n• Expenses: ${formatMoney(exp, cur)} · Purchases: ${formatMoney(pur, cur)}\n• Cash Profit: ${formatMoney(cashProfit, cur)}\n• Accrual Profit (billed basis): ${formatMoney(accrualProfit, cur)}`,
+      range: `All time (${cur})`,
+      formula: 'Cash Profit = Cash Collected − Expenses − Purchases',
+      links: [{ label: 'Profit & Loss Report', href: '#/reports' }, { label: 'Expenses', href: '#/expenses' }],
+    };
+  }
+
+  // 10. Default / Revenue
+  const thisMonthBilled = sumBilledForMonth(curM);
+  const thisMonthCash = sumCashForMonth(curM);
+  const totalBilled = round2(invoiceTotals.reduce((s, x) => s + x.t.total, 0) - cnTotal + dnTotal);
+  const totalCash = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+  return {
+    title: `This month (${curM}): ${formatMoney(thisMonthCash, cur)} collected · ${formatMoney(thisMonthBilled, cur)} billed`,
+    answer: `All-time (${curFy} included): ${formatMoney(totalCash, cur)} net cash received across ${invoiceTotals.length} non-void invoice(s) (${formatMoney(totalBilled, cur)} net billed after Credit/Debit Notes).\n\nAsk me about overdue invoices, profit, GST payable, top products, biggest expenses, TDS receivable, low stock, or month-over-month comparison!`,
+    range: `Month ${curM} / All time`,
+    formula: 'Payments matched by payment date for cash; invoices matched by issueDate for billed',
+    links: [{ label: 'Dashboard', href: '#/dashboard' }, { label: 'Reports', href: '#/reports' }],
+  };
+}
+
+Object.defineProperty(__exp, "answerBusinessQuestion", { get: () => answerBusinessQuestion, enumerable: true });
+Object.defineProperty(__exp, "QUICK_QUESTIONS", { get: () => QUICK_QUESTIONS, enumerable: true });
 
   };
   __mods["src/views/auth.js"] = function(__exp, __req) {
@@ -2547,19 +4131,177 @@ Object.defineProperty(__exp, "renderAuthView", { get: () => renderAuthView, enum
 Object.defineProperty(__exp, "bindAuthEvents", { get: () => bindAuthEvents, enumerable: true });
 
   };
+  __mods["src/views/automation.js"] = function(__exp, __req) {
+const { addDaysIso, daysUntil, esc, formatDate, getEffectiveStatus, todayIso, uid } = __req("src/lib/format.js");
+const { icon } = __req("src/lib/icons.js");
+const { generateNextNumber, logAudit, shouldRemindBackup } = __req("src/lib/store.js");
+function renderAutomationView(state) {
+  const auto = state.automations || {};
+  const today = todayIso();
+  const overdue = state.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) === 'overdue');
+  const lowStock = (state.catalog || []).filter((i) => i.itemType === 'product' && Number(i.stockQty || 0) <= Number(i.minStock || 0));
+  const expiringQuotes = state.documents.filter((d) => d.type === 'quote' && d.status !== 'accepted' && d.status !== 'declined' && daysUntil(d.dueDate, today) >= 0 && daysUntil(d.dueDate, today) <= 7);
+  const dueRetainers = (state.recurring || []).filter((r) => r.active && r.nextDate && r.nextDate <= today);
+  const backupDue = shouldRemindBackup(state);
+
+  const rules = [
+    { key: 'overdueAlerts', title: 'Overdue Invoice Alerts', desc: 'Highlight overdue invoices and suggest WhatsApp reminders with View & Pay links.', count: overdue.length, href: '#/documents' },
+    { key: 'lowStockAlerts', title: 'Low-Stock Product Alerts', desc: 'Flag inventory items at or below minimum reorder stock levels.', count: lowStock.length, href: '#/catalog' },
+    { key: 'expiringQuotesAlerts', title: 'Expiring Quote Reminders', desc: 'Track open quotes expiring within the next 7 days.', count: expiringQuotes.length, href: '#/documents' },
+    { key: 'autoDecrementStock', title: 'Auto-Decrement Stock on Invoice', desc: 'Automatically deduct product qty and log stock movement when saving a new invoice.', count: (state.stockMovements || []).length, href: '#/catalog' },
+    { key: 'backupReminder', title: '7-Day Backup Reminder Banner', desc: 'Show a subtle banner if you have >5 invoices and have not downloaded a JSON backup in 7 days.', count: backupDue ? 1 : 0, href: '#/settings' },
+  ];
+
+  const history = auto.history || [];
+
+  return `
+    <div class="bc-page">
+      <div class="bc-page-head">
+        <div>
+          <h1 class="bc-page-title">Automation Center</h1>
+          <p class="bc-page-sub">Configure in-app smart rules, check actionable alerts, and generate due recurring retainer invoices in 1 click.</p>
+        </div>
+        <div class="bc-head-actions">
+          <button type="button" class="bc-btn bc-btn-primary" data-action="run-auto-check">${icon('zap', 15)} Run Checks Now (${dueRetainers.length} due)</button>
+        </div>
+      </div>
+
+      <div class="bc-banner-info">
+        ${icon('shield', 16)}
+        <span><strong>Client-Side Execution:</strong> Because BillCraft runs on GitHub Pages with no background server, automations execute while the app is open or when you click "Run Checks Now" (no silent background emails).</span>
+      </div>
+
+      <div class="bc-auto-grid">
+        ${rules
+          .map(
+            (r) => `<div class="bc-card bc-auto-card">
+              <div class="bc-auto-top">
+                <div>
+                  <h3 style="margin:0;">${esc(r.title)}</h3>
+                  <p class="bc-text-sm bc-text-muted" style="margin:4px 0 0;">${esc(r.desc)}</p>
+                </div>
+                <label class="bc-switch">
+                  <input type="checkbox" data-auto-toggle="${r.key}" ${auto[r.key] !== false ? 'checked' : ''} />
+                  <span class="bc-switch-slider"></span>
+                </label>
+              </div>
+              <div class="bc-auto-foot">
+                <span class="bc-badge ${r.count > 0 && r.key !== 'autoDecrementStock' ? 'bc-badge-partial' : 'bc-badge-neutral'}">${r.count} item(s)</span>
+                <a href="${r.href}" class="bc-btn bc-btn-ghost bc-btn-sm">Inspect →</a>
+              </div>
+            </div>`,
+          )
+          .join('')}
+      </div>
+
+      <div class="bc-card">
+        <div class="bc-card-head">
+          <h3>Automation Execution History</h3>
+          <span class="bc-text-xs bc-text-muted">${auto.lastRunAt ? `Last run: ${esc(auto.lastRunAt.slice(0, 16).replace('T', ' '))}` : 'Not run yet'}</span>
+        </div>
+        ${
+          history.length
+            ? `<div class="bc-table-wrap"><table class="bc-table"><thead><tr><th>Timestamp</th><th>Action</th><th>Summary</th></tr></thead><tbody>${history.map((h) => `<tr><td class="bc-text-xs">${esc(formatDate(String(h.at).slice(0, 10)))}</td><td><strong>${esc(h.action)}</strong></td><td class="bc-text-sm">${esc(h.summary)}</td></tr>`).join('')}</tbody></table></div>`
+            : `<div class="bc-empty"><p>Click "Run Checks Now" above to scan overdue invoices, low stock, expiring quotes & due retainers.</p></div>`
+        }
+      </div>
+    </div>`;
+}
+
+function bindAutomationEvents(root, ctx) {
+  root.querySelectorAll('[data-auto-toggle]').forEach((el) => {
+    el.addEventListener('change', () => {
+      const key = el.dataset.autoToggle;
+      ctx.updateState((s) => {
+        s.automations = s.automations || {};
+        s.automations[key] = el.checked;
+        logAudit('Updated Automation Rule', `${key} → ${el.checked ? 'ON' : 'OFF'}`);
+      });
+      ctx.toast(`Rule ${el.checked ? 'enabled' : 'disabled'}.`, 'info');
+    });
+  });
+
+  root.querySelector('[data-action="run-auto-check"]')?.addEventListener('click', () => {
+    const today = todayIso();
+    let generated = 0;
+    let overdueCount = 0;
+    let lowCount = 0;
+
+    ctx.updateState((s) => {
+      s.automations = s.automations || {};
+      s.automations.history = s.automations.history || [];
+
+      overdueCount = s.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) === 'overdue').length;
+      lowCount = (s.catalog || []).filter((i) => i.itemType === 'product' && Number(i.stockQty || 0) <= Number(i.minStock || 0)).length;
+
+      // Draft due recurring retainers
+      for (const rec of s.recurring || []) {
+        if (!rec.active || !rec.nextDate || rec.nextDate > today) continue;
+        const client = s.clients.find((c) => c.id === rec.clientId);
+        const num = generateNextNumber('invoice');
+        const days = Math.max(0, Number(s.business.defaultTermsDays) || 14);
+        s.documents.unshift({
+          id: uid('doc'),
+          type: 'invoice',
+          number: num,
+          clientId: rec.clientId || '',
+          placeOfSupply: client?.stateCode || s.business.stateCode || '',
+          issueDate: today,
+          dueDate: addDaysIso(today, days),
+          status: 'draft',
+          currency: rec.currency || s.business.defaultCurrency || 'INR',
+          taxMode: s.business.defaultTaxMode || 'gst_intra',
+          taxLabel: s.business.defaultTaxLabel || 'GST',
+          taxRate: Number(s.business.defaultTaxRate ?? 18),
+          discountType: 'percent',
+          discountValue: 0,
+          template: s.business.template || 'studio',
+          accentColor: s.business.accentColor || '#059669',
+          items: [{ id: uid('it'), description: rec.description || rec.title || 'Monthly Retainer', hsn: s.business.defaultHsn || '', qty: 1, rate: Number(rec.amount) || 0, discountPct: 0, taxRate: '' }],
+          payments: [],
+          notes: s.business.defaultNotes || '',
+          terms: `Net ${days} days.`,
+          showUpiQr: Boolean((rec.currency || 'INR') === 'INR' && s.business.upiId),
+          createdAt: today,
+        });
+        s.business.nextInvoiceSeq = Math.max(1, Number(s.business.nextInvoiceSeq) || 1) + 1;
+        rec.nextDate = addDaysIso(rec.nextDate, rec.interval === 'quarterly' ? 90 : rec.interval === 'yearly' ? 365 : 30);
+        generated++;
+      }
+
+      const now = new Date().toISOString();
+      s.automations.lastRunAt = now;
+      const summary = `${generated} retainer draft(s) created · ${overdueCount} overdue · ${lowCount} low stock`;
+      s.automations.history.unshift({ id: uid('ah'), at: now, action: 'Manual Check Run', summary });
+      if (s.automations.history.length > 30) s.automations.history = s.automations.history.slice(0, 30);
+      logAudit('Automation Run', summary);
+    });
+
+    ctx.toast(`Check complete: ${generated} draft invoice(s), ${overdueCount} overdue, ${lowCount} low stock.`, 'success');
+  });
+}
+
+Object.defineProperty(__exp, "renderAutomationView", { get: () => renderAutomationView, enumerable: true });
+Object.defineProperty(__exp, "bindAutomationEvents", { get: () => bindAutomationEvents, enumerable: true });
+
+  };
   __mods["src/views/builder.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, todayIso, uid } = __req("src/lib/format.js");
+const { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, round2, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, resolveGstMode } = __req("src/lib/india.js");
-const { generateNextNumber, getClientById, getDocumentById, saveDocument } = __req("src/lib/store.js");
-const { INVOICE_TEMPLATES, renderDocumentHtml } = __req("src/lib/templates.js");
+const { buildStatelessPayUrl } = __req("src/lib/paylink.js");
+const { bumpSequence, createCreditNoteFromInvoice, DOC_TYPE_META, generateNextNumber, getClientById, getDocumentById, saveDocument } = __req("src/lib/store.js");
+const { INVOICE_TEMPLATES, PRINT_FORMATS, renderDocumentHtml } = __req("src/lib/templates.js");
 let draft = null;
 let draftIsNew = true;
 let draftKey = '';
 
+const ALL_DOC_TYPES = ['invoice', 'proforma', 'quote', 'credit_note', 'debit_note', 'challan'];
+
 function makeNewDraft(state, type = 'invoice', clientId = '') {
   const b = state.business;
+  const docType = ALL_DOC_TYPES.includes(type) ? type : 'invoice';
   const dueDays = Math.max(0, Number(b.defaultTermsDays) || 14);
   const client = clientId ? getClientById(clientId) : state.clients[0] || null;
   const currency = client?.currency || b.defaultCurrency || 'INR';
@@ -2568,29 +4310,36 @@ function makeNewDraft(state, type = 'invoice', clientId = '') {
 
   return {
     id: uid('doc'),
-    type: type === 'quote' ? 'quote' : 'invoice',
-    number: generateNextNumber(type === 'quote' ? 'quote' : 'invoice'),
+    type: docType,
+    number: generateNextNumber(docType),
     poNumber: '',
+    originalInvoiceNumber: '',
+    originalInvoiceDate: '',
     clientId: client?.id || '',
     placeOfSupply: pos,
     issueDate: todayIso(),
-    dueDate: addDaysIso(todayIso(), type === 'quote' ? 30 : dueDays),
+    dueDate: addDaysIso(todayIso(), docType === 'quote' || docType === 'proforma' ? 30 : docType === 'challan' || docType === 'credit_note' ? 0 : dueDays),
     status: 'draft',
     currency,
     taxMode,
+    pricingMode: 'exclusive',
+    rcm: false,
+    shippingCharge: 0,
+    roundOffEnabled: false,
     taxLabel: b.defaultTaxLabel || 'GST',
     taxRate: taxMode === 'none' ? 0 : Number(b.defaultTaxRate ?? 18),
     discountType: 'percent',
     discountValue: 0,
     template: b.template || 'studio',
+    printFormat: b.printFormat || 'a4',
     accentColor: b.accentColor || '#059669',
     items: [
-      { id: uid('it'), description: '', hsn: b.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' },
+      { id: uid('it'), catalogItemId: '', description: '', hsn: b.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' },
     ],
     payments: [],
     notes: b.defaultNotes || '',
-    terms: type === 'quote' ? 'Quote valid for 30 days.' : dueDays === 0 ? 'Due on receipt.' : `Net ${dueDays} days.`,
-    showUpiQr: Boolean(currency === 'INR' && b.upiId),
+    terms: docType === 'quote' ? 'Quote valid for 30 days.' : docType === 'challan' ? 'Goods delivered for approval / job work. Not a tax invoice.' : dueDays === 0 ? 'Due on receipt.' : `Net ${dueDays} days.`,
+    showUpiQr: Boolean(currency === 'INR' && b.upiId && docType !== 'challan' && docType !== 'credit_note'),
     showPayLink: Boolean(b.paymentLink),
     payLink: b.paymentLink || '',
   };
@@ -2609,6 +4358,8 @@ function initBuilderDraft(state, queryParams) {
     const existing = getDocumentById(id);
     if (existing) {
       draft = JSON.parse(JSON.stringify(existing));
+      if (!draft.printFormat) draft.printFormat = state.business.printFormat || 'a4';
+      if (!draft.pricingMode) draft.pricingMode = 'exclusive';
       draftIsNew = false;
       return;
     }
@@ -2620,12 +4371,22 @@ function initBuilderDraft(state, queryParams) {
 function renderBuilderView(state, queryParams) {
   initBuilderDraft(state, queryParams);
   const client = getClientById(draft.clientId);
-  const isQuote = draft.type === 'quote';
+  const docType = draft.type || 'invoice';
+  const meta = DOC_TYPE_META[docType] || DOC_TYPE_META.invoice;
+  const isQuote = docType === 'quote' || docType === 'proforma';
+  const isNote = docType === 'credit_note' || docType === 'debit_note';
+  const isChallan = docType === 'challan';
   const isGst = draft.taxMode === 'gst_intra' || draft.taxMode === 'gst_inter';
   const statusOpts = isQuote
     ? ['draft', 'sent', 'accepted', 'declined']
-    : ['draft', 'sent', 'partial', 'paid', 'void'];
+    : isChallan
+      ? ['draft', 'dispatched', 'delivered', 'converted', 'void']
+      : isNote
+        ? ['draft', 'issued', 'void']
+        : ['draft', 'sent', 'partial', 'paid', 'void'];
   const totals = computeDocumentTotals(draft);
+  const existingInvoices = state.documents.filter((d) => d.type === 'invoice' && d.id !== draft.id);
+  const activeFmt = draft.printFormat || state.business.printFormat || 'a4';
 
   return `
     <div class="bc-page bc-builder-page">
@@ -2633,11 +4394,13 @@ function renderBuilderView(state, queryParams) {
         <div class="bc-builder-title-wrap">
           <a href="#/documents" class="bc-icon-btn" title="Back to Documents">${icon('arrowLeft', 18)}</a>
           <div>
-            <h1 class="bc-page-title">${draftIsNew ? (isQuote ? 'New Quote' : 'New Tax Invoice') : `Edit ${esc(draft.number)}`}</h1>
-            <p class="bc-page-sub">Live A4 PDF preview updates as you type.</p>
+            <h1 class="bc-page-title">${draftIsNew ? `New ${esc(meta.label)}` : `Edit ${esc(draft.number)}`}</h1>
+            <p class="bc-page-sub">Live ${esc(activeFmt.toUpperCase())} preview updates as you type.</p>
           </div>
         </div>
         <div class="bc-head-actions">
+          ${!draftIsNew ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="builder-duplicate">${icon('copy', 15)} Duplicate</button>` : ''}
+          ${!draftIsNew && docType === 'invoice' ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="builder-credit-note" title="Issue Credit Note">${icon('file', 15)} Credit Note</button>` : ''}
           ${!draftIsNew ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="builder-remind">${icon('message', 15)} Share</button>` : ''}
           <button type="button" class="bc-btn bc-btn-secondary" data-action="builder-print">${icon('printer', 15)} Save / Print PDF</button>
           <button type="button" class="bc-btn bc-btn-primary" data-action="builder-save">${icon('check', 15)} ${draftIsNew ? 'Save Document' : 'Save Changes'}</button>
@@ -2647,9 +4410,8 @@ function renderBuilderView(state, queryParams) {
       <div class="bc-builder-split">
         <div class="bc-builder-form bc-no-print">
           <div class="bc-card bc-form-card">
-            <div class="bc-seg bc-seg-full">
-              <button type="button" class="bc-seg-btn ${draft.type === 'invoice' ? 'active' : ''}" data-action="set-doc-type" data-value="invoice">Tax Invoice</button>
-              <button type="button" class="bc-seg-btn ${draft.type === 'quote' ? 'active' : ''}" data-action="set-doc-type" data-value="quote">Quote / Estimate</button>
+            <div class="bc-doc-type-tabs" role="tablist" aria-label="Document Type">
+              ${ALL_DOC_TYPES.map((t) => `<button type="button" class="bc-pill ${docType === t ? 'active' : ''}" data-action="set-doc-type" data-value="${t}">${esc(DOC_TYPE_META[t].short)}</button>`).join('')}
             </div>
 
             <div class="bc-field-row">
@@ -2662,6 +4424,22 @@ function renderBuilderView(state, queryParams) {
                 </select>
               </label>
             </div>
+
+            ${
+              isNote
+                ? `<div class="bc-field-row bc-note-ref-row">
+                    <label class="bc-field">
+                      <span>Original Invoice #</span>
+                      <input type="text" list="b-orig-inv-list" class="bc-input" data-bind="originalInvoiceNumber" value="${esc(draft.originalInvoiceNumber || '')}" placeholder="e.g. INV/26-27/001" />
+                      <datalist id="b-orig-inv-list">${existingInvoices.map((inv) => `<option value="${esc(inv.number)}">${esc(inv.issueDate)}</option>`).join('')}</datalist>
+                    </label>
+                    <label class="bc-field">
+                      <span>Original Inv. Date</span>
+                      <input type="date" class="bc-input" data-bind="originalInvoiceDate" value="${esc(draft.originalInvoiceDate || '')}" />
+                    </label>
+                  </div>`
+                : ''
+            }
 
             <div class="bc-field-row">
               <label class="bc-field bc-field-full">
@@ -2684,7 +4462,7 @@ function renderBuilderView(state, queryParams) {
                 </select>
               </label>
               <label class="bc-field"><span>Issue Date</span><input type="date" class="bc-input" data-bind="issueDate" value="${esc(draft.issueDate)}" /></label>
-              <label class="bc-field"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><input type="date" class="bc-input" data-bind="dueDate" value="${esc(draft.dueDate)}" /></label>
+              <label class="bc-field"><span>${isQuote ? 'Valid Until' : isChallan ? 'Dispatch Date' : 'Due Date'}</span><input type="date" class="bc-input" data-bind="dueDate" value="${esc(draft.dueDate)}" /></label>
             </div>
 
             ${
@@ -2749,7 +4527,7 @@ function renderBuilderView(state, queryParams) {
           </div>
 
           <div class="bc-card bc-form-card">
-            <h3>Taxes, Discount & Payment QR</h3>
+            <h3>Taxes, Charges, RCM & Payment QR</h3>
             <div class="bc-field-row">
               <label class="bc-field bc-field-grow">
                 <span>Tax Mode</span>
@@ -2764,6 +4542,13 @@ function renderBuilderView(state, queryParams) {
                 <span>Default Rate (%)</span>
                 <input type="number" step="0.1" min="0" max="100" class="bc-input" data-bind="taxRate" value="${esc(draft.taxRate)}" ${draft.taxMode === 'none' ? 'disabled' : ''} />
               </label>
+              <label class="bc-field">
+                <span>Pricing</span>
+                <select class="bc-input" data-bind="pricingMode">
+                  <option value="exclusive" ${draft.pricingMode !== 'inclusive' ? 'selected' : ''}>Tax-Exclusive</option>
+                  <option value="inclusive" ${draft.pricingMode === 'inclusive' ? 'selected' : ''}>Tax-Inclusive</option>
+                </select>
+              </label>
             </div>
             <div class="bc-field-row">
               <label class="bc-field">
@@ -2774,6 +4559,11 @@ function renderBuilderView(state, queryParams) {
                 </select>
               </label>
               <label class="bc-field"><span>Discount Value</span><input type="number" step="0.01" min="0" class="bc-input" data-bind="discountValue" value="${esc(draft.discountValue || 0)}" /></label>
+              <label class="bc-field"><span>Shipping / Addl.</span><input type="number" step="0.01" min="0" class="bc-input" data-bind="shippingCharge" value="${esc(draft.shippingCharge || 0)}" /></label>
+            </div>
+            <div class="bc-check-row">
+              <label class="bc-check"><input type="checkbox" data-bind-check="rcm" ${draft.rcm ? 'checked' : ''} ${draft.taxMode === 'none' ? 'disabled' : ''} /><span><strong>Reverse Charge (RCM)</strong> — GST payable by recipient (excluded from total)</span></label>
+              <label class="bc-check"><input type="checkbox" data-bind-check="roundOffEnabled" ${draft.roundOffEnabled ? 'checked' : ''} /><span>Auto Round-Off total to nearest whole ${esc(draft.currency)}</span></label>
             </div>
             <label class="bc-field"><span>Online Payment Link (optional)</span><input type="url" class="bc-input" data-bind="payLink" placeholder="https://razorpay.me/..." value="${esc(draft.payLink || '')}" /></label>
             <div class="bc-check-row">
@@ -2783,10 +4573,10 @@ function renderBuilderView(state, queryParams) {
           </div>
 
           ${
-            !isQuote && (draft.payments?.length || !draftIsNew)
+            !isQuote && !isChallan && docType !== 'credit_note' && (draft.payments?.length || !draftIsNew)
               ? `<div class="bc-card bc-form-card">
                   <div class="bc-card-head">
-                    <h3>Payments Recorded</h3>
+                    <h3>Payments & TDS Recorded</h3>
                     <span class="bc-text-xs bc-text-muted">Balance: <strong>${esc(formatMoney(totals.balanceDue, draft.currency))}</strong></span>
                   </div>
                   ${
@@ -2795,7 +4585,7 @@ function renderBuilderView(state, queryParams) {
                           ${draft.payments
                             .map(
                               (p, idx) => `<div class="bc-pay-hist-row">
-                                <span>${esc(formatDate(p.date))} · <strong>${esc(formatMoney(p.amount, draft.currency))}</strong> · ${esc(p.method)}${p.note ? ' (' + esc(p.note) + ')' : ''}</span>
+                                <span>${esc(formatDate(p.date))} · <strong>${esc(formatMoney(p.amount, draft.currency))}</strong>${Number(p.tdsAmount || 0) > 0 ? ` + TDS ${esc(formatMoney(p.tdsAmount, draft.currency))}` : ''} · ${esc(p.method)}${p.note ? ' (' + esc(p.note) + ')' : ''}</span>
                                 <button type="button" class="bc-icon-btn bc-danger-icon" data-action="remove-payment" data-idx="${idx}" title="Remove payment">${icon('trash', 13)}</button>
                               </div>`,
                             )
@@ -2803,7 +4593,7 @@ function renderBuilderView(state, queryParams) {
                         </div>`
                       : '<p class="bc-text-xs bc-text-muted" style="margin:0;">No payments logged yet.</p>'
                   }
-                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="quick-add-payment">${icon('plus', 13)} Record Payment / Advance</button>
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="quick-add-payment">${icon('plus', 13)} Record Payment / TDS</button>
                 </div>`
               : ''
           }
@@ -2833,8 +4623,16 @@ function renderBuilderView(state, queryParams) {
         </div>
 
         <div class="bc-builder-preview-pane">
-          <div class="bc-preview-sticky" id="live-doc-preview">
-            ${renderDocumentHtml(draft, client, state.business)}
+          <div class="bc-preview-sticky-wrap">
+            <div class="bc-preview-toolbar bc-no-print">
+              <span class="bc-text-xs bc-text-muted">${icon('printer', 13)} Print Layout</span>
+              <div class="bc-seg">
+                ${PRINT_FORMATS.map((f) => `<button type="button" class="bc-seg-btn ${activeFmt === f.id ? 'active' : ''}" data-action="set-print-format" data-value="${f.id}" title="${esc(f.desc)}">${esc(f.name)}</button>`).join('')}
+              </div>
+            </div>
+            <div class="bc-preview-sticky" id="live-doc-preview">
+              ${renderDocumentHtml(draft, client, state.business, { printFormat: activeFmt })}
+            </div>
           </div>
         </div>
       </div>
@@ -2846,7 +4644,7 @@ function refreshPreview(state) {
   const el = document.getElementById('live-doc-preview');
   if (!el || !draft) return;
   const client = getClientById(draft.clientId);
-  el.innerHTML = renderDocumentHtml(draft, client, state.business);
+  el.innerHTML = renderDocumentHtml(draft, client, state.business, { printFormat: draft.printFormat || 'a4' });
   const totals = computeDocumentTotals(draft);
   totals.items.forEach((computed, idx) => {
     const pill = document.querySelector(`[data-item-total="${idx}"]`);
@@ -2856,12 +4654,15 @@ function refreshPreview(state) {
 
 function printWithFilename(client) {
   const orig = document.title;
+  const fmt = draft?.printFormat || 'a4';
+  document.body.dataset.printFormat = fmt;
   const safeNum = String(draft?.number || 'Invoice').replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeClient = String(client?.name || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
   document.title = safeClient ? `${safeNum}_${safeClient}` : safeNum;
   window.print();
   setTimeout(() => {
     document.title = orig;
+    delete document.body.dataset.printFormat;
   }, 500);
 }
 
@@ -2879,7 +4680,7 @@ function openCatalogPickerModal(ctx) {
           ${items
             .map(
               (it) => `<button type="button" class="bc-picker-row" data-pick-cat="${esc(it.id)}">
-                <div><strong>${esc(it.name)}</strong><div class="bc-text-xs bc-text-muted">${esc(it.description || '')} ${it.hsn ? '· SAC ' + esc(it.hsn) : ''} · GST ${esc(it.taxRate ?? 18)}%</div></div>
+                <div><strong>${esc(it.name)}</strong>${it.itemType === 'product' ? ` <span class="bc-badge bc-badge-neutral">Stock: ${esc(it.stockQty ?? 0)}</span>` : ''}<div class="bc-text-xs bc-text-muted">${esc(it.description || '')} ${it.hsn ? '· HSN/SAC ' + esc(it.hsn) : ''} · GST ${esc(it.taxRate ?? 18)}%</div></div>
                 <strong>${esc(formatMoney(it.rate, it.currency || 'INR'))}</strong>
               </button>`,
             )
@@ -2899,6 +4700,7 @@ function openCatalogPickerModal(ctx) {
         const blankFirst = draft.items.length === 1 && !draft.items[0].description && !draft.items[0].rate;
         const nextRow = {
           id: uid('it'),
+          catalogItemId: cat.id,
           description: cat.description ? `${cat.name} — ${cat.description}` : cat.name,
           hsn: cat.hsn || '',
           qty: 1,
@@ -2917,17 +4719,19 @@ function openCatalogPickerModal(ctx) {
 
 function openAfterSaveModal(docId, client, ctx) {
   const host = document.getElementById('modal-host');
+  const payUrl = buildStatelessPayUrl(draft, client, ctx.getState().business);
   host.innerHTML = `
     <div class="bc-modal-backdrop" data-modal-close>
-      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Invoice Saved">
+      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Document Saved">
         <div class="bc-modal-head">
           <h2 class="bc-modal-title">${icon('checkCircle', 20)} ${esc(draft.number)} Saved!</h2>
           <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
         </div>
         <div class="bc-modal-body bc-form-stack">
           <p class="bc-text-muted bc-text-sm" style="margin:0;">What would you like to do next?</p>
-          <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="as-print-btn">${icon('printer', 15)} Download / Print A4 PDF</button>
+          <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="as-print-btn">${icon('printer', 15)} Download / Print ${esc((draft.printFormat || 'A4').toUpperCase())} PDF</button>
           <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" id="as-share-btn">${icon('message', 15)} Send via WhatsApp / Email</button>
+          <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" id="as-paylink-btn">${icon('link', 15)} Copy "View & Pay" Link</button>
           <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-modal-close>Keep Editing</button>
         </div>
       </div>
@@ -2945,6 +4749,14 @@ function openAfterSaveModal(docId, client, ctx) {
     host.innerHTML = '';
     ctx.openReminderModal(docId);
   });
+  host.querySelector('#as-paylink-btn')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(payUrl);
+      ctx.toast('Stateless View & Pay link copied!', 'success');
+    } catch {
+      ctx.toast('Could not copy automatically.', 'warning');
+    }
+  });
 }
 
 function bindBuilderEvents(root, ctx) {
@@ -2952,15 +4764,19 @@ function bindBuilderEvents(root, ctx) {
     const field = el.dataset.bind;
     const handler = () => {
       let val = el.value;
-      if (['taxRate', 'discountValue'].includes(field)) val = val === '' ? 0 : Number(val);
+      if (['taxRate', 'discountValue', 'shippingCharge'].includes(field)) val = val === '' ? 0 : Number(val);
       draft[field] = val;
+      if (field === 'originalInvoiceNumber') {
+        const match = ctx.getState().documents.find((d) => d.type === 'invoice' && d.number === val);
+        if (match?.issueDate) draft.originalInvoiceDate = match.issueDate;
+      }
       if (field === 'clientId') {
         const cl = getClientById(val);
         if (cl) {
           if (cl.currency) draft.currency = cl.currency;
           if (cl.stateCode) draft.placeOfSupply = cl.stateCode;
           draft.taxMode = resolveGstMode({ business: ctx.getState().business, client: cl, placeOfSupply: draft.placeOfSupply });
-          draft.showUpiQr = Boolean(draft.currency === 'INR' && ctx.getState().business.upiId);
+          draft.showUpiQr = Boolean(draft.currency === 'INR' && ctx.getState().business.upiId && draft.type !== 'challan');
         }
         ctx.rerender();
         return;
@@ -2971,7 +4787,7 @@ function bindBuilderEvents(root, ctx) {
         ctx.rerender();
         return;
       }
-      if (field === 'taxMode' || field === 'discountType' || field === 'taxRate') {
+      if (field === 'taxMode' || field === 'discountType' || field === 'taxRate' || field === 'pricingMode') {
         ctx.rerender();
         return;
       }
@@ -3020,6 +4836,13 @@ function bindBuilderEvents(root, ctx) {
     });
   });
 
+  root.querySelectorAll('[data-action="set-print-format"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.printFormat = btn.dataset.value;
+      ctx.rerender();
+    });
+  });
+
   root.querySelectorAll('[data-action="set-accent"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       draft.accentColor = btn.dataset.value;
@@ -3028,7 +4851,7 @@ function bindBuilderEvents(root, ctx) {
   });
 
   root.querySelector('[data-action="add-item"]')?.addEventListener('click', () => {
-    draft.items.push({ id: uid('it'), description: '', hsn: ctx.getState().business.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' });
+    draft.items.push({ id: uid('it'), catalogItemId: '', description: '', hsn: ctx.getState().business.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' });
     ctx.rerender();
   });
 
@@ -3038,7 +4861,7 @@ function bindBuilderEvents(root, ctx) {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.idx);
       if (draft.items.length <= 1) {
-        draft.items = [{ id: uid('it'), description: '', hsn: '', qty: 1, rate: 0, discountPct: 0, taxRate: '' }];
+        draft.items = [{ id: uid('it'), catalogItemId: '', description: '', hsn: '', qty: 1, rate: 0, discountPct: 0, taxRate: '' }];
       } else {
         draft.items.splice(idx, 1);
       }
@@ -3065,11 +4888,23 @@ function bindBuilderEvents(root, ctx) {
     host.innerHTML = `
       <div class="bc-modal-backdrop" data-modal-close>
         <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Add Payment">
-          <div class="bc-modal-head"><h2 class="bc-modal-title">Record Payment</h2><button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button></div>
+          <div class="bc-modal-head"><h2 class="bc-modal-title">Record Payment & TDS</h2><button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button></div>
           <form class="bc-modal-body bc-form-stack" id="bp-form">
-            <label class="bc-field"><span>Amount (${esc(draft.currency)})</span><input type="number" step="0.01" min="0.01" name="amount" class="bc-input" value="${t.balanceDue.toFixed(2)}" required /></label>
+            <label class="bc-field"><span>TDS % Preset (on Taxable ${esc(formatMoney(t.taxableAmount, draft.currency))})</span>
+              <select name="tdsPct" id="bp-tds-pct" class="bc-input">
+                <option value="0">0% — No TDS deducted</option>
+                <option value="1">1% (Sec 194C / Ind.)</option>
+                <option value="2">2% (Sec 194C / 194J Tech)</option>
+                <option value="5">5% (Sec 194H / Rent)</option>
+                <option value="10">10% (Sec 194J Prof.)</option>
+              </select>
+            </label>
+            <div class="bc-field-row">
+              <label class="bc-field"><span>Net Cash (${esc(draft.currency)})</span><input type="number" step="0.01" min="0" name="amount" id="bp-cash" class="bc-input" value="${t.balanceDue.toFixed(2)}" required /></label>
+              <label class="bc-field"><span>TDS Deducted</span><input type="number" step="0.01" min="0" name="tdsAmount" id="bp-tds" class="bc-input" value="0" /></label>
+            </div>
             <label class="bc-field"><span>Date</span><input type="date" name="date" class="bc-input" value="${todayIso()}" required /></label>
-            <label class="bc-field"><span>Method</span><select name="method" class="bc-input"><option>UPI</option><option>Bank Transfer (NEFT/IMPS)</option><option>Card / Razorpay</option><option>Cash</option></select></label>
+            <label class="bc-field"><span>Method</span><select name="method" class="bc-input"><option>UPI</option><option>Bank Transfer (NEFT/IMPS)</option><option>Card / Razorpay</option><option>Cash</option><option>Cheque</option></select></label>
             <label class="bc-field"><span>UTR / Reference</span><input type="text" name="note" class="bc-input" placeholder="Optional" /></label>
             <div class="bc-modal-foot"><button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button><button type="submit" class="bc-btn bc-btn-primary">Add Payment</button></div>
           </form>
@@ -3080,11 +4915,20 @@ function bindBuilderEvents(root, ctx) {
         if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
       }),
     );
+    host.querySelector('#bp-tds-pct')?.addEventListener('change', (e) => {
+      const pct = Number(e.target.value) || 0;
+      const tds = round2(t.taxableAmount * (pct / 100));
+      host.querySelector('#bp-tds').value = tds.toFixed(2);
+      host.querySelector('#bp-cash').value = Math.max(0, round2(t.balanceDue - tds)).toFixed(2);
+    });
     host.querySelector('#bp-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const f = e.target;
+      const amount = Number(f.amount.value) || 0;
+      const tdsAmount = Number(f.tdsAmount.value) || 0;
+      if (amount <= 0 && tdsAmount <= 0) return;
       draft.payments = draft.payments || [];
-      draft.payments.push({ id: uid('pay'), date: f.date.value, amount: Number(f.amount.value) || 0, method: f.method.value, note: f.note.value.trim() });
+      draft.payments.push({ id: uid('pay'), date: f.date.value, amount, tdsAmount, method: f.method.value, note: f.note.value.trim() });
       const nt = computeDocumentTotals(draft);
       draft.status = nt.balanceDue <= 0.005 ? 'paid' : 'partial';
       host.innerHTML = '';
@@ -3099,6 +4943,34 @@ function bindBuilderEvents(root, ctx) {
       draft.status = nt.amountPaid <= 0 ? 'sent' : nt.balanceDue <= 0.005 ? 'paid' : 'partial';
       ctx.rerender();
     });
+  });
+
+  root.querySelector('[data-action="builder-duplicate"]')?.addEventListener('click', () => {
+    const newId = uid('doc');
+    ctx.updateState((s) => {
+      const copy = JSON.parse(JSON.stringify(draft));
+      copy.id = newId;
+      copy.number = generateNextNumber(draft.type);
+      copy.issueDate = todayIso();
+      copy.status = 'draft';
+      copy.payments = [];
+      copy.createdAt = todayIso();
+      delete copy.convertedFrom;
+      s.documents.unshift(copy);
+      bumpSequence(draft.type);
+    });
+    ctx.toast('Duplicated as draft.', 'success');
+    draftKey = '';
+    window.location.hash = `#/builder?id=${encodeURIComponent(newId)}`;
+  });
+
+  root.querySelector('[data-action="builder-credit-note"]')?.addEventListener('click', () => {
+    const cnId = createCreditNoteFromInvoice(draft.id);
+    if (cnId) {
+      ctx.toast('Credit Note created against this invoice!', 'success');
+      draftKey = '';
+      window.location.hash = `#/builder?id=${encodeURIComponent(cnId)}`;
+    }
   });
 
   root.querySelector('[data-action="builder-save"]')?.addEventListener('click', () => {
@@ -3126,193 +4998,6 @@ Object.defineProperty(__exp, "renderBuilderView", { get: () => renderBuilderView
 Object.defineProperty(__exp, "bindBuilderEvents", { get: () => bindBuilderEvents, enumerable: true });
 
   };
-  __mods["src/lib/india.js"] = function(__exp, __req) {
-/**
- * Indian GST states, GSTIN validation (including official Mod-36 checksum),
- * automatic intra-state vs inter-state detection, and common HSN/SAC presets.
- */
-
-const INDIAN_STATES = [
-  { code: '01', name: 'Jammu & Kashmir' },
-  { code: '02', name: 'Himachal Pradesh' },
-  { code: '03', name: 'Punjab' },
-  { code: '04', name: 'Chandigarh' },
-  { code: '05', name: 'Uttarakhand' },
-  { code: '06', name: 'Haryana' },
-  { code: '07', name: 'Delhi' },
-  { code: '08', name: 'Rajasthan' },
-  { code: '09', name: 'Uttar Pradesh' },
-  { code: '10', name: 'Bihar' },
-  { code: '11', name: 'Sikkim' },
-  { code: '12', name: 'Arunachal Pradesh' },
-  { code: '13', name: 'Nagaland' },
-  { code: '14', name: 'Manipur' },
-  { code: '15', name: 'Mizoram' },
-  { code: '16', name: 'Tripura' },
-  { code: '17', name: 'Meghalaya' },
-  { code: '18', name: 'Assam' },
-  { code: '19', name: 'West Bengal' },
-  { code: '20', name: 'Jharkhand' },
-  { code: '21', name: 'Odisha' },
-  { code: '22', name: 'Chhattisgarh' },
-  { code: '23', name: 'Madhya Pradesh' },
-  { code: '24', name: 'Gujarat' },
-  { code: '26', name: 'Dadra & Nagar Haveli and Daman & Diu' },
-  { code: '27', name: 'Maharashtra' },
-  { code: '29', name: 'Karnataka' },
-  { code: '30', name: 'Goa' },
-  { code: '31', name: 'Lakshadweep' },
-  { code: '32', name: 'Kerala' },
-  { code: '33', name: 'Tamil Nadu' },
-  { code: '34', name: 'Puducherry' },
-  { code: '35', name: 'Andaman & Nicobar Islands' },
-  { code: '36', name: 'Telangana' },
-  { code: '37', name: 'Andhra Pradesh' },
-  { code: '38', name: 'Ladakh' },
-  { code: '97', name: 'Other Territory' },
-];
-
-const COMMON_SAC_CODES = [
-  { code: '998314', label: 'IT Design & Software Development' },
-  { code: '998313', label: 'IT Consulting & Support' },
-  { code: '998361', label: 'Advertising & Digital Marketing' },
-  { code: '998391', label: 'Graphic / UI / UX Design' },
-  { code: '998386', label: 'Photography & Video Editing' },
-  { code: '998311', label: 'Management Consulting' },
-  { code: '998222', label: 'Accounting & Bookkeeping' },
-  { code: '999293', label: 'Coaching / Training / Tutoring' },
-  { code: '998399', label: 'Other Professional Services' },
-];
-
-const GSTIN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
-
-function getStateByCode(code) {
-  const c = String(code || '').padStart(2, '0');
-  return INDIAN_STATES.find((s) => s.code === c) || null;
-}
-
-function getStateByName(name) {
-  const n = String(name || '').trim().toLowerCase();
-  if (!n) return null;
-  return INDIAN_STATES.find((s) => s.name.toLowerCase() === n) || null;
-}
-
-/**
- * Computes the official 15th check digit for the first 14 characters of an Indian GSTIN.
- */
-function computeGstinCheckDigit(first14) {
-  const s = String(first14 || '').toUpperCase();
-  if (s.length !== 14) return '';
-  let factor = 2;
-  let sum = 0;
-  for (let i = 13; i >= 0; i--) {
-    const codePoint = GSTIN_CHARS.indexOf(s[i]);
-    if (codePoint < 0) return '';
-    let addend = factor * codePoint;
-    factor = factor === 2 ? 1 : 2;
-    addend = Math.floor(addend / 36) + (addend % 36);
-    sum += addend;
-  }
-  const rem = sum % 36;
-  const check = (36 - rem) % 36;
-  return GSTIN_CHARS[check];
-}
-
-/**
- * Validates an Indian GSTIN string.
- * Returns { valid, formatOk, checksumOk, stateCode, stateName, pan, message }.
- */
-function validateGstin(raw) {
-  const gstin = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
-  if (!gstin) {
-    return { valid: false, empty: true, formatOk: false, checksumOk: false, stateCode: '', stateName: '', pan: '', message: '' };
-  }
-  if (gstin.length !== 15) {
-    return {
-      valid: false,
-      empty: false,
-      formatOk: false,
-      checksumOk: false,
-      stateCode: '',
-      stateName: '',
-      pan: '',
-      message: `GSTIN must be 15 characters (${gstin.length}/15).`,
-    };
-  }
-  const stateCode = gstin.slice(0, 2);
-  const state = getStateByCode(stateCode);
-  const formatOk = GSTIN_REGEX.test(gstin);
-  const pan = gstin.slice(2, 12);
-
-  if (!formatOk || !state) {
-    return {
-      valid: false,
-      empty: false,
-      formatOk: false,
-      checksumOk: false,
-      stateCode: state ? state.code : '',
-      stateName: state ? state.name : '',
-      pan: /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan) ? pan : '',
-      message: !state ? `Unknown GST state code "${stateCode}".` : 'Format should look like 29ABCDE1234F1Z5.',
-    };
-  }
-
-  const expected = computeGstinCheckDigit(gstin.slice(0, 14));
-  const checksumOk = expected === gstin[14];
-  return {
-    valid: checksumOk,
-    empty: false,
-    formatOk: true,
-    checksumOk,
-    stateCode: state.code,
-    stateName: state.name,
-    pan,
-    message: checksumOk
-      ? `Valid GSTIN · ${state.name} (${state.code})`
-      : `Checksum mismatch (expected last character "${expected}"). Double-check your GSTIN.`,
-  };
-}
-
-/**
- * Determines whether supply is intra-state (CGST + SGST) or inter-state (IGST).
- */
-function resolveGstMode({ business, client, placeOfSupply }) {
-  if (!business) return 'gst_intra';
-  if (business.gstRegistered === false && business.defaultTaxMode === 'none') return 'none';
-  if (business.defaultTaxMode === 'none') return 'none';
-  if (business.defaultTaxMode === 'flat') return 'flat';
-
-  const sellerCode = business.stateCode || getStateByName(business.state)?.code || validateGstin(business.taxId).stateCode || '';
-  const supplyCode =
-    getStateByCode(placeOfSupply)?.code ||
-    getStateByName(placeOfSupply)?.code ||
-    client?.stateCode ||
-    getStateByName(client?.state)?.code ||
-    validateGstin(client?.taxId).stateCode ||
-    '';
-
-  if (sellerCode && supplyCode) {
-    return sellerCode === supplyCode ? 'gst_intra' : 'gst_inter';
-  }
-  return business.defaultTaxMode === 'gst_inter' ? 'gst_inter' : 'gst_intra';
-}
-
-function formatPlaceOfSupply(stateCodeOrName) {
-  const s = getStateByCode(stateCodeOrName) || getStateByName(stateCodeOrName);
-  return s ? `${s.name} (${s.code})` : String(stateCodeOrName || '');
-}
-
-Object.defineProperty(__exp, "getStateByCode", { get: () => getStateByCode, enumerable: true });
-Object.defineProperty(__exp, "getStateByName", { get: () => getStateByName, enumerable: true });
-Object.defineProperty(__exp, "computeGstinCheckDigit", { get: () => computeGstinCheckDigit, enumerable: true });
-Object.defineProperty(__exp, "validateGstin", { get: () => validateGstin, enumerable: true });
-Object.defineProperty(__exp, "resolveGstMode", { get: () => resolveGstMode, enumerable: true });
-Object.defineProperty(__exp, "formatPlaceOfSupply", { get: () => formatPlaceOfSupply, enumerable: true });
-Object.defineProperty(__exp, "INDIAN_STATES", { get: () => INDIAN_STATES, enumerable: true });
-Object.defineProperty(__exp, "COMMON_SAC_CODES", { get: () => COMMON_SAC_CODES, enumerable: true });
-
-  };
   __mods["src/lib/templates.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
 const { amountInWords, buildUpiUri, computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, safeUrl } = __req("src/lib/format.js");
@@ -3333,32 +5018,62 @@ const INVOICE_TEMPLATES = [
 
 const TEMPLATE_IDS = INVOICE_TEMPLATES.map((t) => t.id);
 
+const PRINT_FORMATS = [
+  { id: 'a4', name: 'A4 Standard', desc: 'Full-page GST invoice' },
+  { id: 'a5', name: 'A5 Compact', desc: 'Half-page B2B trader slip' },
+  { id: 'thermal', name: '80mm Thermal', desc: 'Retail POS receipt' },
+];
+
+const PRINT_FORMAT_IDS = PRINT_FORMATS.map((f) => f.id);
+
 /**
- * Renders a print-ready A4 Invoice or Quote document in 6 designer templates:
- * - 'studio', 'modern', 'classic', 'executive', 'minimal', 'gst_boxed'
- * Includes India GSTIN/PAN, Place of Supply, HSN/SAC, mixed GST rates, UPI QR, and Signature.
+ * Renders a print-ready Invoice, Proforma, Quote, Credit Note, Debit Note, or Delivery Challan
+ * in 6 designer templates and 3 print formats (A4 Standard, A5 Compact, 80mm Thermal POS).
+ * Includes India GSTIN/PAN, Place of Supply, HSN/SAC, mixed GST slabs, RCM, TDS, UPI QR, and Signature.
  */
 function renderDocumentHtml(doc, client, business, opts = {}) {
   const totals = computeDocumentTotals(doc);
   const effectiveStatus = getEffectiveStatus(doc);
-  const currency = doc.currency || business.defaultCurrency || 'INR';
-  const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : business.accentColor || '#059669';
-  const template = TEMPLATE_IDS.includes(doc.template) ? doc.template : TEMPLATE_IDS.includes(business.template) ? business.template : 'studio';
-  const isQuote = doc.type === 'quote';
+  const biz = opts.useSnapshot && doc.businessSnapshot ? { ...business, ...doc.businessSnapshot } : business;
+  const cli = client || doc.clientSnapshot || null;
+  const currency = doc.currency || biz.defaultCurrency || 'INR';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : biz.accentColor || '#059669';
+  const template = TEMPLATE_IDS.includes(doc.template) ? doc.template : TEMPLATE_IDS.includes(biz.template) ? biz.template : 'studio';
+  const rawFmt = opts.printFormat || doc.printFormat || biz.printFormat || 'a4';
+  const printFormat = PRINT_FORMAT_IDS.includes(rawFmt) ? rawFmt : 'a4';
+  const docType = doc.type || 'invoice';
+  const isQuote = docType === 'quote';
+  const isChallan = docType === 'challan';
+  const isProforma = docType === 'proforma';
+  const isNote = docType === 'credit_note' || docType === 'debit_note';
+  const isNonPayableDoc = isQuote || isChallan || isProforma || docType === 'credit_note';
   const isGstDoc = doc.taxMode === 'gst_intra' || doc.taxMode === 'gst_inter';
-  const titleLabel = isQuote ? 'QUOTE / ESTIMATE' : isGstDoc ? 'TAX INVOICE' : 'INVOICE';
-  const showWatermark = APP_CONFIG.freeForNow ? false : (opts.forceWatermark ?? !(isPro() && business.hideBranding));
-  const logoSrc = isPro() || opts.previewMode ? safeUrl(business.logoDataUrl, true) : '';
-  const sigSrc = safeUrl(business.signatureDataUrl, true);
-  const sigText = String(business.signatureText || business.ownerName || '').trim();
+  const titleLabel =
+    docType === 'quote'
+      ? 'QUOTE / ESTIMATE'
+      : docType === 'proforma'
+        ? 'PROFORMA INVOICE'
+        : docType === 'credit_note'
+          ? 'CREDIT NOTE'
+          : docType === 'debit_note'
+            ? 'DEBIT NOTE'
+            : docType === 'challan'
+              ? 'DELIVERY CHALLAN'
+              : isGstDoc
+                ? 'TAX INVOICE'
+                : 'INVOICE';
+  const showWatermark = APP_CONFIG.freeForNow ? false : (opts.forceWatermark ?? !(isPro() && biz.hideBranding));
+  const logoSrc = isPro() || opts.previewMode ? safeUrl(biz.logoDataUrl, true) : '';
+  const sigSrc = safeUrl(biz.signatureDataUrl, true);
+  const sigText = String(biz.signatureText || biz.ownerName || '').trim();
 
-  const payUrl = safeUrl(doc.payLink || business.paymentLink, false);
+  const payUrl = safeUrl(doc.payLink || biz.paymentLink, false);
   const upiAmount = totals.balanceDue > 0 ? totals.balanceDue : totals.total;
   const upiUri =
-    doc.showUpiQr && business.upiId
+    !isChallan && !isNote && doc.showUpiQr && biz.upiId
       ? buildUpiUri({
-          upiId: business.upiId,
-          payeeName: business.name || business.ownerName || APP_CONFIG.brandName,
+          upiId: biz.upiId,
+          payeeName: biz.name || biz.ownerName || APP_CONFIG.brandName,
           amount: currency === 'INR' ? upiAmount : 0,
           note: `${doc.number}`,
           ref: doc.number,
@@ -3368,14 +5083,14 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
   let qrHtml = '';
   let qrCaption = '';
   if (upiUri) {
-    qrHtml = qrSvg(upiUri, 92, '#0f172a', '#ffffff');
+    qrHtml = qrSvg(upiUri, printFormat === 'thermal' ? 76 : 92, '#0f172a', '#ffffff');
     qrCaption = currency === 'INR' ? `Scan & Pay ${formatMoney(upiAmount, 'INR')}` : 'Scan to pay via UPI';
-  } else if (doc.showPayLink && payUrl && payUrl.length <= 180) {
-    qrHtml = qrSvg(payUrl, 92, '#0f172a', '#ffffff');
+  } else if (!isChallan && doc.showPayLink && payUrl && payUrl.length <= 180) {
+    qrHtml = qrSvg(payUrl, printFormat === 'thermal' ? 76 : 92, '#0f172a', '#ffffff');
     qrCaption = 'Scan to pay online';
   }
 
-  const showHsn = Boolean(business.showHsn !== false && (totals.items.some((it) => String(it.hsn || '').trim()) || isGstDoc));
+  const showHsn = Boolean(biz.showHsn !== false && (totals.items.some((it) => String(it.hsn || '').trim()) || isGstDoc));
   const showItemDiscount = totals.items.some((it) => it.discountPct > 0);
   const showItemTax = doc.taxMode !== 'none' && totals.hasLineTax;
 
@@ -3397,17 +5112,17 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
   const statusBadge =
     effectiveStatus === 'void'
       ? `<span class="doc-stamp doc-stamp-void">VOID</span>`
-      : !isQuote && effectiveStatus === 'paid'
+      : !isNonPayableDoc && effectiveStatus === 'paid'
         ? `<span class="doc-stamp doc-stamp-paid">PAID</span>`
-        : !isQuote && effectiveStatus === 'overdue'
+        : !isNonPayableDoc && effectiveStatus === 'overdue'
           ? `<span class="doc-stamp doc-stamp-overdue">OVERDUE</span>`
-          : !isQuote && effectiveStatus === 'partial'
+          : !isNonPayableDoc && effectiveStatus === 'partial'
             ? `<span class="doc-stamp doc-stamp-partial">PARTIAL</span>`
             : '';
 
-  const businessAddress = [business.address, business.city, business.state ? `${business.state}${business.stateCode ? ' (' + business.stateCode + ')' : ''}` : '', business.country].filter(Boolean).join(', ');
-  const clientAddress = [client?.address, client?.state ? `${client.state}${client.stateCode ? ' (' + client.stateCode + ')' : ''}` : ''].filter(Boolean).join(', ');
-  const posLabel = formatPlaceOfSupply(doc.placeOfSupply || client?.stateCode || client?.state || '');
+  const businessAddress = [biz.address, biz.city, biz.state ? `${biz.state}${biz.stateCode ? ' (' + biz.stateCode + ')' : ''}` : '', biz.country].filter(Boolean).join(', ');
+  const clientAddress = [cli?.address, cli?.state ? `${cli.state}${cli.stateCode ? ' (' + cli.stateCode + ')' : ''}` : ''].filter(Boolean).join(', ');
+  const posLabel = formatPlaceOfSupply(doc.placeOfSupply || cli?.stateCode || cli?.state || '');
 
   const taxIdLine = (prefix, id, pan) => {
     const parts = [];
@@ -3416,17 +5131,17 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
     return parts.join(' · ');
   };
 
-  const sellerTaxMeta = taxIdLine(isGstDoc || business.gstRegistered ? 'GSTIN' : 'Tax ID', business.taxId, business.pan);
+  const sellerTaxMeta = taxIdLine(isGstDoc || biz.gstRegistered ? 'GSTIN' : 'Tax ID', biz.taxId, biz.pan);
 
   const headerHtml =
-    template === 'modern'
+    template === 'modern' && printFormat !== 'thermal'
       ? `
       <div class="doc-modern-band" style="background:${accent}">
         <div class="doc-brand-col">
-          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-name-inv">${esc(business.name || 'Your Business')}</div>`}
-          ${logoSrc && business.name ? `<div class="doc-brand-sub-inv">${esc(business.name)}</div>` : ''}
+          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-name-inv">${esc(biz.name || 'Your Business')}</div>`}
+          ${logoSrc && biz.name ? `<div class="doc-brand-sub-inv">${esc(biz.name)}</div>` : ''}
           ${businessAddress ? `<div class="doc-meta-inv">${esc(businessAddress)}</div>` : ''}
-          ${business.email ? `<div class="doc-meta-inv">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${biz.email ? `<div class="doc-meta-inv">${esc(biz.email)}${biz.phone ? ' · ' + esc(biz.phone) : ''}</div>` : ''}
           ${sellerTaxMeta ? `<div class="doc-meta-inv">${sellerTaxMeta}</div>` : ''}
         </div>
         <div class="doc-title-col">
@@ -3435,15 +5150,15 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
           ${statusBadge}
         </div>
       </div>`
-      : template === 'executive'
+      : template === 'executive' && printFormat !== 'thermal'
         ? `
       <div class="doc-exec-band">
         <div class="doc-exec-accent" style="background:${accent}"></div>
         <div class="doc-brand-col">
-          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((business.name || 'B').slice(0, 1).toUpperCase())}</div>`}
-          <div class="doc-brand-name-inv">${esc(business.name || 'Your Business')}</div>
+          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((biz.name || 'B').slice(0, 1).toUpperCase())}</div>`}
+          <div class="doc-brand-name-inv">${esc(biz.name || 'Your Business')}</div>
           ${businessAddress ? `<div class="doc-meta-inv">${esc(businessAddress)}</div>` : ''}
-          ${business.email ? `<div class="doc-meta-inv">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${biz.email ? `<div class="doc-meta-inv">${esc(biz.email)}${biz.phone ? ' · ' + esc(biz.phone) : ''}</div>` : ''}
           ${sellerTaxMeta ? `<div class="doc-meta-inv">${sellerTaxMeta}</div>` : ''}
         </div>
         <div class="doc-title-col">
@@ -3452,7 +5167,7 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
           ${statusBadge}
         </div>
       </div>`
-        : template === 'gst_boxed'
+        : template === 'gst_boxed' && printFormat !== 'thermal'
           ? `
       <div class="doc-gst-title-bar" style="background:${accent}14;border-bottom-color:${accent}">
         <span class="doc-gst-title-text" style="color:${accent}">${esc(titleLabel)}</span>
@@ -3461,27 +5176,29 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
       <div class="doc-header doc-header-gst">
         <div class="doc-brand-col">
           ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : ''}
-          <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
-          ${business.ownerName ? `<div class="doc-meta">${esc(business.ownerName)}</div>` : ''}
+          <div class="doc-brand-name">${esc(biz.name || 'Your Business')}</div>
+          ${biz.ownerName ? `<div class="doc-meta">${esc(biz.ownerName)}</div>` : ''}
           ${businessAddress ? `<div class="doc-meta">${esc(businessAddress)}</div>` : ''}
-          ${business.email ? `<div class="doc-meta">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${biz.email ? `<div class="doc-meta">${esc(biz.email)}${biz.phone ? ' · ' + esc(biz.phone) : ''}</div>` : ''}
           ${sellerTaxMeta ? `<div class="doc-meta"><strong>${sellerTaxMeta}</strong></div>` : ''}
         </div>
         <div class="doc-title-col doc-gst-meta-box">
-          <div class="doc-kv"><span>Invoice Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
-          <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
+          <div class="doc-kv"><span>Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
+          <div class="doc-kv"><span>${isQuote ? 'Valid Until' : isChallan ? 'Delivery Date' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
           ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
+          ${isNote && doc.originalInvoiceNumber ? `<div class="doc-kv"><span>Against Inv #</span><strong>${esc(doc.originalInvoiceNumber)}</strong></div>` : ''}
+          ${isNote && doc.originalInvoiceDate ? `<div class="doc-kv"><span>Inv Date</span><strong>${esc(formatDate(doc.originalInvoiceDate))}</strong></div>` : ''}
           ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
         </div>
       </div>`
           : `
       <div class="doc-header">
         <div class="doc-brand-col">
-          ${template === 'minimal' ? (logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : '') : logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((business.name || 'B').slice(0, 1).toUpperCase())}</div>`}
-          <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
-          ${business.ownerName ? `<div class="doc-meta">${esc(business.ownerName)}</div>` : ''}
+          ${printFormat === 'thermal' ? '' : template === 'minimal' ? (logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : '') : logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((biz.name || 'B').slice(0, 1).toUpperCase())}</div>`}
+          <div class="doc-brand-name">${esc(biz.name || 'Your Business')}</div>
+          ${biz.ownerName && printFormat !== 'thermal' ? `<div class="doc-meta">${esc(biz.ownerName)}</div>` : ''}
           ${businessAddress ? `<div class="doc-meta">${esc(businessAddress)}</div>` : ''}
-          ${business.email ? `<div class="doc-meta">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${biz.email || biz.phone ? `<div class="doc-meta">${esc([biz.email, biz.phone].filter(Boolean).join(' · '))}</div>` : ''}
           ${sellerTaxMeta ? `<div class="doc-meta">${sellerTaxMeta}</div>` : ''}
         </div>
         <div class="doc-title-col">
@@ -3491,17 +5208,21 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
         </div>
       </div>`;
 
+  const rcmBanner = totals.rcm
+    ? `<div class="doc-rcm-banner"><strong>Reverse Charge Mechanism (RCM): YES</strong> — GST of ${esc(formatMoney(totals.taxTotal, currency))} is payable directly by the recipient under reverse charge and is excluded from the payable total below.</div>`
+    : '';
+
   const paymentBlock =
-    business.bankName || business.bankAccount || business.upiId || payUrl || qrHtml
+    !isChallan && (biz.bankName || biz.bankAccount || biz.upiId || payUrl || qrHtml)
       ? `
       <div class="doc-pay-grid">
         <div class="doc-pay-info">
           <div class="doc-section-label">Payment Details</div>
-          ${business.bankHolder ? `<div><strong>Account Name:</strong> ${esc(business.bankHolder)}</div>` : ''}
-          ${business.bankName ? `<div><strong>Bank:</strong> ${esc(business.bankName)}</div>` : ''}
-          ${business.bankAccount ? `<div><strong>Account No.:</strong> ${esc(business.bankAccount)}</div>` : ''}
-          ${business.bankIfscOrRouting ? `<div><strong>IFSC / Routing:</strong> ${esc(business.bankIfscOrRouting)}</div>` : ''}
-          ${business.upiId ? `<div><strong>UPI ID:</strong> ${esc(business.upiId)}</div>` : ''}
+          ${biz.bankHolder ? `<div><strong>Account Name:</strong> ${esc(biz.bankHolder)}</div>` : ''}
+          ${biz.bankName ? `<div><strong>Bank:</strong> ${esc(biz.bankName)}</div>` : ''}
+          ${biz.bankAccount ? `<div><strong>Account No.:</strong> ${esc(biz.bankAccount)}</div>` : ''}
+          ${biz.bankIfscOrRouting ? `<div><strong>IFSC / Routing:</strong> ${esc(biz.bankIfscOrRouting)}</div>` : ''}
+          ${biz.upiId ? `<div><strong>UPI ID:</strong> ${esc(biz.upiId)}</div>` : ''}
           ${
             doc.showPayLink && payUrl
               ? `<div class="doc-pay-link-row"><strong>Pay Online:</strong> <a href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer" style="color:${accent}">${esc(payUrl)}</a></div>`
@@ -3520,17 +5241,18 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
       : '';
 
   const paymentsLog =
-    !isQuote && doc.payments?.length
+    !isNonPayableDoc && doc.payments?.length
       ? `
       <div class="doc-payments-log">
-        <div class="doc-section-label">Recorded Payments</div>
+        <div class="doc-section-label">Recorded Payments & TDS</div>
         ${doc.payments
-          .map(
-            (p) => `<div class="doc-pay-row">
-              <span>${esc(formatDate(p.date))} · ${esc(p.method || 'Payment')}${p.note ? ' (' + esc(p.note) + ')' : ''}</span>
+          .map((p) => {
+            const tds = Number(p.tdsAmount || 0);
+            return `<div class="doc-pay-row">
+              <span>${esc(formatDate(p.date))} · ${esc(p.method || 'Payment')}${p.note ? ' (' + esc(p.note) + ')' : ''}${tds > 0 ? ` · TDS: ${esc(formatMoney(tds, currency))}` : ''}</span>
               <strong>${esc(formatMoney(p.amount, currency))}</strong>
-            </div>`,
-          )
+            </div>`;
+          })
           .join('')}
       </div>`
       : '';
@@ -3539,44 +5261,52 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
     sigSrc || sigText
       ? `
       <div class="doc-sig-box">
-        <div class="doc-sig-label">For ${esc(business.name || 'Authorized Signatory')}</div>
+        <div class="doc-sig-label">For ${esc(biz.name || 'Authorized Signatory')}</div>
         ${sigSrc ? `<img class="doc-sig-img" src="${sigSrc}" alt="Signature" />` : `<div class="doc-sig-script">${esc(sigText)}</div>`}
-        <div class="doc-sig-line">Authorized Signatory</div>
+        <div class="doc-sig-line">${isChallan ? 'Receiver / Authorized Signatory' : 'Authorized Signatory'}</div>
       </div>`
       : '';
 
   return `
-  <article class="doc-paper doc-tpl-${template} ${effectiveStatus === 'void' ? 'doc-is-void' : ''}" style="--doc-accent:${accent}">
-    ${template === 'studio' ? `<div class="doc-top-bar" style="background:${accent}"></div>` : ''}
+  <article class="doc-paper doc-tpl-${template} doc-fmt-${printFormat} ${effectiveStatus === 'void' ? 'doc-is-void' : ''}" style="--doc-accent:${accent}">
+    ${template === 'studio' && printFormat !== 'thermal' ? `<div class="doc-top-bar" style="background:${accent}"></div>` : ''}
     ${headerHtml}
+    ${rcmBanner}
 
     <div class="doc-parties">
       <div class="doc-bill-to">
-        <div class="doc-section-label">${isQuote ? 'Prepared For' : 'Bill To'}</div>
-        <div class="doc-client-name">${esc(client?.name || 'Select a Client')}</div>
-        ${client?.contactName ? `<div class="doc-meta">Attn: ${esc(client.contactName)}</div>` : ''}
+        <div class="doc-section-label">${isQuote ? 'Prepared For' : isChallan ? 'Deliver To' : 'Bill To'}</div>
+        <div class="doc-client-name">${esc(cli?.name || 'Select a Client')}</div>
+        ${cli?.contactName ? `<div class="doc-meta">Attn: ${esc(cli.contactName)}</div>` : ''}
         ${clientAddress ? `<div class="doc-meta">${esc(clientAddress)}</div>` : ''}
-        ${client?.email ? `<div class="doc-meta">${esc(client.email)}</div>` : ''}
-        ${client?.phone ? `<div class="doc-meta">${esc(client.phone)}</div>` : ''}
-        ${client?.taxId ? `<div class="doc-meta">${isGstDoc ? 'GSTIN' : 'Tax ID'}: ${esc(client.taxId)}</div>` : ''}
-        ${client?.shippingAddress ? `<div class="doc-meta doc-ship-meta"><strong>Ship To:</strong> ${esc(client.shippingAddress)}</div>` : ''}
+        ${cli?.email ? `<div class="doc-meta">${esc(cli.email)}</div>` : ''}
+        ${cli?.phone ? `<div class="doc-meta">${esc(cli.phone)}</div>` : ''}
+        ${cli?.taxId ? `<div class="doc-meta">${isGstDoc ? 'GSTIN' : 'Tax ID'}: ${esc(cli.taxId)}</div>` : ''}
+        ${cli?.shippingAddress ? `<div class="doc-meta doc-ship-meta"><strong>Ship To:</strong> ${esc(cli.shippingAddress)}</div>` : ''}
       </div>
       ${
-        template === 'gst_boxed'
+        template === 'gst_boxed' && printFormat !== 'thermal'
           ? `<div class="doc-dates-card doc-gst-bal-box">
               <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
-              ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : `<div class="doc-kv"><span>Total Value</span><strong style="color:${accent}">${esc(formatMoney(totals.total, currency))}</strong></div>`}
+              ${totals.rcm ? `<div class="doc-kv"><span>Reverse Charge</span><strong>Yes</strong></div>` : ''}
+              ${totals.pricingMode === 'inclusive' ? `<div class="doc-kv"><span>Pricing</span><strong>Tax-Inclusive</strong></div>` : ''}
+              ${!isNonPayableDoc ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : `<div class="doc-kv"><span>Total Value</span><strong style="color:${accent}">${esc(formatMoney(totals.total, currency))}</strong></div>`}
             </div>`
           : `<div class="doc-dates-card">
               <div class="doc-kv"><span>Issue Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
-              <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
+              <div class="doc-kv"><span>${isQuote ? 'Valid Until' : isChallan ? 'Dispatch Date' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
               ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
+              ${isNote && doc.originalInvoiceNumber ? `<div class="doc-kv"><span>Against Inv #</span><strong>${esc(doc.originalInvoiceNumber)}</strong></div>` : ''}
+              ${isNote && doc.originalInvoiceDate ? `<div class="doc-kv"><span>Orig. Date</span><strong>${esc(formatDate(doc.originalInvoiceDate))}</strong></div>` : ''}
               ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
               <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
-              ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : ''}
+              ${totals.rcm ? `<div class="doc-kv"><span>Reverse Charge</span><strong>Yes (RCM)</strong></div>` : ''}
+              ${!isNonPayableDoc ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : ''}
             </div>`
       }
     </div>
+
+    ${totals.pricingMode === 'inclusive' ? `<div class="doc-pricing-note">Rates entered are tax-inclusive; GST has been extracted for the taxable breakdown below.</div>` : ''}
 
     <div class="doc-table-wrap">
       <table class="doc-table">
@@ -3604,17 +5334,20 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
         ${paymentsLog}
       </div>
       <div class="doc-totals-col">
-        <div class="doc-tot-row"><span>Subtotal</span><span>${esc(formatMoney(totals.subtotal, currency))}</span></div>
+        <div class="doc-tot-row"><span>${totals.pricingMode === 'inclusive' ? 'Taxable Subtotal' : 'Subtotal'}</span><span>${esc(formatMoney(totals.subtotal, currency))}</span></div>
         ${totals.itemDiscountTotal > 0 ? `<div class="doc-tot-row"><span>Line Discounts</span><span>−${esc(formatMoney(totals.itemDiscountTotal, currency))}</span></div>` : ''}
         ${totals.docDiscountAmt > 0 ? `<div class="doc-tot-row"><span>Discount${doc.discountType === 'percent' ? ` (${esc(doc.discountValue)}%)` : ''}</span><span>−${esc(formatMoney(totals.docDiscountAmt, currency))}</span></div>` : ''}
-        ${totals.taxLines.map((tl) => `<div class="doc-tot-row"><span>${esc(tl.label)}</span><span>${esc(formatMoney(tl.amount, currency))}</span></div>`).join('')}
+        ${totals.taxLines.map((tl) => `<div class="doc-tot-row ${totals.rcm ? 'doc-tot-rcm' : ''}"><span>${esc(tl.label)}${totals.rcm ? ' (RCM*)' : ''}</span><span>${esc(formatMoney(tl.amount, currency))}</span></div>`).join('')}
+        ${totals.shippingCharge > 0 ? `<div class="doc-tot-row"><span>Shipping / Addl.</span><span>${esc(formatMoney(totals.shippingCharge, currency))}</span></div>` : ''}
+        ${totals.roundOffAmt !== 0 ? `<div class="doc-tot-row"><span>Round Off</span><span>${totals.roundOffAmt > 0 ? '+' : '−'}${esc(formatMoney(Math.abs(totals.roundOffAmt), currency))}</span></div>` : ''}
         <div class="doc-tot-grand" style="border-top-color:${accent}">
-          <span>Total</span>
+          <span>${totals.rcm ? 'Payable Total' : 'Total'}</span>
           <span>${esc(formatMoney(totals.total, currency))}</span>
         </div>
-        ${!isQuote && totals.amountPaid > 0 ? `<div class="doc-tot-row doc-tot-paid"><span>Amount Paid</span><span>−${esc(formatMoney(totals.amountPaid, currency))}</span></div>` : ''}
+        ${!isNonPayableDoc && totals.netCashPaid > 0 ? `<div class="doc-tot-row doc-tot-paid"><span>Cash Received</span><span>−${esc(formatMoney(totals.netCashPaid, currency))}</span></div>` : ''}
+        ${!isNonPayableDoc && totals.tdsTotal > 0 ? `<div class="doc-tot-row doc-tot-paid"><span>TDS Deducted</span><span>−${esc(formatMoney(totals.tdsTotal, currency))}</span></div>` : ''}
         ${
-          !isQuote && totals.amountPaid > 0
+          !isNonPayableDoc && totals.amountPaid > 0
             ? `<div class="doc-tot-balance" style="background:${accent}14;color:${accent}">
                 <span>Balance Due</span>
                 <strong>${esc(formatMoney(totals.balanceDue, currency))}</strong>
@@ -3635,8 +5368,8 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
     </div>
 
     <div class="doc-footer">
-      <span>${esc(business.website || business.email || '')}</span>
-      ${showWatermark ? `<span class="doc-watermark">Created with <strong>${esc(APP_CONFIG.brandName)}</strong></span>` : '<span>Computer-generated invoice</span>'}
+      <span>${esc(biz.website || biz.email || '')}</span>
+      ${showWatermark ? `<span class="doc-watermark">Created with <strong>${esc(APP_CONFIG.brandName)}</strong></span>` : `<span>Computer-generated ${esc(titleLabel.toLowerCase())}</span>`}
     </div>
   </article>`;
 }
@@ -3700,6 +5433,7 @@ function renderClientStatementHtml(client, invoices, business) {
 Object.defineProperty(__exp, "renderDocumentHtml", { get: () => renderDocumentHtml, enumerable: true });
 Object.defineProperty(__exp, "renderClientStatementHtml", { get: () => renderClientStatementHtml, enumerable: true });
 Object.defineProperty(__exp, "INVOICE_TEMPLATES", { get: () => INVOICE_TEMPLATES, enumerable: true });
+Object.defineProperty(__exp, "PRINT_FORMATS", { get: () => PRINT_FORMATS, enumerable: true });
 
   };
   __mods["src/lib/license.js"] = function(__exp, __req) {
@@ -4354,52 +6088,169 @@ Object.defineProperty(__exp, "qrSvg", { get: () => qrSvg, enumerable: true });
   };
   __mods["src/views/catalog.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { esc, formatMoney, uid } = __req("src/lib/format.js");
+const { getSampleCatalogCsv, previewCatalogCsvImport } = __req("src/lib/csv_import.js");
+const { downloadFile, exportCatalogCsv } = __req("src/lib/exports.js");
+const { esc, formatDate, formatMoney, round2, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES } = __req("src/lib/india.js");
+const { adjustStock, logAudit } = __req("src/lib/store.js");
+let activeTab = 'items'; // 'items' | 'movements'
+let typeFilter = 'all'; // 'all' | 'product' | 'service' | 'low'
+let searchQuery = '';
+
 function renderCatalogView(state) {
+  const cur = state.business.defaultCurrency || 'INR';
+  const products = state.catalog.filter((i) => i.itemType === 'product');
+  const services = state.catalog.filter((i) => i.itemType !== 'product');
+  const lowStock = products.filter((p) => Number(p.stockQty || 0) <= Number(p.minStock || 0));
+  const valuation = round2(products.reduce((s, p) => s + Number(p.stockQty || 0) * Number(p.purchasePrice || p.rate || 0), 0));
+
+  const filtered = state.catalog.filter((it) => {
+    const isProd = it.itemType === 'product';
+    if (typeFilter === 'product' && !isProd) return false;
+    if (typeFilter === 'service' && isProd) return false;
+    if (typeFilter === 'low' && (!isProd || Number(it.stockQty || 0) > Number(it.minStock || 0))) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const hay = `${it.name} ${it.sku || ''} ${it.category || ''} ${it.hsn || ''} ${it.description || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const movements = state.stockMovements || [];
+
   return `
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
-          <h1 class="bc-page-title">Items & Services Catalog</h1>
-          <p class="bc-page-sub">Save your reusable services, rates, HSN/SAC codes, and GST slabs to insert in 1 click inside invoices.</p>
+          <h1 class="bc-page-title">Products & Inventory</h1>
+          <p class="bc-page-sub">Manage services & tracked products with SKU, HSN/SAC, purchase cost, low-stock alerts, stock history & CSV import.</p>
         </div>
         <div class="bc-head-actions">
-          <button type="button" class="bc-btn bc-btn-primary" data-action="add-catalog">${icon('plus', 15)} Add Service / Item</button>
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="import-catalog-csv">${icon('upload', 15)} Import CSV</button>
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="export-catalog-csv">${icon('download', 15)} Export CSV</button>
+          <button type="button" class="bc-btn bc-btn-primary" data-action="add-catalog">${icon('plus', 15)} Add Item</button>
         </div>
       </div>
 
+      <div class="bc-kpi-grid">
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Total Catalog Items</div>
+          <div class="bc-kpi-val">${state.catalog.length}</div>
+          <div class="bc-kpi-meta">${products.length} product(s) · ${services.length} service(s)</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Low-Stock Alerts</div>
+          <div class="bc-kpi-val ${lowStock.length ? 'bc-kpi-danger' : 'bc-kpi-pos'}">${lowStock.length}</div>
+          <div class="bc-kpi-meta">Products at or below min stock</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Inventory Valuation</div>
+          <div class="bc-kpi-val">${esc(formatMoney(valuation, cur))}</div>
+          <div class="bc-kpi-meta">At purchase price (or rate)</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Stock Movements</div>
+          <div class="bc-kpi-val">${movements.length}</div>
+          <div class="bc-kpi-meta">Auto-logged on invoice & adjust</div>
+        </div>
+      </div>
+
+      <div class="bc-tabs-row">
+        <button type="button" class="bc-tab-btn ${activeTab === 'items' ? 'active' : ''}" data-cat-tab="items">Catalog Items (${state.catalog.length})</button>
+        <button type="button" class="bc-tab-btn ${activeTab === 'movements' ? 'active' : ''}" data-cat-tab="movements">${icon('history', 14)} Stock Movement History (${movements.length})</button>
+      </div>
+
       ${
-        state.catalog.length
-          ? `<div class="bc-client-grid">
-              ${state.catalog
-                .map(
-                  (it) => `
-                  <div class="bc-card bc-client-card">
-                    <div class="bc-client-head">
-                      <div class="bc-client-avatar bc-avatar-emerald">${icon('catalog', 18)}</div>
-                      <div class="bc-client-info">
-                        <h3>${esc(it.name)}</h3>
-                        <div class="bc-text-sm bc-text-muted">${esc(it.description || 'Reusable line item')}</div>
-                      </div>
-                      <div class="bc-row-actions">
-                        <button type="button" class="bc-icon-btn" data-action="edit-catalog" data-id="${esc(it.id)}" title="Edit">${icon('edit', 14)}</button>
-                        <button type="button" class="bc-icon-btn bc-danger-icon" data-action="delete-catalog" data-id="${esc(it.id)}" title="Delete">${icon('trash', 14)}</button>
-                      </div>
-                    </div>
-                    <div class="bc-client-stats">
-                      <div><span>Rate</span><strong>${esc(formatMoney(it.rate, it.currency || 'INR'))}</strong></div>
-                      <div><span>HSN / SAC</span><strong>${esc(it.hsn || '—')}</strong></div>
-                      <div><span>GST Slab</span><strong>${esc(it.taxRate ?? 18)}%</strong></div>
-                    </div>
-                  </div>`,
-                )
-                .join('')}
+        activeTab === 'movements'
+          ? `<div class="bc-card">
+              <h3>Stock Movement Log</h3>
+              ${
+                movements.length
+                  ? `<div class="bc-table-wrap">
+                      <table class="bc-table">
+                        <thead><tr><th>Date</th><th>Product</th><th>Reason</th><th>Ref</th><th class="bc-num">Change</th><th class="bc-num">Balance</th></tr></thead>
+                        <tbody>
+                          ${movements
+                            .map(
+                              (m) => `<tr>
+                                <td>${esc(formatDate(m.date))}</td>
+                                <td><strong>${esc(m.itemName)}</strong></td>
+                                <td>${esc(m.reason || '—')}</td>
+                                <td class="bc-text-xs">${esc(m.refDoc || '—')}</td>
+                                <td class="bc-num"><strong class="${m.delta < 0 ? 'bc-kpi-danger' : 'bc-kpi-pos'}">${m.delta > 0 ? '+' : ''}${esc(m.delta)}</strong></td>
+                                <td class="bc-num">${esc(m.balance)}</td>
+                              </tr>`,
+                            )
+                            .join('')}
+                        </tbody>
+                      </table>
+                    </div>`
+                  : `<div class="bc-empty"><p>No stock movements yet. Adjust product stock or save an invoice using a tracked product.</p></div>`
+              }
             </div>`
-          : `<div class="bc-card bc-empty">
-              <p>No saved services or products yet. Add your frequent items once and stop retyping them on every invoice.</p>
-              <button type="button" class="bc-btn bc-btn-primary" data-action="add-catalog">Add First Item</button>
+          : `<div class="bc-card">
+              <div class="bc-toolbar">
+                <div class="bc-filter-pills">
+                  ${[
+                    ['all', 'All'],
+                    ['product', 'Products'],
+                    ['service', 'Services'],
+                    ['low', `Low Stock (${lowStock.length})`],
+                  ]
+                    .map(([k, lbl]) => `<button type="button" class="bc-pill ${typeFilter === k ? 'active' : ''}" data-cat-filter="${k}">${esc(lbl)}</button>`)
+                    .join('')}
+                </div>
+                <div class="bc-search-box">
+                  ${icon('search', 15)}
+                  <input type="search" id="cat-search" placeholder="Search name, SKU, HSN/SAC..." value="${esc(searchQuery)}" />
+                </div>
+              </div>
+              ${
+                filtered.length
+                  ? `<div class="bc-client-grid" style="margin-top:14px;">
+                      ${filtered
+                        .map((it) => {
+                          const isProd = it.itemType === 'product';
+                          const isLow = isProd && Number(it.stockQty || 0) <= Number(it.minStock || 0);
+                          return `
+                          <div class="bc-card bc-client-card">
+                            <div class="bc-client-head">
+                              <div class="bc-client-avatar ${isProd ? '' : 'bc-avatar-emerald'}">${icon(isProd ? 'box' : 'catalog', 18)}</div>
+                              <div class="bc-client-info">
+                                <h3>${esc(it.name)}</h3>
+                                <div class="bc-text-xs bc-text-muted">${isProd ? 'Product' : 'Service'}${it.sku ? ' · SKU ' + esc(it.sku) : ''}${it.category ? ' · ' + esc(it.category) : ''}</div>
+                              </div>
+                              <div class="bc-row-actions">
+                                ${isProd ? `<button type="button" class="bc-icon-btn" data-action="adjust-stock" data-id="${esc(it.id)}" title="Adjust Stock">${icon('layers', 14)}</button>` : ''}
+                                <button type="button" class="bc-icon-btn" data-action="edit-catalog" data-id="${esc(it.id)}" title="Edit">${icon('edit', 14)}</button>
+                                <button type="button" class="bc-icon-btn bc-danger-icon" data-action="delete-catalog" data-id="${esc(it.id)}" title="Delete">${icon('trash', 14)}</button>
+                              </div>
+                            </div>
+                            ${it.description ? `<div class="bc-text-sm bc-text-muted">${esc(it.description)}</div>` : ''}
+                            <div class="bc-client-stats">
+                              <div><span>Rate</span><strong>${esc(formatMoney(it.rate, it.currency || cur))}</strong></div>
+                              <div><span>HSN / SAC</span><strong>${esc(it.hsn || '—')}</strong></div>
+                              <div><span>GST</span><strong>${esc(it.taxRate ?? 18)}%</strong></div>
+                            </div>
+                            ${
+                              isProd
+                                ? `<div class="bc-client-foot" style="justify-content:space-between;align-items:center;">
+                                    <span class="bc-badge ${isLow ? 'bc-badge-overdue' : 'bc-badge-paid'}">${isLow ? 'Low Stock: ' : 'In Stock: '}${esc(it.stockQty ?? 0)} ${esc(it.unit || 'pcs')}</span>
+                                    <span class="bc-text-xs bc-text-muted">Cost: ${esc(formatMoney(it.purchasePrice || 0, it.currency || cur))}</span>
+                                  </div>`
+                                : ''
+                            }
+                          </div>`;
+                        })
+                        .join('')}
+                    </div>`
+                  : `<div class="bc-empty">
+                      <p>No catalog items match this filter yet.</p>
+                      <button type="button" class="bc-btn bc-btn-primary" data-action="add-catalog">Add First Item</button>
+                    </div>`
+              }
             </div>`
       }
     </div>
@@ -4412,6 +6263,7 @@ function openCatalogModal(itemId, ctx) {
   const host = document.getElementById('modal-host');
   if (!host) return;
   const defaultCur = existing?.currency || s.business.defaultCurrency || 'INR';
+  const isProd = existing?.itemType === 'product';
 
   host.innerHTML = `
     <div class="bc-modal-backdrop" data-modal-close>
@@ -4421,10 +6273,21 @@ function openCatalogModal(itemId, ctx) {
           <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
         </div>
         <form class="bc-modal-body bc-form-stack" id="catalog-form">
-          <label class="bc-field"><span>Service / Product Name *</span><input type="text" name="name" class="bc-input" required value="${esc(existing?.name || '')}" placeholder="e.g. Website Redesign" /></label>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Type</span>
+              <select name="itemType" id="cat-type-sel" class="bc-input">
+                <option value="service" ${!isProd ? 'selected' : ''}>Service (non-inventory)</option>
+                <option value="product" ${isProd ? 'selected' : ''}>Product (track stock)</option>
+              </select>
+            </label>
+            <label class="bc-field"><span>SKU / Code</span><input type="text" name="sku" class="bc-input" value="${esc(existing?.sku || '')}" placeholder="Optional" /></label>
+            <label class="bc-field"><span>Category</span><input type="text" name="category" class="bc-input" value="${esc(existing?.category || '')}" placeholder="e.g. Design, Hardware" /></label>
+          </div>
+          <label class="bc-field"><span>Item / Service Name *</span><input type="text" name="name" class="bc-input" required value="${esc(existing?.name || '')}" placeholder="e.g. Website Redesign or Barcode Scanner" /></label>
           <label class="bc-field"><span>Description</span><input type="text" name="description" class="bc-input" value="${esc(existing?.description || '')}" placeholder="Shown on invoice line item" /></label>
           <div class="bc-field-row">
-            <label class="bc-field"><span>Rate *</span><input type="number" step="0.01" min="0" name="rate" class="bc-input" required value="${esc(existing?.rate ?? '')}" /></label>
+            <label class="bc-field"><span>Selling Rate *</span><input type="number" step="0.01" min="0" name="rate" class="bc-input" required value="${esc(existing?.rate ?? '')}" /></label>
+            <label class="bc-field"><span>Purchase Cost</span><input type="number" step="0.01" min="0" name="purchasePrice" class="bc-input" value="${esc(existing?.purchasePrice ?? 0)}" /></label>
             <label class="bc-field"><span>Currency</span>
               <select name="currency" class="bc-input">
                 ${Object.values(APP_CONFIG.currencies).map((c) => `<option value="${c.code}" ${defaultCur === c.code ? 'selected' : ''}>${c.code} (${c.symbol})</option>`).join('')}
@@ -4439,11 +6302,16 @@ function openCatalogModal(itemId, ctx) {
                 ${COMMON_SAC_CODES.map((c) => `<option value="${c.code}">${esc(c.label)}</option>`).join('')}
               </datalist>
             </label>
+            <label class="bc-field"><span>Unit</span><input type="text" name="unit" class="bc-input" value="${esc(existing?.unit || (isProd ? 'pcs' : 'service'))}" placeholder="pcs / hrs / service" /></label>
             <label class="bc-field"><span>Default GST %</span>
               <select name="taxRate" class="bc-input">
                 ${APP_CONFIG.gstSlabs.map((slab) => `<option value="${slab}" ${Number(existing?.taxRate ?? s.business.defaultTaxRate ?? 18) === slab ? 'selected' : ''}>${slab}%</option>`).join('')}
               </select>
             </label>
+          </div>
+          <div class="bc-field-row" id="cat-stock-row" style="${isProd ? '' : 'display:none;'}">
+            <label class="bc-field"><span>Stock Quantity</span><input type="number" step="0.01" min="0" name="stockQty" class="bc-input" value="${esc(existing?.stockQty ?? 0)}" /></label>
+            <label class="bc-field"><span>Min Stock Alert</span><input type="number" step="0.01" min="0" name="minStock" class="bc-input" value="${esc(existing?.minStock ?? 5)}" /></label>
           </div>
           <div class="bc-modal-foot">
             <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
@@ -4459,39 +6327,225 @@ function openCatalogModal(itemId, ctx) {
     }),
   );
 
+  host.querySelector('#cat-type-sel')?.addEventListener('change', (e) => {
+    const row = host.querySelector('#cat-stock-row');
+    if (row) row.style.display = e.target.value === 'product' ? '' : 'none';
+  });
+
   host.querySelector('#catalog-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
+    const itemType = f.itemType.value === 'product' ? 'product' : 'service';
     const item = {
       id: existing?.id || uid('cat'),
+      itemType,
+      sku: f.sku.value.trim(),
+      category: f.category.value.trim(),
       name: f.name.value.trim(),
       description: f.description.value.trim(),
       rate: Number(f.rate.value) || 0,
+      purchasePrice: Number(f.purchasePrice.value) || 0,
       currency: f.currency.value,
       hsn: f.hsn.value.trim(),
+      unit: f.unit.value.trim() || (itemType === 'product' ? 'pcs' : 'service'),
       taxRate: Number(f.taxRate.value) || 0,
+      stockQty: itemType === 'product' ? Math.max(0, Number(f.stockQty.value) || 0) : 0,
+      minStock: itemType === 'product' ? Math.max(0, Number(f.minStock.value) || 0) : 0,
     };
     ctx.updateState((st) => {
       const idx = st.catalog.findIndex((i) => i.id === item.id);
       if (idx >= 0) st.catalog[idx] = item;
       else st.catalog.unshift(item);
+      logAudit(existing ? 'Updated Catalog Item' : 'Added Catalog Item', item.name);
     });
     host.innerHTML = '';
     ctx.toast(existing ? 'Catalog item updated.' : 'Added to catalog!', 'success');
   });
 }
 
+function openStockAdjustModal(itemId, ctx) {
+  const item = ctx.getState().catalog.find((i) => i.id === itemId);
+  if (!item) return;
+  const host = document.getElementById('modal-host');
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Adjust Stock">
+        <div class="bc-modal-head">
+          <h2 class="bc-modal-title">Adjust Stock — ${esc(item.name)}</h2>
+          <button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button>
+        </div>
+        <form class="bc-modal-body bc-form-stack" id="stk-form">
+          <p class="bc-text-sm bc-text-muted" style="margin:0;">Current stock: <strong>${esc(item.stockQty ?? 0)} ${esc(item.unit || 'pcs')}</strong></p>
+          <label class="bc-field"><span>Quantity Change (+ to add, − to deduct) *</span><input type="number" step="0.01" name="delta" class="bc-input" required placeholder="e.g. 10 or -2" /></label>
+          <label class="bc-field"><span>Reason</span>
+            <select name="reason" class="bc-input">
+              <option>Purchase / Restock</option>
+              <option>Manual adjustment</option>
+              <option>Damaged / Expired</option>
+              <option>Customer return</option>
+            </select>
+          </label>
+          <label class="bc-field"><span>Ref Bill / Doc #</span><input type="text" name="refDoc" class="bc-input" placeholder="Optional" /></label>
+          <div class="bc-modal-foot">
+            <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
+            <button type="submit" class="bc-btn bc-btn-primary">Update Stock</button>
+          </div>
+        </form>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelector('#stk-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const delta = Number(f.delta.value) || 0;
+    if (!delta) return;
+    ctx.updateState(() => {
+      adjustStock(itemId, delta, f.reason.value, f.refDoc.value.trim());
+      logAudit('Adjusted Stock', `${item.name}: ${delta > 0 ? '+' : ''}${delta}`);
+    });
+    host.innerHTML = '';
+    ctx.toast(`Stock updated for ${item.name}.`, 'success');
+  });
+}
+
+function openCatalogCsvImportModal(ctx) {
+  const host = document.getElementById('modal-host');
+  let preview = null;
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-xl" role="dialog" aria-modal="true" aria-label="Import Catalog CSV">
+        <div class="bc-modal-head">
+          <div>
+            <h2 class="bc-modal-title">Bulk Import Products & Services (CSV)</h2>
+            <p class="bc-modal-sub">Upload a CSV matching our template to preview, validate rates/GST %, and flag duplicates before saving.</p>
+          </div>
+          <button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body bc-form-stack">
+          <div class="bc-inline-group" style="flex-wrap:wrap;">
+            <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="cat-sample-csv">${icon('download', 14)} Download Sample CSV</button>
+            <label class="bc-btn bc-btn-primary bc-btn-sm">${icon('upload', 14)} Choose CSV File<input type="file" id="cat-csv-file" accept=".csv,text/csv" hidden /></label>
+          </div>
+          <div id="cat-csv-preview"></div>
+          <div class="bc-modal-foot">
+            <label class="bc-check" style="margin-right:auto;"><input type="checkbox" id="cat-skip-dups" checked /><span>Skip duplicate item names</span></label>
+            <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
+            <button type="button" class="bc-btn bc-btn-primary" id="cat-csv-commit" disabled>Import Valid Rows</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelector('#cat-sample-csv')?.addEventListener('click', () => {
+    downloadFile('billcraft-sample-catalog.csv', getSampleCatalogCsv(), 'text/csv;charset=utf-8');
+  });
+
+  const commitBtn = host.querySelector('#cat-csv-commit');
+  const box = host.querySelector('#cat-csv-preview');
+
+  host.querySelector('#cat-csv-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const s = ctx.getState();
+    preview = previewCatalogCsvImport(await file.text(), s.catalog, s.business.defaultCurrency || 'INR');
+    if (!preview.ok) {
+      box.innerHTML = `<div class="bc-banner-warn">${esc(preview.error)}</div>`;
+      commitBtn.disabled = true;
+      return;
+    }
+    const allRows = [
+      ...preview.invalidRows.map((r) => ({ ...r, invalid: true })),
+      ...preview.validRows.map((r) => ({ ...r, invalid: false })),
+    ];
+    box.innerHTML = `
+      <div class="bc-text-sm" style="margin-bottom:8px;"><strong>${preview.validRows.length}</strong> valid · <strong class="bc-kpi-danger">${preview.invalidRows.length}</strong> invalid</div>
+      <div class="bc-table-wrap bc-csv-preview-wrap">
+        <table class="bc-table">
+          <thead><tr><th>Row</th><th>Name</th><th>Type</th><th>HSN/SAC</th><th>Rate</th><th>GST %</th><th>Status</th></tr></thead>
+          <tbody>
+            ${allRows
+              .map(
+                (r) => `<tr class="${r.invalid ? 'bc-row-invalid' : r.duplicate ? 'bc-row-dup' : ''}">
+                  <td>${r.rowNum}</td>
+                  <td><strong>${esc(r.record.name || '—')}</strong></td>
+                  <td>${esc(r.record.itemType)}</td>
+                  <td>${esc(r.record.hsn || '—')}</td>
+                  <td>${esc(r.record.rate)}</td>
+                  <td>${esc(r.record.taxRate)}%</td>
+                  <td class="bc-text-xs">${r.invalid ? `<span class="bc-kpi-danger">${esc(r.issues.join(', '))}</span>` : r.duplicate ? '<span class="bc-badge bc-badge-partial">Duplicate</span>' : '<span class="bc-badge bc-badge-paid">Ready</span>'}</td>
+                </tr>`,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>`;
+    commitBtn.disabled = preview.validRows.length === 0;
+  });
+
+  commitBtn?.addEventListener('click', () => {
+    if (!preview?.ok) return;
+    const skipDups = host.querySelector('#cat-skip-dups')?.checked;
+    const toAdd = preview.validRows.filter((r) => !(skipDups && r.duplicate)).map((r) => r.record);
+    ctx.updateState((s) => {
+      s.catalog.unshift(...toAdd);
+      logAudit('Imported Catalog CSV', `${toAdd.length} item(s)`);
+    });
+    host.innerHTML = '';
+    ctx.toast(`Imported ${toAdd.length} catalog item(s).`, 'success');
+  });
+}
+
 function bindCatalogEvents(root, ctx) {
+  root.querySelectorAll('[data-cat-tab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.catTab;
+      ctx.rerender();
+    }),
+  );
+  root.querySelectorAll('[data-cat-filter]').forEach((b) =>
+    b.addEventListener('click', () => {
+      typeFilter = b.dataset.catFilter;
+      ctx.rerender();
+    }),
+  );
+  const search = root.querySelector('#cat-search');
+  search?.addEventListener('input', () => {
+    searchQuery = search.value;
+    ctx.rerender();
+    const next = document.getElementById('cat-search');
+    if (next) {
+      next.focus();
+      next.setSelectionRange(searchQuery.length, searchQuery.length);
+    }
+  });
   root.querySelectorAll('[data-action="add-catalog"]').forEach((b) =>
     b.addEventListener('click', () => openCatalogModal(null, ctx)),
   );
   root.querySelectorAll('[data-action="edit-catalog"]').forEach((b) =>
     b.addEventListener('click', () => openCatalogModal(b.dataset.id, ctx)),
   );
+  root.querySelectorAll('[data-action="adjust-stock"]').forEach((b) =>
+    b.addEventListener('click', () => openStockAdjustModal(b.dataset.id, ctx)),
+  );
+  root.querySelector('[data-action="import-catalog-csv"]')?.addEventListener('click', () => openCatalogCsvImportModal(ctx));
+  root.querySelector('[data-action="export-catalog-csv"]')?.addEventListener('click', () => {
+    exportCatalogCsv(ctx.getState().catalog);
+    ctx.toast('Exported catalog CSV.', 'success');
+  });
   root.querySelectorAll('[data-action="delete-catalog"]').forEach((b) =>
     b.addEventListener('click', () => {
       ctx.updateState((s) => {
         s.catalog = s.catalog.filter((i) => i.id !== b.dataset.id);
+        logAudit('Deleted Catalog Item', b.dataset.id);
       });
       ctx.toast('Item removed from catalog.', 'info');
     }),
@@ -4502,75 +6556,314 @@ Object.defineProperty(__exp, "renderCatalogView", { get: () => renderCatalogView
 Object.defineProperty(__exp, "bindCatalogEvents", { get: () => bindCatalogEvents, enumerable: true });
 
   };
+  __mods["src/lib/csv_import.js"] = function(__exp, __req) {
+const { buildCsv, parseCsv, uid } = __req("src/lib/format.js");
+const { getStateByCode, getStateByName, validateGstin } = __req("src/lib/india.js");
+/**
+ * Bulk CSV importers with sample template generators, duplicate detection,
+ * and Mod-36 GSTIN validation for Customers and Products/Services Catalog.
+ */
+
+const CLIENT_CSV_HEADERS = ['Name', 'GSTIN', 'State', 'Phone', 'Email', 'Address', 'Currency'];
+const CATALOG_CSV_HEADERS = ['Item Name', 'Type', 'SKU', 'Category', 'HSN/SAC', 'Unit', 'Purchase Price', 'Rate', 'GST %', 'Stock Qty', 'Min Stock', 'Description'];
+
+function getSampleClientsCsv() {
+  return buildCsv(CLIENT_CSV_HEADERS, [
+    ['Sharma Traders Pvt Ltd', '29ABCDE1234F1Z5', 'Karnataka', '+919820012345', 'accounts@sharma.example', 'MG Road, Bengaluru', 'INR'],
+    ['Mehta Digital Agency', '', 'Maharashtra', '+919811122334', 'billing@mehta.example', 'Andheri West, Mumbai', 'INR'],
+  ]);
+}
+
+function getSampleCatalogCsv() {
+  return buildCsv(CATALOG_CSV_HEADERS, [
+    ['Website Redesign', 'service', 'SRV-WEB', 'Design', '998391', 'project', '0', '45000', '18', '0', '0', 'Responsive website design & build'],
+    ['Wireless Barcode Scanner', 'product', 'PRD-SCAN-01', 'Hardware', '847160', 'pcs', '1800', '2950', '18', '15', '5', 'USB/Bluetooth handheld scanner'],
+  ]);
+}
+
+function normHeader(h) {
+  return String(h || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function findCol(headers, aliases) {
+  const norm = headers.map(normHeader);
+  for (const a of aliases) {
+    const idx = norm.indexOf(normHeader(a));
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
+function previewClientsCsvImport(csvText, existingClients = []) {
+  const rows = parseCsv(csvText);
+  if (rows.length < 2) {
+    return { ok: false, error: 'CSV must include a header row and at least one client row.', validRows: [], invalidRows: [] };
+  }
+  const headers = rows[0];
+  const iName = findCol(headers, ['name', 'clientname', 'customername', 'businessname']);
+  const iGst = findCol(headers, ['gstin', 'taxid', 'gst']);
+  const iState = findCol(headers, ['state', 'statecode']);
+  const iPhone = findCol(headers, ['phone', 'mobile', 'whatsapp']);
+  const iEmail = findCol(headers, ['email', 'mail']);
+  const iAddr = findCol(headers, ['address', 'billingaddress']);
+  const iCur = findCol(headers, ['currency']);
+
+  if (iName < 0) {
+    return { ok: false, error: 'Missing required "Name" column in CSV header.', validRows: [], invalidRows: [] };
+  }
+
+  const existingNames = new Set(existingClients.map((c) => String(c.name || '').trim().toLowerCase()));
+  const existingGstins = new Set(existingClients.map((c) => String(c.taxId || '').trim().toUpperCase()).filter(Boolean));
+  const seenNames = new Set();
+
+  const validRows = [];
+  const invalidRows = [];
+
+  for (let r = 1; r < rows.length; r++) {
+    const line = rows[r];
+    const rowNum = r + 1;
+    const name = String(line[iName] || '').trim();
+    const rawGst = iGst >= 0 ? String(line[iGst] || '').trim().toUpperCase() : '';
+    const rawState = iState >= 0 ? String(line[iState] || '').trim() : '';
+    const phone = iPhone >= 0 ? String(line[iPhone] || '').trim() : '';
+    const email = iEmail >= 0 ? String(line[iEmail] || '').trim() : '';
+    const address = iAddr >= 0 ? String(line[iAddr] || '').trim() : '';
+    const currency = (iCur >= 0 ? String(line[iCur] || '').trim().toUpperCase() : '') || 'INR';
+
+    const issues = [];
+    if (!name) issues.push('Missing client name');
+    let stateObj = getStateByCode(rawState) || getStateByName(rawState);
+    if (rawGst) {
+      const check = validateGstin(rawGst);
+      if (!check.valid) {
+        issues.push(`Invalid GSTIN (${check.message})`);
+      } else if (!stateObj && check.stateCode) {
+        stateObj = getStateByCode(check.stateCode);
+      }
+    }
+    const lowerName = name.toLowerCase();
+    const isDup = existingNames.has(lowerName) || seenNames.has(lowerName) || (rawGst && existingGstins.has(rawGst));
+
+    const record = {
+      id: uid('cl'),
+      name,
+      contactName: '',
+      email,
+      phone,
+      address,
+      shippingAddress: '',
+      state: stateObj?.name || rawState,
+      stateCode: stateObj?.code || '',
+      taxId: rawGst,
+      currency: ['INR', 'USD', 'EUR', 'GBP', 'AUD', 'CAD'].includes(currency) ? currency : 'INR',
+      category: 'Imported',
+      notes: '',
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+
+    if (issues.length) {
+      invalidRows.push({ rowNum, record, issues });
+    } else {
+      seenNames.add(lowerName);
+      validRows.push({ rowNum, record, duplicate: isDup });
+    }
+  }
+
+  return { ok: true, validRows, invalidRows };
+}
+
+function previewCatalogCsvImport(csvText, existingCatalog = [], defaultCurrency = 'INR') {
+  const rows = parseCsv(csvText);
+  if (rows.length < 2) {
+    return { ok: false, error: 'CSV must include a header row and at least one item row.', validRows: [], invalidRows: [] };
+  }
+  const headers = rows[0];
+  const iName = findCol(headers, ['itemname', 'name', 'product', 'service']);
+  const iType = findCol(headers, ['type', 'itemtype']);
+  const iSku = findCol(headers, ['sku', 'code']);
+  const iCat = findCol(headers, ['category', 'group']);
+  const iHsn = findCol(headers, ['hsnsac', 'hsn', 'sac']);
+  const iUnit = findCol(headers, ['unit', 'uom']);
+  const iCost = findCol(headers, ['purchaseprice', 'cost', 'buyprice']);
+  const iRate = findCol(headers, ['rate', 'price', 'sellingprice']);
+  const iGst = findCol(headers, ['gst', 'gstpercent', 'taxrate', 'tax']);
+  const iStock = findCol(headers, ['stockqty', 'stock', 'qty', 'quantity']);
+  const iMin = findCol(headers, ['minstock', 'reorderlevel']);
+  const iDesc = findCol(headers, ['description', 'desc']);
+
+  if (iName < 0 || iRate < 0) {
+    return { ok: false, error: 'Missing required "Item Name" or "Rate" column in CSV header.', validRows: [], invalidRows: [] };
+  }
+
+  const existingNames = new Set(existingCatalog.map((c) => String(c.name || '').trim().toLowerCase()));
+  const validRows = [];
+  const invalidRows = [];
+
+  for (let r = 1; r < rows.length; r++) {
+    const line = rows[r];
+    const rowNum = r + 1;
+    const name = String(line[iName] || '').trim();
+    const rawRate = Number(line[iRate]);
+    const rawType = iType >= 0 ? String(line[iType] || '').trim().toLowerCase() : 'service';
+    const itemType = rawType.startsWith('prod') || rawType === 'goods' ? 'product' : 'service';
+    const taxRate = iGst >= 0 && line[iGst] !== '' ? Number(line[iGst]) : 18;
+    const purchasePrice = iCost >= 0 ? Math.max(0, Number(line[iCost]) || 0) : 0;
+    const stockQty = iStock >= 0 && itemType === 'product' ? Math.max(0, Number(line[iStock]) || 0) : 0;
+    const minStock = iMin >= 0 && itemType === 'product' ? Math.max(0, Number(line[iMin]) || 0) : 0;
+
+    const issues = [];
+    if (!name) issues.push('Missing item name');
+    if (!Number.isFinite(rawRate) || rawRate < 0) issues.push('Invalid selling rate');
+    if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) issues.push('Invalid GST %');
+
+    const record = {
+      id: uid('cat'),
+      name,
+      itemType,
+      sku: iSku >= 0 ? String(line[iSku] || '').trim() : '',
+      category: iCat >= 0 ? String(line[iCat] || '').trim() : '',
+      description: iDesc >= 0 ? String(line[iDesc] || '').trim() : '',
+      hsn: iHsn >= 0 ? String(line[iHsn] || '').trim() : '',
+      unit: iUnit >= 0 && String(line[iUnit] || '').trim() ? String(line[iUnit]).trim() : itemType === 'product' ? 'pcs' : 'service',
+      purchasePrice,
+      rate: Number.isFinite(rawRate) ? rawRate : 0,
+      taxRate: Number.isFinite(taxRate) ? taxRate : 18,
+      stockQty,
+      minStock,
+      currency: defaultCurrency || 'INR',
+    };
+
+    if (issues.length) invalidRows.push({ rowNum, record, issues });
+    else validRows.push({ rowNum, record, duplicate: existingNames.has(name.toLowerCase()) });
+  }
+
+  return { ok: true, validRows, invalidRows };
+}
+
+Object.defineProperty(__exp, "getSampleClientsCsv", { get: () => getSampleClientsCsv, enumerable: true });
+Object.defineProperty(__exp, "getSampleCatalogCsv", { get: () => getSampleCatalogCsv, enumerable: true });
+Object.defineProperty(__exp, "previewClientsCsvImport", { get: () => previewClientsCsvImport, enumerable: true });
+Object.defineProperty(__exp, "previewCatalogCsvImport", { get: () => previewCatalogCsvImport, enumerable: true });
+Object.defineProperty(__exp, "CLIENT_CSV_HEADERS", { get: () => CLIENT_CSV_HEADERS, enumerable: true });
+Object.defineProperty(__exp, "CATALOG_CSV_HEADERS", { get: () => CATALOG_CSV_HEADERS, enumerable: true });
+
+  };
   __mods["src/views/clients.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { exportClientsCsv } = __req("src/lib/exports.js");
+const { getSampleClientsCsv, previewClientsCsvImport } = __req("src/lib/csv_import.js");
+const { downloadFile, exportClientsCsv } = __req("src/lib/exports.js");
 const { computeDocumentTotals, esc, formatMoney, getEffectiveStatus, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { INDIAN_STATES, getStateByCode, validateGstin } = __req("src/lib/india.js");
-const { getClientById } = __req("src/lib/store.js");
+const { getClientById, logAudit } = __req("src/lib/store.js");
 const { renderClientStatementHtml } = __req("src/lib/templates.js");
+let searchQuery = '';
+let filterMode = 'all'; // 'all' | 'due' | 'b2b'
+
 function renderClientsView(state) {
+  const enriched = state.clients.map((c) => {
+    const invoices = state.documents.filter((d) => d.clientId === c.id && d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
+    const creditNotes = state.documents.filter((d) => d.clientId === c.id && d.type === 'credit_note' && getEffectiveStatus(d) !== 'void');
+    const cur = c.currency || state.business.defaultCurrency || 'INR';
+    const billed = invoices.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
+    const cnSum = creditNotes.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
+    const due = invoices.reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0);
+    const overdueCount = invoices.filter((d) => getEffectiveStatus(d) === 'overdue').length;
+    return { c, cur, billed, cnSum, due, invoicesCount: invoices.length, overdueCount };
+  });
+
+  const filtered = enriched.filter(({ c, due }) => {
+    if (filterMode === 'due' && due <= 0.01) return false;
+    if (filterMode === 'b2b' && !c.taxId) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const hay = `${c.name} ${c.contactName || ''} ${c.email || ''} ${c.phone || ''} ${c.taxId || ''} ${c.state || ''} ${c.category || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
   return `
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
-          <h1 class="bc-page-title">Clients</h1>
-          <p class="bc-page-sub">Store GSTIN, state codes (for automatic CGST/SGST vs IGST), billing & shipping addresses, and print Account Statements.</p>
+          <h1 class="bc-page-title">Customers & CRM</h1>
+          <p class="bc-page-sub">Manage GSTINs (Mod-36 checked), state codes, bulk CSV import, balances, credit notes & Account Statements.</p>
         </div>
         <div class="bc-head-actions">
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="import-clients-csv">${icon('upload', 15)} Import CSV</button>
           <button type="button" class="bc-btn bc-btn-secondary" data-action="export-clients-csv">${icon('download', 15)} Export CSV</button>
           <button type="button" class="bc-btn bc-btn-primary" data-action="add-client">${icon('plus', 15)} Add Client</button>
         </div>
       </div>
 
-      ${
-        state.clients.length
-          ? `<div class="bc-client-grid">
-              ${state.clients
-                .map((c) => {
-                  const invoices = state.documents.filter((d) => d.clientId === c.id && d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
-                  const cur = c.currency || state.business.defaultCurrency || 'INR';
-                  const billed = invoices.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
-                  const due = invoices.reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0);
-                  const overdueCount = invoices.filter((d) => getEffectiveStatus(d) === 'overdue').length;
-                  return `
-                    <div class="bc-card bc-client-card">
-                      <div class="bc-client-head">
-                        <div class="bc-client-avatar">${esc((c.name || 'C').slice(0, 2).toUpperCase())}</div>
-                        <div class="bc-client-info">
-                          <h3>${esc(c.name)}</h3>
-                          <div class="bc-text-sm bc-text-muted">${esc(c.contactName || c.state || c.email || 'Client profile')}</div>
+      <div class="bc-card">
+        <div class="bc-toolbar">
+          <div class="bc-filter-pills">
+            ${[
+              ['all', `All (${state.clients.length})`],
+              ['due', 'With Balance Due'],
+              ['b2b', 'B2B (GSTIN)'],
+            ]
+              .map(([k, lbl]) => `<button type="button" class="bc-pill ${filterMode === k ? 'active' : ''}" data-cl-filter="${k}">${esc(lbl)}</button>`)
+              .join('')}
+          </div>
+          <div class="bc-search-box">
+            ${icon('search', 15)}
+            <input type="search" id="cl-search" placeholder="Search name, GSTIN, state, phone..." value="${esc(searchQuery)}" />
+          </div>
+        </div>
+
+        ${
+          filtered.length
+            ? `<div class="bc-client-grid" style="margin-top:14px;">
+                ${filtered
+                  .map(
+                    ({ c, cur, billed, cnSum, due, invoicesCount, overdueCount }) => `
+                      <div class="bc-card bc-client-card">
+                        <div class="bc-client-head">
+                          <div class="bc-client-avatar">${esc((c.name || 'C').slice(0, 2).toUpperCase())}</div>
+                          <div class="bc-client-info">
+                            <h3>${esc(c.name)}</h3>
+                            <div class="bc-text-sm bc-text-muted">${esc(c.contactName || c.state || c.email || 'Client profile')}${c.category ? ' · ' + esc(c.category) : ''}</div>
+                          </div>
+                          <div class="bc-row-actions">
+                            <button type="button" class="bc-icon-btn" title="Edit Client" data-action="edit-client" data-id="${esc(c.id)}">${icon('edit', 15)}</button>
+                            <button type="button" class="bc-icon-btn bc-danger-icon" title="Delete Client" data-action="delete-client" data-id="${esc(c.id)}">${icon('trash', 15)}</button>
+                          </div>
                         </div>
-                        <div class="bc-row-actions">
-                          <button type="button" class="bc-icon-btn" title="Edit Client" data-action="edit-client" data-id="${esc(c.id)}">${icon('edit', 15)}</button>
-                          <button type="button" class="bc-icon-btn bc-danger-icon" title="Delete Client" data-action="delete-client" data-id="${esc(c.id)}">${icon('trash', 15)}</button>
+                        <div class="bc-client-meta">
+                          ${c.email ? `<div>${icon('mail', 13)} ${esc(c.email)}</div>` : ''}
+                          ${c.phone ? `<div>${icon('message', 13)} ${esc(c.phone)}</div>` : ''}
+                          ${c.state ? `<div>${icon('building', 13)} ${esc(c.state)}${c.stateCode ? ' (' + esc(c.stateCode) + ')' : ''}</div>` : ''}
+                          ${c.taxId ? `<div>${icon('shield', 13)} GSTIN / Tax ID: ${esc(c.taxId)}</div>` : ''}
                         </div>
-                      </div>
-                      <div class="bc-client-meta">
-                        ${c.email ? `<div>${icon('mail', 13)} ${esc(c.email)}</div>` : ''}
-                        ${c.phone ? `<div>${icon('message', 13)} ${esc(c.phone)}</div>` : ''}
-                        ${c.state ? `<div>${icon('building', 13)} ${esc(c.state)}${c.stateCode ? ' (' + esc(c.stateCode) + ')' : ''}</div>` : ''}
-                        ${c.taxId ? `<div>${icon('shield', 13)} GSTIN / Tax ID: ${esc(c.taxId)}</div>` : ''}
-                      </div>
-                      <div class="bc-client-stats">
-                        <div><span>Total Billed</span><strong>${esc(formatMoney(billed, cur))}</strong></div>
-                        <div><span>Balance Due</span><strong class="${overdueCount > 0 ? 'bc-kpi-danger' : ''}">${esc(formatMoney(due, cur))}</strong></div>
-                        <div><span>Invoices</span><strong>${invoices.length}</strong></div>
-                      </div>
-                      <div class="bc-client-foot">
-                        <a href="#/builder?type=invoice&clientId=${encodeURIComponent(c.id)}" class="bc-btn bc-btn-secondary bc-btn-sm">${icon('plus', 13)} Invoice</a>
-                        <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" data-action="client-statement" data-id="${esc(c.id)}">${icon('statement', 13)} Statement</button>
-                      </div>
-                    </div>`;
-                })
-                .join('')}
-            </div>`
-          : `<div class="bc-card bc-empty">
-              <p>No clients added yet. Add your first client to start invoicing.</p>
-              <button type="button" class="bc-btn bc-btn-primary" data-action="add-client">Add First Client</button>
-            </div>`
-      }
+                        <div class="bc-client-stats">
+                          <div><span>Total Billed</span><strong>${esc(formatMoney(billed, cur))}</strong></div>
+                          <div><span>Balance Due</span><strong class="${overdueCount > 0 ? 'bc-kpi-danger' : ''}">${esc(formatMoney(due, cur))}</strong></div>
+                          <div><span>Invoices</span><strong>${invoicesCount}</strong></div>
+                        </div>
+                        ${cnSum > 0 ? `<div class="bc-text-xs bc-text-muted">Credit Notes issued: ${esc(formatMoney(cnSum, cur))}</div>` : ''}
+                        <div class="bc-client-foot">
+                          <a href="#/builder?type=invoice&clientId=${encodeURIComponent(c.id)}" class="bc-btn bc-btn-secondary bc-btn-sm">${icon('plus', 13)} Invoice</a>
+                          <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" data-action="client-statement" data-id="${esc(c.id)}">${icon('statement', 13)} Statement</button>
+                        </div>
+                      </div>`,
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="bc-empty">
+                <p>No clients match this filter yet.</p>
+                <div class="bc-inline-group" style="justify-content:center;">
+                  <button type="button" class="bc-btn bc-btn-secondary" data-action="import-clients-csv">Import CSV</button>
+                  <button type="button" class="bc-btn bc-btn-primary" data-action="add-client">Add Client</button>
+                </div>
+              </div>`
+        }
+      </div>
     </div>
   `;
 }
@@ -4579,7 +6872,9 @@ function openStatementModal(clientId, ctx) {
   const client = getClientById(clientId);
   if (!client) return;
   const s = ctx.getState();
-  const invoices = s.documents.filter((d) => d.clientId === client.id && d.type === 'invoice');
+  const invoices = s.documents.filter((d) => d.clientId === client.id && (d.type === 'invoice' || d.type === 'debit_note'));
+  const creditNotes = s.documents.filter((d) => d.clientId === client.id && d.type === 'credit_note' && getEffectiveStatus(d) !== 'void');
+  const cnTotal = creditNotes.reduce((sum, d) => sum + computeDocumentTotals(d).total, 0);
   const host = document.getElementById('modal-host');
   host.innerHTML = `
     <div class="bc-modal-backdrop" data-modal-close>
@@ -4593,6 +6888,7 @@ function openStatementModal(clientId, ctx) {
         </div>
         <div class="bc-modal-body" id="stmt-print-area">
           ${renderClientStatementHtml(client, invoices, s.business)}
+          ${cnTotal > 0 ? `<p class="bc-text-sm bc-text-muted" style="margin-top:10px;">Note: ${creditNotes.length} Credit Note(s) totaling <strong>${esc(formatMoney(cnTotal, client.currency || s.business.defaultCurrency || 'INR'))}</strong> are issued against this customer.</p>` : ''}
         </div>
       </div>
     </div>`;
@@ -4624,6 +6920,96 @@ function openStatementModal(clientId, ctx) {
   });
 }
 
+function openClientsCsvImportModal(ctx) {
+  const host = document.getElementById('modal-host');
+  let preview = null;
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-xl" role="dialog" aria-modal="true" aria-label="Import Clients CSV">
+        <div class="bc-modal-head">
+          <div>
+            <h2 class="bc-modal-title">Bulk Import Customers (CSV)</h2>
+            <p class="bc-modal-sub">Every GSTIN is validated with the official Mod-36 checksum before saving.</p>
+          </div>
+          <button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body bc-form-stack">
+          <div class="bc-inline-group" style="flex-wrap:wrap;">
+            <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="cl-sample-csv">${icon('download', 14)} Download Sample CSV</button>
+            <label class="bc-btn bc-btn-primary bc-btn-sm">${icon('upload', 14)} Choose CSV File<input type="file" id="cl-csv-file" accept=".csv,text/csv" hidden /></label>
+          </div>
+          <div id="cl-csv-preview"></div>
+          <div class="bc-modal-foot">
+            <label class="bc-check" style="margin-right:auto;"><input type="checkbox" id="cl-skip-dups" checked /><span>Skip duplicate names / GSTINs</span></label>
+            <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
+            <button type="button" class="bc-btn bc-btn-primary" id="cl-csv-commit" disabled>Import Valid Rows</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelector('#cl-sample-csv')?.addEventListener('click', () => {
+    downloadFile('billcraft-sample-clients.csv', getSampleClientsCsv(), 'text/csv;charset=utf-8');
+  });
+
+  const commitBtn = host.querySelector('#cl-csv-commit');
+  const box = host.querySelector('#cl-csv-preview');
+
+  host.querySelector('#cl-csv-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    preview = previewClientsCsvImport(await file.text(), ctx.getState().clients);
+    if (!preview.ok) {
+      box.innerHTML = `<div class="bc-banner-warn">${esc(preview.error)}</div>`;
+      commitBtn.disabled = true;
+      return;
+    }
+    const allRows = [
+      ...preview.invalidRows.map((r) => ({ ...r, invalid: true })),
+      ...preview.validRows.map((r) => ({ ...r, invalid: false })),
+    ];
+    box.innerHTML = `
+      <div class="bc-text-sm" style="margin-bottom:8px;"><strong>${preview.validRows.length}</strong> valid · <strong class="bc-kpi-danger">${preview.invalidRows.length}</strong> invalid (blocked until fixed)</div>
+      <div class="bc-table-wrap bc-csv-preview-wrap">
+        <table class="bc-table">
+          <thead><tr><th>Row</th><th>Name</th><th>GSTIN</th><th>State</th><th>Phone</th><th>Status</th></tr></thead>
+          <tbody>
+            ${allRows
+              .map(
+                (r) => `<tr class="${r.invalid ? 'bc-row-invalid' : r.duplicate ? 'bc-row-dup' : ''}">
+                  <td>${r.rowNum}</td>
+                  <td><strong>${esc(r.record.name || '—')}</strong></td>
+                  <td class="bc-text-xs">${esc(r.record.taxId || '—')}</td>
+                  <td>${esc(r.record.state || '—')}</td>
+                  <td class="bc-text-xs">${esc(r.record.phone || '—')}</td>
+                  <td class="bc-text-xs">${r.invalid ? `<span class="bc-kpi-danger">${esc(r.issues.join(', '))}</span>` : r.duplicate ? '<span class="bc-badge bc-badge-partial">Duplicate</span>' : '<span class="bc-badge bc-badge-paid">Ready</span>'}</td>
+                </tr>`,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>`;
+    commitBtn.disabled = preview.validRows.length === 0;
+  });
+
+  commitBtn?.addEventListener('click', () => {
+    if (!preview?.ok) return;
+    const skipDups = host.querySelector('#cl-skip-dups')?.checked;
+    const toAdd = preview.validRows.filter((r) => !(skipDups && r.duplicate)).map((r) => r.record);
+    ctx.updateState((s) => {
+      s.clients.unshift(...toAdd);
+      logAudit('Imported Clients CSV', `${toAdd.length} customer(s)`);
+    });
+    host.innerHTML = '';
+    ctx.toast(`Imported ${toAdd.length} customer(s).`, 'success');
+  });
+}
+
 function openClientModal(clientId, ctx, onSaved) {
   const existing = clientId ? getClientById(clientId) : null;
   const host = document.getElementById('modal-host');
@@ -4641,6 +7027,7 @@ function openClientModal(clientId, ctx, onSaved) {
           <label class="bc-field"><span>Business / Client Name *</span><input type="text" name="name" class="bc-input" value="${esc(existing?.name || '')}" required placeholder="e.g. Kiran Growth Digital Pvt Ltd" /></label>
           <div class="bc-field-row">
             <label class="bc-field"><span>Contact Person</span><input type="text" name="contactName" class="bc-input" value="${esc(existing?.contactName || '')}" placeholder="e.g. Rohan Mehta" /></label>
+            <label class="bc-field"><span>Category</span><input type="text" name="category" class="bc-input" value="${esc(existing?.category || '')}" placeholder="e.g. Retail, Agency" /></label>
             <label class="bc-field"><span>Preferred Currency</span>
               <select name="currency" class="bc-input">
                 ${Object.values(APP_CONFIG.currencies).map((c) => `<option value="${c.code}" ${defaultCur === c.code ? 'selected' : ''}>${c.code} (${c.symbol})</option>`).join('')}
@@ -4666,6 +7053,7 @@ function openClientModal(clientId, ctx, onSaved) {
           </div>
           <label class="bc-field"><span>Billing Address</span><textarea rows="2" name="address" class="bc-input" placeholder="Street, City, PIN">${esc(existing?.address || '')}</textarea></label>
           <label class="bc-field"><span>Shipping Address (optional)</span><input type="text" name="shippingAddress" class="bc-input" value="${esc(existing?.shippingAddress || '')}" placeholder="If different from billing address" /></label>
+          <label class="bc-field"><span>Notes (internal CRM)</span><input type="text" name="notes" class="bc-input" value="${esc(existing?.notes || '')}" placeholder="Payment terms, contact preference..." /></label>
           <div class="bc-modal-foot">
             <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
             <button type="submit" class="bc-btn bc-btn-primary">${existing ? 'Save Changes' : 'Create Client'}</button>
@@ -4703,11 +7091,13 @@ function openClientModal(clientId, ctx, onSaved) {
       id: savedId,
       name: f.name.value.trim(),
       contactName: f.contactName.value.trim(),
+      category: f.category.value.trim(),
       currency: f.currency.value,
       email: f.email.value.trim(),
       phone: f.phone.value.trim(),
       address: f.address.value.trim(),
       shippingAddress: f.shippingAddress.value.trim(),
+      notes: f.notes.value.trim(),
       stateCode: stObj?.code || '',
       state: stObj?.name || '',
       taxId: f.taxId.value.trim().toUpperCase(),
@@ -4717,6 +7107,7 @@ function openClientModal(clientId, ctx, onSaved) {
       const idx = s.clients.findIndex((c) => c.id === savedId);
       if (idx >= 0) s.clients[idx] = { ...s.clients[idx], ...data };
       else s.clients.unshift(data);
+      logAudit(existing ? 'Updated Client' : 'Added Client', data.name);
     });
     host.innerHTML = '';
     ctx.toast(existing ? 'Client updated.' : 'Client added!', 'success');
@@ -4725,6 +7116,22 @@ function openClientModal(clientId, ctx, onSaved) {
 }
 
 function bindClientsEvents(root, ctx) {
+  root.querySelectorAll('[data-cl-filter]').forEach((b) =>
+    b.addEventListener('click', () => {
+      filterMode = b.dataset.clFilter;
+      ctx.rerender();
+    }),
+  );
+  const search = root.querySelector('#cl-search');
+  search?.addEventListener('input', () => {
+    searchQuery = search.value;
+    ctx.rerender();
+    const next = document.getElementById('cl-search');
+    if (next) {
+      next.focus();
+      next.setSelectionRange(searchQuery.length, searchQuery.length);
+    }
+  });
   root.querySelectorAll('[data-action="add-client"]').forEach((btn) =>
     btn.addEventListener('click', () => openClientModal(null, ctx)),
   );
@@ -4734,13 +7141,15 @@ function bindClientsEvents(root, ctx) {
   root.querySelectorAll('[data-action="client-statement"]').forEach((btn) =>
     btn.addEventListener('click', () => openStatementModal(btn.dataset.id, ctx)),
   );
+  root.querySelector('[data-action="import-clients-csv"]')?.addEventListener('click', () => openClientsCsvImportModal(ctx));
   root.querySelectorAll('[data-action="delete-client"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const c = getClientById(btn.dataset.id);
       if (!c) return;
-      ctx.confirm(`Delete client "${c.name}"?`, 'Existing invoices stay intact.', () => {
+      ctx.confirm(`Delete client "${c.name}"?`, 'Existing invoices stay intact with snapshots.', () => {
         ctx.updateState((s) => {
           s.clients = s.clients.filter((cl) => cl.id !== c.id);
+          logAudit('Deleted Client', c.name);
         });
         ctx.toast('Client removed.', 'info');
       });
@@ -4756,143 +7165,6 @@ function bindClientsEvents(root, ctx) {
 Object.defineProperty(__exp, "renderClientsView", { get: () => renderClientsView, enumerable: true });
 Object.defineProperty(__exp, "openClientModal", { get: () => openClientModal, enumerable: true });
 Object.defineProperty(__exp, "bindClientsEvents", { get: () => bindClientsEvents, enumerable: true });
-
-  };
-  __mods["src/lib/exports.js"] = function(__exp, __req) {
-const { buildCsv, computeDocumentTotals, getEffectiveStatus } = __req("src/lib/format.js");
-const { formatPlaceOfSupply } = __req("src/lib/india.js");
-const { getClientById } = __req("src/lib/store.js");
-function downloadFile(filename, content, mimeType = 'text/plain;charset=utf-8') {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function exportDocumentsCsv(documents) {
-  const headers = [
-    'Number',
-    'PO Number',
-    'Type',
-    'Status',
-    'Client',
-    'Place of Supply',
-    'Issue Date',
-    'Due Date',
-    'Currency',
-    'Subtotal',
-    'Discount',
-    'Taxable Value',
-    'CGST',
-    'SGST',
-    'IGST',
-    'Tax Total',
-    'Grand Total',
-    'Paid',
-    'Balance Due',
-    'Tax Mode',
-  ];
-  const rows = documents.map((doc) => {
-    const t = computeDocumentTotals(doc);
-    const client = getClientById(doc.clientId);
-    return [
-      doc.number,
-      doc.poNumber || '',
-      doc.type,
-      getEffectiveStatus(doc),
-      client?.name || '',
-      formatPlaceOfSupply(doc.placeOfSupply || client?.stateCode || ''),
-      doc.issueDate,
-      doc.dueDate,
-      doc.currency,
-      t.subtotal.toFixed(2),
-      t.totalDiscount.toFixed(2),
-      t.taxableAmount.toFixed(2),
-      t.cgst.toFixed(2),
-      t.sgst.toFixed(2),
-      t.igst.toFixed(2),
-      t.taxTotal.toFixed(2),
-      t.total.toFixed(2),
-      t.amountPaid.toFixed(2),
-      t.balanceDue.toFixed(2),
-      doc.taxMode || 'gst_intra',
-    ];
-  });
-  downloadFile(`billcraft-documents-${new Date().toISOString().slice(0, 10)}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
-}
-
-function exportClientsCsv(clients, documents) {
-  const headers = ['Client Name', 'Contact', 'Email', 'Phone', 'State', 'GSTIN / Tax ID', 'Currency', 'Total Billed', 'Total Paid', 'Balance Due'];
-  const rows = clients.map((c) => {
-    const clientInvoices = documents.filter((d) => d.clientId === c.id && d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
-    const billed = clientInvoices.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
-    const paid = clientInvoices.reduce((s, d) => s + computeDocumentTotals(d).amountPaid, 0);
-    const due = clientInvoices.reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0);
-    return [c.name, c.contactName, c.email, c.phone, c.state || '', c.taxId || '', c.currency, billed.toFixed(2), paid.toFixed(2), due.toFixed(2)];
-  });
-  downloadFile(`billcraft-clients-${new Date().toISOString().slice(0, 10)}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
-}
-
-function exportExpensesCsv(expenses) {
-  const headers = ['Date', 'Category', 'Vendor', 'Currency', 'Amount', 'Note'];
-  const rows = expenses.map((e) => [e.date, e.category, e.vendor, e.currency, Number(e.amount || 0).toFixed(2), e.note]);
-  downloadFile(`billcraft-expenses-${new Date().toISOString().slice(0, 10)}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
-}
-
-function exportGstReportCsv(invoices, periodLabel = 'all') {
-  const headers = [
-    'Invoice Number',
-    'Invoice Date',
-    'Receiver Name',
-    'Receiver GSTIN',
-    'Place of Supply',
-    'Supply Type',
-    'Currency',
-    'Taxable Value',
-    'Default Rate (%)',
-    'CGST',
-    'SGST',
-    'IGST',
-    'Total Tax',
-    'Invoice Value',
-  ];
-  const rows = invoices
-    .filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void')
-    .map((doc) => {
-      const t = computeDocumentTotals(doc);
-      const c = getClientById(doc.clientId);
-      const supplyType = doc.taxMode === 'gst_intra' ? 'Intra-State' : doc.taxMode === 'gst_inter' ? 'Inter-State' : doc.taxMode || 'None';
-      return [
-        doc.number,
-        doc.issueDate,
-        c?.name || '',
-        c?.taxId || 'Unregistered / B2C',
-        formatPlaceOfSupply(doc.placeOfSupply || c?.stateCode || c?.state || ''),
-        supplyType,
-        doc.currency,
-        t.taxableAmount.toFixed(2),
-        t.hasLineTax ? 'Mixed' : String(doc.taxRate || 0),
-        t.cgst.toFixed(2),
-        t.sgst.toFixed(2),
-        t.igst.toFixed(2),
-        t.taxTotal.toFixed(2),
-        t.total.toFixed(2),
-      ];
-    });
-  const slug = String(periodLabel).toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  downloadFile(`billcraft-gst-register-${slug}.csv`, buildCsv(headers, rows), 'text/csv;charset=utf-8');
-}
-
-Object.defineProperty(__exp, "downloadFile", { get: () => downloadFile, enumerable: true });
-Object.defineProperty(__exp, "exportDocumentsCsv", { get: () => exportDocumentsCsv, enumerable: true });
-Object.defineProperty(__exp, "exportClientsCsv", { get: () => exportClientsCsv, enumerable: true });
-Object.defineProperty(__exp, "exportExpensesCsv", { get: () => exportExpensesCsv, enumerable: true });
-Object.defineProperty(__exp, "exportGstReportCsv", { get: () => exportGstReportCsv, enumerable: true });
 
   };
   __mods["src/views/dashboard.js"] = function(__exp, __req) {
@@ -5268,23 +7540,28 @@ Object.defineProperty(__exp, "renderStatusDonut", { get: () => renderStatusDonut
 
   };
   __mods["src/views/documents.js"] = function(__exp, __req) {
-const { exportDocumentsCsv, exportGstReportCsv } = __req("src/lib/exports.js");
-const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, todayIso, uid } = __req("src/lib/format.js");
+const { exportDocumentsCsv } = __req("src/lib/exports.js");
+const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, round2, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
-const { bumpSequence, convertQuoteToInvoice, generateNextNumber, getClientById, getDocumentById } = __req("src/lib/store.js");
+const { buildStatelessPayUrl } = __req("src/lib/paylink.js");
+const { bumpSequence, convertDocToInvoice, createCreditNoteFromInvoice, DOC_TYPE_META, generateNextNumber, getClientById, getDocumentById, logAudit } = __req("src/lib/store.js");
 let activeFilter = 'all';
 let searchQuery = '';
 
 function renderDocumentsView(state) {
   const docs = state.documents.filter((doc) => {
     const st = getEffectiveStatus(doc);
-    if (activeFilter === 'quotes' && doc.type !== 'quote') return false;
     if (activeFilter === 'invoices' && doc.type !== 'invoice') return false;
+    if (activeFilter === 'proforma' && doc.type !== 'proforma') return false;
+    if (activeFilter === 'quotes' && doc.type !== 'quote') return false;
+    if (activeFilter === 'credit_note' && doc.type !== 'credit_note') return false;
+    if (activeFilter === 'debit_note' && doc.type !== 'debit_note') return false;
+    if (activeFilter === 'challan' && doc.type !== 'challan') return false;
     if (['paid', 'overdue', 'draft', 'sent', 'partial', 'void'].includes(activeFilter) && st !== activeFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const c = getClientById(doc.clientId);
-      const hay = `${doc.number} ${doc.poNumber || ''} ${c?.name || ''} ${c?.email || ''} ${doc.notes || ''}`.toLowerCase();
+      const hay = `${doc.number} ${doc.poNumber || ''} ${doc.originalInvoiceNumber || ''} ${c?.name || ''} ${c?.email || ''} ${doc.notes || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -5293,9 +7570,12 @@ function renderDocumentsView(state) {
   const filters = [
     ['all', 'All'],
     ['invoices', 'Invoices'],
+    ['proforma', 'Proforma'],
     ['quotes', 'Quotes'],
+    ['credit_note', 'Credit Notes'],
+    ['debit_note', 'Debit Notes'],
+    ['challan', 'Challans'],
     ['overdue', 'Overdue'],
-    ['sent', 'Sent'],
     ['partial', 'Partial'],
     ['paid', 'Paid'],
     ['draft', 'Draft'],
@@ -5306,12 +7586,12 @@ function renderDocumentsView(state) {
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
-          <h1 class="bc-page-title">Invoices & Quotes</h1>
-          <p class="bc-page-sub">Search, filter, record UPI/bank payments, convert quotes, void, and export GST CSVs.</p>
+          <h1 class="bc-page-title">Invoices & Documents</h1>
+          <p class="bc-page-sub">Tax Invoices, Proformas, Quotes, Credit/Debit Notes & Delivery Challans — with partial payments, TDS & View & Pay links.</p>
         </div>
         <div class="bc-head-actions">
           <button type="button" class="bc-btn bc-btn-secondary" data-action="export-docs-csv">${icon('download', 15)} Export CSV</button>
-          <a href="#/gst-report" class="bc-btn bc-btn-secondary">${icon('tax', 15)} GST Report</a>
+          <a href="#/gst-report" class="bc-btn bc-btn-secondary">${icon('tax', 15)} GST Center</a>
           <a href="#/builder?type=quote" class="bc-btn bc-btn-secondary">${icon('plus', 15)} Quote</a>
           <a href="#/builder?type=invoice" class="bc-btn bc-btn-primary">${icon('plus', 15)} Invoice</a>
         </div>
@@ -5324,7 +7604,7 @@ function renderDocumentsView(state) {
           </div>
           <div class="bc-search-box">
             ${icon('search', 15)}
-            <input type="search" id="docs-search" placeholder="Search invoice #, PO #, client..." value="${esc(searchQuery)}" />
+            <input type="search" id="docs-search" placeholder="Search doc #, PO #, ref invoice, client..." value="${esc(searchQuery)}" />
           </div>
         </div>
 
@@ -5350,32 +7630,29 @@ function renderDocumentsView(state) {
                         const c = getClientById(doc.clientId);
                         const t = computeDocumentTotals(doc);
                         const st = getEffectiveStatus(doc);
+                        const meta = DOC_TYPE_META[doc.type] || DOC_TYPE_META.invoice;
+                        const canConvert = ['quote', 'proforma', 'challan'].includes(doc.type);
+                        const canPay = ['invoice', 'debit_note'].includes(doc.type) && st !== 'paid' && st !== 'void';
+                        const nonBal = ['quote', 'proforma', 'challan', 'credit_note'].includes(doc.type) || st === 'void';
                         return `<tr>
                           <td>
                             <a href="#/builder?id=${encodeURIComponent(doc.id)}" class="bc-row-link">${esc(doc.number)}</a>
-                            <div class="bc-text-xs bc-text-muted">${doc.type === 'quote' ? 'Quote' : 'Invoice'}${doc.convertedFrom ? ' · from ' + esc(doc.convertedFrom) : ''}</div>
+                            <div class="bc-text-xs bc-text-muted">${esc(meta.short)}${t.rcm ? ' · RCM' : ''}${doc.convertedFrom ? ' · from ' + esc(doc.convertedFrom) : ''}${doc.originalInvoiceNumber ? ' · ref ' + esc(doc.originalInvoiceNumber) : ''}</div>
                           </td>
-                          <td>${esc(c?.name || 'No client')}</td>
+                          <td>${esc(c?.name || doc.clientSnapshot?.name || 'No client')}</td>
                           <td>${esc(formatDate(doc.issueDate))}</td>
                           <td>${esc(formatDate(doc.dueDate))}</td>
                           <td><span class="bc-badge bc-badge-${esc(st)}">${esc(st)}</span></td>
                           <td class="bc-num">${esc(formatMoney(t.total, doc.currency))}</td>
-                          <td class="bc-num"><strong>${doc.type === 'quote' || st === 'void' ? '—' : esc(formatMoney(t.balanceDue, doc.currency))}</strong></td>
+                          <td class="bc-num"><strong>${nonBal ? '—' : esc(formatMoney(t.balanceDue, doc.currency))}</strong>${t.tdsTotal > 0 ? `<div class="bc-text-xs bc-text-muted">TDS ${esc(formatMoney(t.tdsTotal, doc.currency))}</div>` : ''}</td>
                           <td class="bc-right">
                             <div class="bc-row-actions">
                               <a href="#/builder?id=${encodeURIComponent(doc.id)}" class="bc-icon-btn" title="Edit & Print PDF">${icon('edit', 15)}</a>
-                              ${
-                                doc.type === 'quote'
-                                  ? `<button type="button" class="bc-icon-btn bc-accent-text" title="Convert Quote to Invoice" data-action="convert-quote" data-id="${esc(doc.id)}">${icon('convert', 15)}</button>`
-                                  : st !== 'paid' && st !== 'void'
-                                    ? `<button type="button" class="bc-icon-btn bc-accent-text" title="Record Payment" data-action="record-payment" data-id="${esc(doc.id)}">${icon('dollar', 15)}</button>`
-                                    : ''
-                              }
-                              ${
-                                doc.type === 'invoice' && st !== 'void'
-                                  ? `<button type="button" class="bc-icon-btn" title="Mark Void" data-action="void-doc" data-id="${esc(doc.id)}">${icon('ban', 14)}</button>`
-                                  : ''
-                              }
+                              ${canConvert ? `<button type="button" class="bc-icon-btn bc-accent-text" title="Convert to Tax Invoice" data-action="convert-doc" data-id="${esc(doc.id)}">${icon('convert', 15)}</button>` : ''}
+                              ${canPay ? `<button type="button" class="bc-icon-btn bc-accent-text" title="Record Payment / TDS" data-action="record-payment" data-id="${esc(doc.id)}">${icon('dollar', 15)}</button>` : ''}
+                              ${doc.type === 'invoice' && st !== 'void' ? `<button type="button" class="bc-icon-btn" title="Issue Credit Note" data-action="create-cn" data-id="${esc(doc.id)}">${icon('file', 14)}</button>` : ''}
+                              ${!nonBal && st !== 'paid' ? `<button type="button" class="bc-icon-btn" title="Copy View & Pay Link" data-action="copy-pay-link" data-id="${esc(doc.id)}">${icon('link', 14)}</button>` : ''}
+                              ${doc.type === 'invoice' && st !== 'void' ? `<button type="button" class="bc-icon-btn" title="Mark Void" data-action="void-doc" data-id="${esc(doc.id)}">${icon('ban', 14)}</button>` : ''}
                               <button type="button" class="bc-icon-btn" title="Send Reminder / Share" data-action="remind-doc" data-id="${esc(doc.id)}">${icon('message', 15)}</button>
                               <button type="button" class="bc-icon-btn" title="Duplicate" data-action="duplicate-doc" data-id="${esc(doc.id)}">${icon('copy', 15)}</button>
                               <button type="button" class="bc-icon-btn bc-danger-icon" title="Delete" data-action="delete-doc" data-id="${esc(doc.id)}">${icon('trash', 15)}</button>
@@ -5389,7 +7666,11 @@ function renderDocumentsView(state) {
               </div>`
             : `<div class="bc-empty">
                 <p>No documents match this filter yet.</p>
-                <a href="#/builder?type=invoice" class="bc-btn bc-btn-primary">Make Invoice</a>
+                <div class="bc-inline-group" style="justify-content:center;flex-wrap:wrap;">
+                  <a href="#/builder?type=invoice" class="bc-btn bc-btn-primary">New Tax Invoice</a>
+                  <a href="#/builder?type=credit_note" class="bc-btn bc-btn-secondary">Credit Note</a>
+                  <a href="#/builder?type=challan" class="bc-btn bc-btn-secondary">Delivery Challan</a>
+                </div>
               </div>`
         }
       </div>
@@ -5415,20 +7696,34 @@ function openRecordPaymentModal(docId, ctx) {
           <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
         </div>
         <form class="bc-modal-body bc-form-stack" id="pay-form">
-          <div class="bc-field-row">
-            <label class="bc-field"><span>Amount (${esc(doc.currency)})</span><input type="number" step="0.01" min="0.01" name="amount" class="bc-input" value="${totals.balanceDue.toFixed(2)}" required /></label>
-            <label class="bc-field"><span>Payment Date</span><input type="date" name="date" class="bc-input" value="${todayIso()}" required /></label>
-          </div>
-          <label class="bc-field"><span>Method</span>
-            <select name="method" class="bc-input">
-              <option>UPI</option>
-              <option>Bank Transfer (NEFT/IMPS/RTGS)</option>
-              <option>Card / Razorpay</option>
-              <option>PayPal / Wise</option>
-              <option>Cash / Cheque</option>
+          <label class="bc-field"><span>TDS % Preset (on Taxable ${esc(formatMoney(totals.taxableAmount, doc.currency))})</span>
+            <select name="tdsPct" id="pay-tds-pct" class="bc-input">
+              <option value="0">0% — Full cash/bank payment (no TDS)</option>
+              <option value="1">1% — Contractor Ind./HUF (194C)</option>
+              <option value="2">2% — Contractor Co. / Tech (194C / 194J)</option>
+              <option value="5">5% — Commission / Rent (194H / 194IB)</option>
+              <option value="10">10% — Professional Services (194J)</option>
             </select>
           </label>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Net Cash Received (${esc(doc.currency)})</span><input type="number" step="0.01" min="0" name="amount" id="pay-cash-amt" class="bc-input" value="${totals.balanceDue.toFixed(2)}" required /></label>
+            <label class="bc-field"><span>TDS Deducted (${esc(doc.currency)})</span><input type="number" step="0.01" min="0" name="tdsAmount" id="pay-tds-amt" class="bc-input" value="0" /></label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Payment Date</span><input type="date" name="date" class="bc-input" value="${todayIso()}" required /></label>
+            <label class="bc-field"><span>Method</span>
+              <select name="method" class="bc-input">
+                <option>UPI</option>
+                <option>Bank Transfer (NEFT/IMPS/RTGS)</option>
+                <option>Card / Razorpay</option>
+                <option>PayPal / Wise</option>
+                <option>Cash</option>
+                <option>Cheque</option>
+              </select>
+            </label>
+          </div>
           <label class="bc-field"><span>UTR / Reference Note</span><input type="text" name="note" class="bc-input" placeholder="e.g. UTR #631920..." /></label>
+          <p class="bc-text-xs bc-text-muted" id="pay-split-hint" style="margin:0;">Total settled against invoice: <strong>${esc(formatMoney(totals.balanceDue, doc.currency))}</strong></p>
           <div class="bc-modal-foot">
             <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
             <button type="submit" class="bc-btn bc-btn-primary">Save Payment</button>
@@ -5443,21 +7738,40 @@ function openRecordPaymentModal(docId, ctx) {
     }),
   );
 
+  const cashInput = host.querySelector('#pay-cash-amt');
+  const tdsInput = host.querySelector('#pay-tds-amt');
+  const hint = host.querySelector('#pay-split-hint');
+  const updateHint = () => {
+    const net = round2((Number(cashInput.value) || 0) + (Number(tdsInput.value) || 0));
+    if (hint) hint.innerHTML = `Total settled against invoice: <strong>${esc(formatMoney(net, doc.currency))}</strong>`;
+  };
+  cashInput?.addEventListener('input', updateHint);
+  tdsInput?.addEventListener('input', updateHint);
+  host.querySelector('#pay-tds-pct')?.addEventListener('change', (e) => {
+    const pct = Number(e.target.value) || 0;
+    const tds = round2(totals.taxableAmount * (pct / 100));
+    tdsInput.value = tds.toFixed(2);
+    cashInput.value = Math.max(0, round2(totals.balanceDue - tds)).toFixed(2);
+    updateHint();
+  });
+
   host.querySelector('#pay-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
-    const amount = Number(f.amount.value);
-    if (!Number.isFinite(amount) || amount <= 0) return;
+    const amount = Number(f.amount.value) || 0;
+    const tdsAmount = Number(f.tdsAmount.value) || 0;
+    if (!Number.isFinite(amount) || (amount <= 0 && tdsAmount <= 0)) return;
     ctx.updateState((s) => {
       const target = s.documents.find((d) => d.id === docId);
       if (!target) return;
       target.payments = target.payments || [];
-      target.payments.push({ id: uid('pay'), date: f.date.value || todayIso(), amount, method: f.method.value, note: f.note.value.trim() });
+      target.payments.push({ id: uid('pay'), date: f.date.value || todayIso(), amount, tdsAmount, method: f.method.value, note: f.note.value.trim() });
       const nt = computeDocumentTotals(target);
       target.status = nt.balanceDue <= 0.005 ? 'paid' : 'partial';
+      logAudit('Recorded Payment', `${target.number}: ${formatMoney(amount, target.currency)}${tdsAmount > 0 ? ' + TDS ' + formatMoney(tdsAmount, target.currency) : ''}`);
     });
     host.innerHTML = '';
-    ctx.toast(`Payment of ${formatMoney(amount, doc.currency)} recorded.`, 'success');
+    ctx.toast(`Payment of ${formatMoney(amount, doc.currency)}${tdsAmount > 0 ? ` (+ TDS ${formatMoney(tdsAmount, doc.currency)})` : ''} recorded.`, 'success');
   });
 }
 
@@ -5485,12 +7799,36 @@ function bindDocumentsEvents(root, ctx) {
     ctx.toast('Exported documents CSV.', 'success');
   });
 
-  root.querySelectorAll('[data-action="convert-quote"]').forEach((btn) => {
+  root.querySelectorAll('[data-action="convert-doc"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const newId = convertQuoteToInvoice(btn.dataset.id);
+      const newId = convertDocToInvoice(btn.dataset.id);
       if (newId) {
-        ctx.toast('Quote converted to invoice!', 'success');
+        ctx.toast('Converted to Tax Invoice!', 'success');
         window.location.hash = `#/builder?id=${encodeURIComponent(newId)}`;
+      }
+    });
+  });
+
+  root.querySelectorAll('[data-action="create-cn"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cnId = createCreditNoteFromInvoice(btn.dataset.id);
+      if (cnId) {
+        ctx.toast('Credit Note created against invoice!', 'success');
+        window.location.hash = `#/builder?id=${encodeURIComponent(cnId)}`;
+      }
+    });
+  });
+
+  root.querySelectorAll('[data-action="copy-pay-link"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const doc = getDocumentById(btn.dataset.id);
+      if (!doc) return;
+      const url = buildStatelessPayUrl(doc, getClientById(doc.clientId), ctx.getState().business);
+      try {
+        await navigator.clipboard.writeText(url);
+        ctx.toast('View & Pay link copied!', 'success');
+      } catch {
+        ctx.toast('Could not copy automatically.', 'warning');
       }
     });
   });
@@ -5506,7 +7844,10 @@ function bindDocumentsEvents(root, ctx) {
       ctx.confirm(`Mark ${doc.number} as VOID?`, 'It stays in your records for audit history but is excluded from revenue & GST reports.', () => {
         ctx.updateState((s) => {
           const target = s.documents.find((d) => d.id === doc.id);
-          if (target) target.status = 'void';
+          if (target) {
+            target.status = 'void';
+            logAudit('Voided Document', target.number);
+          }
         });
         ctx.toast(`${doc.number} marked void.`, 'info');
       });
@@ -5533,6 +7874,7 @@ function bindDocumentsEvents(root, ctx) {
         delete copy.convertedFrom;
         s.documents.unshift(copy);
         bumpSequence(orig.type);
+        logAudit('Duplicated Document', `${orig.number} → ${copy.number}`);
       });
       ctx.toast('Document duplicated as draft.', 'success');
       window.location.hash = `#/builder?id=${encodeURIComponent(newId)}`;
@@ -5546,6 +7888,7 @@ function bindDocumentsEvents(root, ctx) {
       ctx.confirm(`Delete ${doc.number}?`, 'This cannot be undone.', () => {
         ctx.updateState((s) => {
           s.documents = s.documents.filter((d) => d.id !== doc.id);
+          logAudit('Deleted Document', doc.number);
         });
         ctx.toast(`${doc.number} deleted.`, 'info');
       });
@@ -5561,76 +7904,125 @@ Object.defineProperty(__exp, "bindDocumentsEvents", { get: () => bindDocumentsEv
   __mods["src/views/expenses.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
 const { exportExpensesCsv } = __req("src/lib/exports.js");
-const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, todayIso, uid } = __req("src/lib/format.js");
+const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, round2, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
+const { logAudit } = __req("src/lib/store.js");
+let searchQuery = '';
+let catFilter = 'all';
+
 function renderExpensesView(state) {
   const defaultCur = state.business.defaultCurrency || 'INR';
   const primaryExpenses = state.expenses.filter((e) => (e.currency || defaultCur) === defaultCur);
-  const totalExp = primaryExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-  const totalRev = state.documents
-    .filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || defaultCur) === defaultCur)
-    .reduce((s, d) => s + computeDocumentTotals(d).amountPaid, 0);
-  const profit = totalRev - totalExp;
+  const totalExp = round2(primaryExpenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+  const totalPur = round2((state.purchases || []).filter((p) => (p.currency || defaultCur) === defaultCur).reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+  const cashRev = round2(
+    state.documents
+      .filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || defaultCur) === defaultCur)
+      .reduce((s, d) => s + computeDocumentTotals(d).netCashPaid, 0),
+  );
+  const profit = round2(cashRev - totalExp - totalPur);
 
   const byCategory = {};
   for (const e of primaryExpenses) {
-    byCategory[e.category] = (byCategory[e.category] || 0) + Number(e.amount || 0);
+    byCategory[e.category] = round2((byCategory[e.category] || 0) + Number(e.amount || 0));
   }
   const catEntries = Object.entries(byCategory).sort((a, b) => b[1] - a[1]);
+
+  const filtered = [...state.expenses]
+    .filter((e) => {
+      if (catFilter !== 'all' && e.category !== catFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const hay = `${e.vendor || ''} ${e.category || ''} ${e.note || ''} ${e.method || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
   return `
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
           <h1 class="bc-page-title">Expenses & Profit</h1>
-          <p class="bc-page-sub">Track tax-deductible costs alongside collected revenue in ${esc(defaultCur)}.</p>
+          <p class="bc-page-sub">Track operating expenses separately from <a href="#/suppliers" class="bc-row-link">Supplier Purchases</a> (raw stock / ITC bills).</p>
         </div>
         <div class="bc-head-actions">
+          <a href="#/suppliers" class="bc-btn bc-btn-secondary">${icon('truck', 15)} Supplier Purchases</a>
           <button type="button" class="bc-btn bc-btn-secondary" data-action="export-exp-csv">${icon('download', 15)} Export CSV</button>
           <button type="button" class="bc-btn bc-btn-primary" data-action="add-expense">${icon('plus', 15)} Log Expense</button>
         </div>
       </div>
 
-      <div class="bc-kpi-grid bc-kpi-3">
+      <div class="bc-kpi-grid">
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">Collected Revenue (${esc(defaultCur)})</div>
-          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalRev, defaultCur))}</div>
+          <div class="bc-kpi-label">Net Cash Collected</div>
+          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(cashRev, defaultCur))}</div>
+          <div class="bc-kpi-meta">Excludes TDS withheld</div>
         </div>
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">Total Expenses (${esc(defaultCur)})</div>
+          <div class="bc-kpi-label">Operating Expenses</div>
           <div class="bc-kpi-val">${esc(formatMoney(totalExp, defaultCur))}</div>
+          <div class="bc-kpi-meta">${primaryExpenses.length} expense entry(ies)</div>
         </div>
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">Estimated Net Profit</div>
+          <div class="bc-kpi-label">Supplier Purchases</div>
+          <div class="bc-kpi-val">${esc(formatMoney(totalPur, defaultCur))}</div>
+          <div class="bc-kpi-meta"><a href="#/suppliers">Tracked separately →</a></div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Cash Net Profit</div>
           <div class="bc-kpi-val ${profit < 0 ? 'bc-kpi-danger' : 'bc-kpi-pos'}">${esc(formatMoney(profit, defaultCur))}</div>
+          <div class="bc-kpi-meta">Cash − Expenses − Purchases</div>
         </div>
       </div>
 
       <div class="bc-dash-grid">
         <div class="bc-card">
-          <h3>Expense Ledger</h3>
+          <div class="bc-toolbar">
+            <h3 style="margin:0;">Expense Ledger (${filtered.length})</h3>
+            <div class="bc-inline-group" style="flex-wrap:wrap;">
+              <select id="exp-cat-filter" class="bc-input bc-input-sm">
+                <option value="all">All Categories</option>
+                ${APP_CONFIG.expenseCategories.map((c) => `<option value="${esc(c)}" ${catFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+              </select>
+              <div class="bc-search-box">
+                ${icon('search', 14)}
+                <input type="search" id="exp-search" placeholder="Search vendor/note..." value="${esc(searchQuery)}" />
+              </div>
+            </div>
+          </div>
           ${
-            state.expenses.length
+            filtered.length
               ? `<div class="bc-table-wrap">
                   <table class="bc-table">
-                    <thead><tr><th>Date</th><th>Vendor</th><th>Category</th><th class="bc-num">Amount</th><th class="bc-right"></th></tr></thead>
+                    <thead><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Method</th><th class="bc-num">Tax</th><th class="bc-num">Amount</th><th class="bc-right">Actions</th></tr></thead>
                     <tbody>
-                      ${[...state.expenses]
-                        .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+                      ${filtered
                         .map(
                           (e) => `<tr>
                             <td>${esc(formatDate(e.date))}</td>
-                            <td><strong>${esc(e.vendor || 'Expense')}</strong>${e.note ? `<div class="bc-text-xs bc-text-muted">${esc(e.note)}</div>` : ''}</td>
+                            <td>
+                              <strong>${esc(e.vendor || 'Expense')}</strong>${e.recurring ? ' <span class="bc-badge bc-badge-sent">Recurring</span>' : ''}
+                              ${e.note ? `<div class="bc-text-xs bc-text-muted">${esc(e.note)}</div>` : ''}
+                            </td>
                             <td><span class="bc-type-tag">${esc(e.category)}</span></td>
+                            <td class="bc-text-xs">${esc(e.method || '—')}</td>
+                            <td class="bc-num bc-text-xs">${Number(e.taxAmount || 0) > 0 ? esc(formatMoney(e.taxAmount, e.currency || defaultCur)) : '—'}</td>
                             <td class="bc-num"><strong>${esc(formatMoney(e.amount, e.currency || defaultCur))}</strong></td>
-                            <td class="bc-right"><button type="button" class="bc-icon-btn bc-danger-icon" data-action="delete-expense" data-id="${esc(e.id)}" title="Delete">${icon('trash', 14)}</button></td>
+                            <td class="bc-right">
+                              <div class="bc-row-actions">
+                                <button type="button" class="bc-icon-btn" data-action="edit-expense" data-id="${esc(e.id)}" title="Edit">${icon('edit', 14)}</button>
+                                <button type="button" class="bc-icon-btn bc-danger-icon" data-action="delete-expense" data-id="${esc(e.id)}" title="Delete">${icon('trash', 14)}</button>
+                              </div>
+                            </td>
                           </tr>`,
                         )
                         .join('')}
                     </tbody>
                   </table>
                 </div>`
-              : `<div class="bc-empty"><p>No expenses logged yet.</p></div>`
+              : `<div class="bc-empty"><p>No expenses match this filter yet.</p></div>`
           }
         </div>
 
@@ -5657,72 +8049,108 @@ function renderExpensesView(state) {
   `;
 }
 
+function openExpenseModal(expId, ctx) {
+  const s = ctx.getState();
+  const existing = expId ? s.expenses.find((e) => e.id === expId) : null;
+  const host = document.getElementById('modal-host');
+  const defaultCur = existing?.currency || s.business.defaultCurrency || 'INR';
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal" role="dialog" aria-modal="true" aria-label="${existing ? 'Edit Expense' : 'Log Expense'}">
+        <div class="bc-modal-head">
+          <h2 class="bc-modal-title">${existing ? 'Edit Expense' : 'Log Business Expense'}</h2>
+          <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+        </div>
+        <form class="bc-modal-body bc-form-stack" id="exp-form">
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Vendor / Item *</span><input type="text" name="vendor" class="bc-input" required value="${esc(existing?.vendor || '')}" placeholder="e.g. Jio Fiber, Figma, Domain" /></label>
+            <label class="bc-field"><span>Date</span><input type="date" name="date" class="bc-input" value="${esc(existing?.date || todayIso())}" required /></label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Category</span>
+              <select name="category" class="bc-input">${APP_CONFIG.expenseCategories.map((c) => `<option ${existing?.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+            </label>
+            <label class="bc-field"><span>Payment Method</span>
+              <select name="method" class="bc-input">
+                ${['UPI', 'Bank Transfer', 'Card', 'Cash', 'Cheque'].map((m) => `<option ${existing?.method === m ? 'selected' : ''}>${m}</option>`).join('')}
+              </select>
+            </label>
+            <label class="bc-field"><span>Currency</span>
+              <select name="currency" class="bc-input">${Object.values(APP_CONFIG.currencies).map((c) => `<option value="${c.code}" ${defaultCur === c.code ? 'selected' : ''}>${c.code}</option>`).join('')}</select>
+            </label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Total Amount *</span><input type="number" step="0.01" min="0.01" name="amount" class="bc-input" value="${esc(existing?.amount ?? '')}" required /></label>
+            <label class="bc-field"><span>GST / Tax Portion</span><input type="number" step="0.01" min="0" name="taxAmount" class="bc-input" value="${esc(existing?.taxAmount ?? 0)}" /></label>
+          </div>
+          <label class="bc-field"><span>Note / Bill Ref</span><input type="text" name="note" class="bc-input" value="${esc(existing?.note || '')}" placeholder="Optional memo" /></label>
+          <label class="bc-check"><input type="checkbox" name="recurring" ${existing?.recurring ? 'checked' : ''} /><span>Mark as recurring monthly expense</span></label>
+          <div class="bc-modal-foot">
+            <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
+            <button type="submit" class="bc-btn bc-btn-primary">${existing ? 'Save Changes' : 'Save Expense'}</button>
+          </div>
+        </form>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelector('#exp-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const item = {
+      id: existing?.id || uid('exp'),
+      date: f.date.value || todayIso(),
+      vendor: f.vendor.value.trim(),
+      category: f.category.value,
+      method: f.method.value,
+      currency: f.currency.value,
+      amount: Number(f.amount.value) || 0,
+      taxAmount: Number(f.taxAmount.value) || 0,
+      note: f.note.value.trim(),
+      recurring: f.recurring.checked,
+    };
+    ctx.updateState((st) => {
+      const idx = st.expenses.findIndex((x) => x.id === item.id);
+      if (idx >= 0) st.expenses[idx] = item;
+      else st.expenses.unshift(item);
+      logAudit(existing ? 'Updated Expense' : 'Logged Expense', `${item.vendor}: ${formatMoney(item.amount, item.currency)}`);
+    });
+    host.innerHTML = '';
+    ctx.toast(existing ? 'Expense updated.' : 'Expense logged.', 'success');
+  });
+}
+
 function bindExpensesEvents(root, ctx) {
+  root.querySelector('#exp-cat-filter')?.addEventListener('change', (e) => {
+    catFilter = e.target.value;
+    ctx.rerender();
+  });
+  const search = root.querySelector('#exp-search');
+  search?.addEventListener('input', () => {
+    searchQuery = search.value;
+    ctx.rerender();
+    const next = document.getElementById('exp-search');
+    if (next) {
+      next.focus();
+      next.setSelectionRange(searchQuery.length, searchQuery.length);
+    }
+  });
   root.querySelector('[data-action="export-exp-csv"]')?.addEventListener('click', () => {
     exportExpensesCsv(ctx.getState().expenses);
     ctx.toast('Exported expenses CSV.', 'success');
   });
-
-  root.querySelector('[data-action="add-expense"]')?.addEventListener('click', () => {
-    const host = document.getElementById('modal-host');
-    const defaultCur = ctx.getState().business.defaultCurrency || 'INR';
-    host.innerHTML = `
-      <div class="bc-modal-backdrop" data-modal-close>
-        <div class="bc-modal" role="dialog" aria-modal="true" aria-label="Log Expense">
-          <div class="bc-modal-head">
-            <h2 class="bc-modal-title">Log Business Expense</h2>
-            <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
-          </div>
-          <form class="bc-modal-body bc-form-stack" id="exp-form">
-            <div class="bc-field-row">
-              <label class="bc-field"><span>Vendor / Item *</span><input type="text" name="vendor" class="bc-input" required placeholder="e.g. Jio Fiber, Figma, Domain" /></label>
-              <label class="bc-field"><span>Date</span><input type="date" name="date" class="bc-input" value="${todayIso()}" required /></label>
-            </div>
-            <div class="bc-field-row">
-              <label class="bc-field"><span>Category</span>
-                <select name="category" class="bc-input">${APP_CONFIG.expenseCategories.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
-              </label>
-              <label class="bc-field"><span>Currency</span>
-                <select name="currency" class="bc-input">${Object.values(APP_CONFIG.currencies).map((c) => `<option value="${c.code}" ${defaultCur === c.code ? 'selected' : ''}>${c.code}</option>`).join('')}</select>
-              </label>
-            </div>
-            <label class="bc-field"><span>Amount *</span><input type="number" step="0.01" min="0.01" name="amount" class="bc-input" required /></label>
-            <label class="bc-field"><span>Note / Bill Ref</span><input type="text" name="note" class="bc-input" placeholder="Optional memo" /></label>
-            <div class="bc-modal-foot">
-              <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
-              <button type="submit" class="bc-btn bc-btn-primary">Save Expense</button>
-            </div>
-          </form>
-        </div>
-      </div>`;
-    host.querySelectorAll('[data-modal-close]').forEach((el) =>
-      el.addEventListener('click', (e) => {
-        if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
-      }),
-    );
-    host.querySelector('#exp-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const f = e.target;
-      ctx.updateState((s) => {
-        s.expenses.unshift({
-          id: uid('exp'),
-          date: f.date.value || todayIso(),
-          vendor: f.vendor.value.trim(),
-          category: f.category.value,
-          currency: f.currency.value,
-          amount: Number(f.amount.value) || 0,
-          note: f.note.value.trim(),
-        });
-      });
-      host.innerHTML = '';
-      ctx.toast('Expense logged.', 'success');
-    });
-  });
-
+  root.querySelector('[data-action="add-expense"]')?.addEventListener('click', () => openExpenseModal(null, ctx));
+  root.querySelectorAll('[data-action="edit-expense"]').forEach((btn) =>
+    btn.addEventListener('click', () => openExpenseModal(btn.dataset.id, ctx)),
+  );
   root.querySelectorAll('[data-action="delete-expense"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ctx.updateState((s) => {
         s.expenses = s.expenses.filter((e) => e.id !== btn.dataset.id);
+        logAudit('Deleted Expense', btn.dataset.id);
       });
       ctx.toast('Expense removed.', 'info');
     });
@@ -5734,12 +8162,20 @@ Object.defineProperty(__exp, "bindExpensesEvents", { get: () => bindExpensesEven
 
   };
   __mods["src/views/gst_report.js"] = function(__exp, __req) {
-const { exportGstReportCsv } = __req("src/lib/exports.js");
-const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, getIndianFY, getIndianQuarter, monthKey, todayIso } = __req("src/lib/format.js");
+const { computeGstr3bSummary, exportGstReportCsv, exportGstr1Json } = __req("src/lib/exports.js");
+const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, getIndianFY, getIndianQuarter, monthKey, round2, todayIso } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { formatPlaceOfSupply } = __req("src/lib/india.js");
 const { getClientById } = __req("src/lib/store.js");
 let periodFilter = 'all'; // 'all' | 'month' | 'quarter' | 'fy'
+let activeTab = 'register'; // 'register' | 'gstr3b' | 'hsn' | 'notes'
+
+function matchPeriod(isoDate, curMonth, curQ, curFy) {
+  if (periodFilter === 'month') return monthKey(isoDate) === curMonth;
+  if (periodFilter === 'quarter') return getIndianFY(isoDate) === curFy && getIndianQuarter(isoDate) === curQ;
+  if (periodFilter === 'fy') return getIndianFY(isoDate) === curFy;
+  return true;
+}
 
 function renderGstReportView(state) {
   const curMonth = monthKey(todayIso());
@@ -5750,10 +8186,13 @@ function renderGstReportView(state) {
   const validInvoices = state.documents.filter((d) => {
     if (d.type !== 'invoice' || getEffectiveStatus(d) === 'void') return false;
     if ((d.currency || 'INR') !== primaryCur) return false;
-    if (periodFilter === 'month') return monthKey(d.issueDate) === curMonth;
-    if (periodFilter === 'quarter') return getIndianFY(d.issueDate) === curFy && getIndianQuarter(d.issueDate) === curQ;
-    if (periodFilter === 'fy') return getIndianFY(d.issueDate) === curFy;
-    return true;
+    return matchPeriod(d.issueDate, curMonth, curQ, curFy);
+  });
+
+  const notesDocs = state.documents.filter((d) => {
+    if (!['credit_note', 'debit_note'].includes(d.type) || getEffectiveStatus(d) === 'void') return false;
+    if ((d.currency || 'INR') !== primaryCur) return false;
+    return matchPeriod(d.issueDate, curMonth, curQ, curFy);
   });
 
   let taxableSum = 0;
@@ -5763,10 +8202,12 @@ function renderGstReportView(state) {
   let totalTaxSum = 0;
   let grossSum = 0;
   let b2bCount = 0;
+  let rcmCount = 0;
+  const hsnMap = new Map();
 
   const rows = validInvoices.map((doc) => {
     const t = computeDocumentTotals(doc);
-    const c = getClientById(doc.clientId);
+    const c = getClientById(doc.clientId) || doc.clientSnapshot;
     taxableSum += t.taxableAmount;
     cgstSum += t.cgst;
     sgstSum += t.sgst;
@@ -5774,8 +8215,27 @@ function renderGstReportView(state) {
     totalTaxSum += t.taxTotal;
     grossSum += t.total;
     if (c?.taxId) b2bCount++;
+    if (t.rcm) rcmCount++;
+
+    for (const it of t.items) {
+      const code = String(it.hsn || '9983').trim();
+      const rt = Number(it.effectiveTaxRate || 0);
+      const key = `${code}|${rt}`;
+      const prev = hsnMap.get(key) || { hsn: code, rate: rt, qty: 0, taxable: 0, tax: 0 };
+      prev.qty = round2(prev.qty + Number(it.qty || 0));
+      prev.taxable = round2(prev.taxable + Number(it.lineTaxable ?? it.net ?? 0));
+      prev.tax = round2(prev.tax + Number(it.itemTaxAmt || 0));
+      hsnMap.set(key, prev);
+    }
     return { doc, t, c };
   });
+
+  const hsnRows = [...hsnMap.values()].sort((a, b) => b.taxable - a.taxable);
+  const periodDocs = [...validInvoices, ...notesDocs];
+  const periodPurchases = (state.purchases || []).filter((p) => (p.currency || primaryCur) === primaryCur && matchPeriod(p.date, curMonth, curQ, curFy));
+  const purchaseTaxable = round2(periodPurchases.reduce((s, p) => s + Number(p.taxableAmount || 0), 0));
+  const rcmTaxSum = round2(validInvoices.reduce((s, d) => { const t = computeDocumentTotals(d); return s + (t.rcm ? t.taxTotal : 0); }, 0));
+  const gstr3b = computeGstr3bSummary(periodDocs, periodPurchases, primaryCur);
 
   const periodLabels = {
     all: 'All Time',
@@ -5788,30 +8248,44 @@ function renderGstReportView(state) {
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
-          <h1 class="bc-page-title">GST / Tax Report</h1>
-          <p class="bc-page-sub">GSTR-1-style sales register for ${esc(periodLabels[periodFilter])} (${esc(primaryCur)} invoices, excluding void & drafts check before filing).</p>
+          <h1 class="bc-page-title">GST & Taxation Center</h1>
+          <p class="bc-page-sub">GSTR-1 CSV/JSON export & GSTR-3B preparation summary for ${esc(periodLabels[periodFilter])} (${esc(primaryCur)}). Verify with your CA before filing on gst.gov.in.</p>
         </div>
         <div class="bc-head-actions">
-          <button type="button" class="bc-btn bc-btn-primary" data-action="export-gst-csv">${icon('download', 15)} Export GST Register CSV</button>
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="export-gstr1-json">${icon('database', 15)} Export GSTR-1 JSON</button>
+          <button type="button" class="bc-btn bc-btn-primary" data-action="export-gst-csv">${icon('download', 15)} Export GST CSV</button>
         </div>
       </div>
 
-      <div class="bc-filter-pills">
-        ${[
-          ['all', 'All Time'],
-          ['month', 'This Month'],
-          ['quarter', `${curQ}`],
-          ['fy', `${curFy}`],
-        ]
-          .map(([k, lbl]) => `<button type="button" class="bc-pill ${periodFilter === k ? 'active' : ''}" data-gst-period="${k}">${esc(lbl)}</button>`)
-          .join('')}
+      <div class="bc-banner-info">
+        ${icon('shield', 16)}
+        <span><strong>Preparation Report Only:</strong> BillCraft does not submit returns directly to the GST Portal. Upload the exported JSON/CSV to the official GST Offline Tool or review with your CA before filing.</span>
+      </div>
+
+      <div class="bc-toolbar" style="margin-bottom:12px;">
+        <div class="bc-filter-pills">
+          ${[
+            ['all', 'All Time'],
+            ['month', 'This Month'],
+            ['quarter', `${curQ}`],
+            ['fy', `${curFy}`],
+          ]
+            .map(([k, lbl]) => `<button type="button" class="bc-pill ${periodFilter === k ? 'active' : ''}" data-gst-period="${k}">${esc(lbl)}</button>`)
+            .join('')}
+        </div>
+        <div class="bc-tabs-row" style="margin:0;">
+          <button type="button" class="bc-tab-btn ${activeTab === 'register' ? 'active' : ''}" data-gst-tab="register">Sales Register (${rows.length})</button>
+          <button type="button" class="bc-tab-btn ${activeTab === 'gstr3b' ? 'active' : ''}" data-gst-tab="gstr3b">GSTR-3B Prep</button>
+          <button type="button" class="bc-tab-btn ${activeTab === 'hsn' ? 'active' : ''}" data-gst-tab="hsn">HSN/SAC (${hsnRows.length})</button>
+          <button type="button" class="bc-tab-btn ${activeTab === 'notes' ? 'active' : ''}" data-gst-tab="notes">CN/DN (${notesDocs.length})</button>
+        </div>
       </div>
 
       <div class="bc-kpi-grid">
         <div class="bc-kpi-card">
           <div class="bc-kpi-label">Taxable Value</div>
           <div class="bc-kpi-val">${esc(formatMoney(taxableSum, primaryCur))}</div>
-          <div class="bc-kpi-meta">${rows.length} invoice(s) · ${b2bCount} B2B with GSTIN</div>
+          <div class="bc-kpi-meta">${rows.length} invoice(s) · ${b2bCount} B2B · ${rcmCount} RCM</div>
         </div>
         <div class="bc-kpi-card">
           <div class="bc-kpi-label">CGST Collected</div>
@@ -5824,58 +8298,161 @@ function renderGstReportView(state) {
           <div class="bc-kpi-meta">Intra-state state share</div>
         </div>
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">IGST / Total GST</div>
+          <div class="bc-kpi-label">IGST / Total Output GST</div>
           <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalTaxSum, primaryCur))}</div>
           <div class="bc-kpi-meta">IGST: ${esc(formatMoney(igstSum, primaryCur))} · Gross: ${esc(formatMoney(grossSum, primaryCur))}</div>
         </div>
       </div>
 
-      <div class="bc-card">
-        <div class="bc-card-head">
-          <h3>Tax Invoice Register (${rows.length})</h3>
-          <span class="bc-text-xs bc-text-muted">Verify figures with your CA before filing GSTR-1 / GSTR-3B.</span>
-        </div>
-        ${
-          rows.length
-            ? `<div class="bc-table-wrap">
+      ${
+        activeTab === 'gstr3b'
+          ? `<div class="bc-card">
+              <div class="bc-card-head">
+                <h3>GSTR-3B Preparation Summary (${esc(periodLabels[periodFilter])})</h3>
+                <span class="bc-text-xs bc-text-muted">Outward supplies minus Credit Notes plus Debit Notes, offset by Purchase Input GST (ITC).</span>
+              </div>
+              <div class="bc-table-wrap">
                 <table class="bc-table">
-                  <thead>
-                    <tr>
-                      <th>Invoice #</th>
-                      <th>Date</th>
-                      <th>Receiver</th>
-                      <th>GSTIN</th>
-                      <th>Place of Supply</th>
-                      <th class="bc-num">Taxable</th>
-                      <th class="bc-num">CGST</th>
-                      <th class="bc-num">SGST</th>
-                      <th class="bc-num">IGST</th>
-                      <th class="bc-num">Total</th>
-                    </tr>
-                  </thead>
+                  <thead><tr><th>Table / Section</th><th class="bc-num">Taxable Value</th><th class="bc-num">CGST</th><th class="bc-num">SGST</th><th class="bc-num">IGST</th><th class="bc-num">Total Tax</th></tr></thead>
                   <tbody>
-                    ${rows
-                      .map(
-                        ({ doc, t, c }) => `<tr>
-                          <td><a href="#/builder?id=${encodeURIComponent(doc.id)}" class="bc-row-link">${esc(doc.number)}</a></td>
-                          <td>${esc(formatDate(doc.issueDate))}</td>
-                          <td>${esc(c?.name || '—')}</td>
-                          <td><span class="bc-text-xs">${esc(c?.taxId || 'B2C')}</span></td>
-                          <td><span class="bc-text-xs">${esc(formatPlaceOfSupply(doc.placeOfSupply || c?.stateCode || c?.state || '—'))}</span></td>
-                          <td class="bc-num">${esc(formatMoney(t.taxableAmount, primaryCur))}</td>
-                          <td class="bc-num">${esc(formatMoney(t.cgst, primaryCur))}</td>
-                          <td class="bc-num">${esc(formatMoney(t.sgst, primaryCur))}</td>
-                          <td class="bc-num">${esc(formatMoney(t.igst, primaryCur))}</td>
-                          <td class="bc-num"><strong>${esc(formatMoney(t.total, primaryCur))}</strong></td>
-                        </tr>`,
-                      )
-                      .join('')}
+                    <tr>
+                      <td><strong>3.1(a) Outward Taxable Supplies</strong><div class="bc-text-xs bc-text-muted">Net of CN/DN adjustments</div></td>
+                      <td class="bc-num">${esc(formatMoney(gstr3b.taxableOut, primaryCur))}</td>
+                      <td class="bc-num">${esc(formatMoney(gstr3b.cgstOut, primaryCur))}</td>
+                      <td class="bc-num">${esc(formatMoney(gstr3b.sgstOut, primaryCur))}</td>
+                      <td class="bc-num">${esc(formatMoney(gstr3b.igstOut, primaryCur))}</td>
+                      <td class="bc-num"><strong>${esc(formatMoney(gstr3b.totalOutTax, primaryCur))}</strong></td>
+                    </tr>
+                    <tr>
+                      <td><strong>3.1(c) Nil-Rated / Exempt Supplies</strong></td>
+                      <td class="bc-num">${esc(formatMoney(gstr3b.exemptOut, primaryCur))}</td>
+                      <td class="bc-num">—</td><td class="bc-num">—</td><td class="bc-num">—</td><td class="bc-num">—</td>
+                    </tr>
+                    <tr>
+                      <td><strong>3.1(d) Supplies Under RCM (Ref)</strong></td>
+                      <td class="bc-num">${esc(formatMoney(gstr3b.rcmOut, primaryCur))}</td>
+                      <td class="bc-num">—</td><td class="bc-num">—</td><td class="bc-num">—</td>
+                      <td class="bc-num">${esc(formatMoney(rcmTaxSum, primaryCur))}</td>
+                    </tr>
+                    <tr>
+                      <td><strong>4(A) Eligible ITC (from Purchases)</strong><div class="bc-text-xs bc-text-muted">Log supplier bills in <a href="#/suppliers">Suppliers</a></div></td>
+                      <td class="bc-num">${esc(formatMoney(purchaseTaxable, primaryCur))}</td>
+                      <td class="bc-num">—</td><td class="bc-num">—</td><td class="bc-num">—</td>
+                      <td class="bc-num bc-kpi-pos">−${esc(formatMoney(gstr3b.itcTotal, primaryCur))}</td>
+                    </tr>
+                    <tr class="bc-row-total">
+                      <td><strong>Estimated Net GST Payable</strong></td>
+                      <td class="bc-num">—</td><td class="bc-num">—</td><td class="bc-num">—</td><td class="bc-num">—</td>
+                      <td class="bc-num"><strong>${esc(formatMoney(gstr3b.netPayable, primaryCur))}</strong></td>
+                    </tr>
                   </tbody>
                 </table>
+              </div>
+            </div>`
+          : activeTab === 'hsn'
+            ? `<div class="bc-card">
+                <h3>HSN / SAC Summary (${hsnRows.length})</h3>
+                ${
+                  hsnRows.length
+                    ? `<div class="bc-table-wrap">
+                        <table class="bc-table">
+                          <thead><tr><th>HSN / SAC</th><th class="bc-num">GST Rate</th><th class="bc-num">Qty</th><th class="bc-num">Taxable Value</th><th class="bc-num">Total Tax</th></tr></thead>
+                          <tbody>
+                            ${hsnRows
+                              .map(
+                                (h) => `<tr>
+                                  <td><strong>${esc(h.hsn)}</strong></td>
+                                  <td class="bc-num">${esc(h.rate)}%</td>
+                                  <td class="bc-num">${esc(h.qty)}</td>
+                                  <td class="bc-num">${esc(formatMoney(h.taxable, primaryCur))}</td>
+                                  <td class="bc-num"><strong>${esc(formatMoney(h.tax, primaryCur))}</strong></td>
+                                </tr>`,
+                              )
+                              .join('')}
+                          </tbody>
+                        </table>
+                      </div>`
+                    : `<div class="bc-empty"><p>No line items in this period.</p></div>`
+                }
               </div>`
-            : `<div class="bc-empty"><p>No ${esc(primaryCur)} invoices in this period yet.</p></div>`
-        }
-      </div>
+            : activeTab === 'notes'
+              ? `<div class="bc-card">
+                  <h3>Credit & Debit Note Register (${notesDocs.length})</h3>
+                  ${
+                    notesDocs.length
+                      ? `<div class="bc-table-wrap">
+                          <table class="bc-table">
+                            <thead><tr><th>Note #</th><th>Type</th><th>Orig. Invoice</th><th>Date</th><th>Party</th><th class="bc-num">Taxable</th><th class="bc-num">GST</th><th class="bc-num">Total</th></tr></thead>
+                            <tbody>
+                              ${notesDocs
+                                .map((d) => {
+                                  const t = computeDocumentTotals(d);
+                                  const c = getClientById(d.clientId) || d.clientSnapshot;
+                                  return `<tr>
+                                    <td><a href="#/builder?id=${encodeURIComponent(d.id)}" class="bc-row-link">${esc(d.number)}</a></td>
+                                    <td><span class="bc-badge ${d.type === 'credit_note' ? 'bc-badge-partial' : 'bc-badge-sent'}">${d.type === 'credit_note' ? 'Credit Note' : 'Debit Note'}</span></td>
+                                    <td class="bc-text-xs">${esc(d.originalInvoiceNumber || '—')}</td>
+                                    <td>${esc(formatDate(d.issueDate))}</td>
+                                    <td>${esc(c?.name || '—')}</td>
+                                    <td class="bc-num">${esc(formatMoney(t.taxableAmount, primaryCur))}</td>
+                                    <td class="bc-num">${esc(formatMoney(t.taxTotal, primaryCur))}</td>
+                                    <td class="bc-num"><strong>${esc(formatMoney(t.total, primaryCur))}</strong></td>
+                                  </tr>`;
+                                })
+                                .join('')}
+                            </tbody>
+                          </table>
+                        </div>`
+                      : `<div class="bc-empty"><p>No Credit Notes or Debit Notes in this period.</p></div>`
+                  }
+                </div>`
+              : `<div class="bc-card">
+                  <div class="bc-card-head">
+                    <h3>Tax Invoice Register (${rows.length})</h3>
+                    <span class="bc-text-xs bc-text-muted">Official GST Offline Tool JSON schema (b2b, b2cs, cdnr, hsn).</span>
+                  </div>
+                  ${
+                    rows.length
+                      ? `<div class="bc-table-wrap">
+                          <table class="bc-table">
+                            <thead>
+                              <tr>
+                                <th>Invoice #</th>
+                                <th>Date</th>
+                                <th>Receiver</th>
+                                <th>GSTIN</th>
+                                <th>Place of Supply</th>
+                                <th class="bc-num">Taxable</th>
+                                <th class="bc-num">CGST</th>
+                                <th class="bc-num">SGST</th>
+                                <th class="bc-num">IGST</th>
+                                <th class="bc-num">Total</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              ${rows
+                                .map(
+                                  ({ doc, t, c }) => `<tr>
+                                    <td><a href="#/builder?id=${encodeURIComponent(doc.id)}" class="bc-row-link">${esc(doc.number)}</a>${t.rcm ? ' <span class="bc-badge bc-badge-partial">RCM</span>' : ''}</td>
+                                    <td>${esc(formatDate(doc.issueDate))}</td>
+                                    <td>${esc(c?.name || '—')}</td>
+                                    <td><span class="bc-text-xs">${esc(c?.taxId || 'B2C')}</span></td>
+                                    <td><span class="bc-text-xs">${esc(formatPlaceOfSupply(doc.placeOfSupply || c?.stateCode || c?.state || '—'))}</span></td>
+                                    <td class="bc-num">${esc(formatMoney(t.taxableAmount, primaryCur))}</td>
+                                    <td class="bc-num">${esc(formatMoney(t.cgst, primaryCur))}</td>
+                                    <td class="bc-num">${esc(formatMoney(t.sgst, primaryCur))}</td>
+                                    <td class="bc-num">${esc(formatMoney(t.igst, primaryCur))}</td>
+                                    <td class="bc-num"><strong>${esc(formatMoney(t.total, primaryCur))}</strong></td>
+                                  </tr>`,
+                                )
+                                .join('')}
+                            </tbody>
+                          </table>
+                        </div>`
+                      : `<div class="bc-empty"><p>No ${esc(primaryCur)} invoices in this period yet.</p></div>`
+                  }
+                </div>`
+      }
     </div>
   `;
 }
@@ -5888,14 +8465,95 @@ function bindGstReportEvents(root, ctx) {
     });
   });
 
+  root.querySelectorAll('[data-gst-tab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.gstTab;
+      ctx.rerender();
+    });
+  });
+
   root.querySelector('[data-action="export-gst-csv"]')?.addEventListener('click', () => {
     exportGstReportCsv(ctx.getState().documents, periodFilter);
     ctx.toast('Exported GST register CSV.', 'success');
+  });
+
+  root.querySelector('[data-action="export-gstr1-json"]')?.addEventListener('click', () => {
+    const s = ctx.getState();
+    const curMonth = monthKey(todayIso());
+    const curQ = getIndianQuarter(todayIso());
+    const curFy = getIndianFY(todayIso());
+    const filteredDocs = s.documents.filter((d) => matchPeriod(d.issueDate, curMonth, curQ, curFy));
+    exportGstr1Json(filteredDocs, s.business, s.clients, periodFilter);
+    ctx.toast('Exported GSTR-1 JSON (b2b, b2cs, cdnr, hsn).', 'success');
   });
 }
 
 Object.defineProperty(__exp, "renderGstReportView", { get: () => renderGstReportView, enumerable: true });
 Object.defineProperty(__exp, "bindGstReportEvents", { get: () => bindGstReportEvents, enumerable: true });
+
+  };
+  __mods["src/views/help.js"] = function(__exp, __req) {
+const { APP_CONFIG } = __req("src/config/pricing.js");
+const { isEmailJsConfigured, isFirebaseConfigured } = __req("src/lib/auth.js");
+const { icon } = __req("src/lib/icons.js");
+function renderHelpView() {
+  return `
+    <div class="bc-page">
+      <div class="bc-page-head">
+        <div>
+          <h1 class="bc-page-title">Help, Guides & Architecture</h1>
+          <p class="bc-page-sub">Everything you need to run BillCraft smoothly — Indian GST rules, backups, integrations, and honest privacy disclosures.</p>
+        </div>
+        <div class="bc-head-actions">
+          <a href="#/setup" class="bc-btn bc-btn-secondary">${icon('wand', 15)} Setup Wizard</a>
+          <a href="#/settings" class="bc-btn bc-btn-primary">${icon('shield', 15)} Backup Data</a>
+        </div>
+      </div>
+
+      <div class="bc-dash-grid">
+        <div class="bc-card bc-form-stack">
+          <h3>${icon('tax', 17)} Indian GST, RCM & TDS Quick Guide</h3>
+          <ul class="bc-help-list">
+            <li><strong>CGST + SGST vs IGST:</strong> Automatically chosen from your business state code and the client's state / Place of Supply.</li>
+            <li><strong>Document Series:</strong> Separate Indian FY numbering series (<code>INV/26-27/001</code>, <code>PI/</code>, <code>QT/</code>, <code>CN/</code>, <code>DN/</code>, <code>DC/</code>) or Calendar Year format in Settings.</li>
+            <li><strong>Reverse Charge (RCM):</strong> Toggle RCM inside the invoice builder to display the mandatory notice and exclude GST from the payable total.</li>
+            <li><strong>TDS Receivable:</strong> Inside Record Payment, choose a preset (1%, 2%, 5%, 10%) or custom TDS amount. Reports separate <em>Net Cash Received</em> from <em>TDS Receivable</em> (Form 26AS).</li>
+            <li><strong>GSTR-1 JSON & GSTR-3B Prep:</strong> Export <code>b2b</code>, <code>b2cs</code>, <code>cdnr</code>, and <code>hsn</code> JSON for the GST Offline Tool. BillCraft prepares reports — it does <strong>not</strong> file directly with <code>gst.gov.in</code>.</li>
+          </ul>
+        </div>
+
+        <div class="bc-card bc-form-stack">
+          <h3>${icon('shield', 17)} Privacy, Backup & Restore (v2.0)</h3>
+          <ul class="bc-help-list">
+            <li><strong>Zero-Backend Storage:</strong> All invoices, clients, suppliers, inventory, expenses, and purchases stay strictly in your browser's <code>localStorage</code>.</li>
+            <li><strong>Stateless View & Pay Links:</strong> Shareable <code>?pay=...</code> links encode only minimal payment details (Business Name, UPI ID, Invoice #, Amount Due, Due Date) in URL-safe Base64 — no database needed.</li>
+            <li><strong>Regular Backups:</strong> Use <em>Settings → Export Full Backup (.json)</em> regularly (a subtle reminder appears after &gt;5 invoices if unbacked for 7 days).</li>
+            <li><strong>Merge vs Overwrite:</strong> Restoring a v2.0 (or legacy v1.0) backup lets you safely merge new records by ID or overwrite the workspace.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="bc-card">
+        <h3>Integrations & Honest Limitations</h3>
+        <div class="bc-table-wrap">
+          <table class="bc-table">
+            <thead><tr><th>Capability</th><th>Status</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Firebase Auth (Google + Email/Password)</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isFirebaseConfigured() ? 'Configured' : 'Needs Keys'}</span></td><td>Public client config in <code>src/config/pricing.js</code>.</td></tr>
+              <tr><td><strong>EmailJS Welcome Emails</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isEmailJsConfigured() ? 'Configured' : 'Needs Keys'}</span></td><td>Triggers on new Google / Email signups.</td></tr>
+              <tr><td><strong>Direct GST Portal Filing (GSP API)</strong></td><td><span class="bc-badge bc-badge-neutral">Prep Only</span></td><td>Requires licensed GST Suvidha Provider backend.</td></tr>
+              <tr><td><strong>Cloud Multi-Device Sync (Firestore/DB)</strong></td><td><span class="bc-badge bc-badge-neutral">Local Only</span></td><td>Use Export/Import JSON v2.0 backups to move between devices.</td></tr>
+              <tr><td><strong>External LLM AI API</strong></td><td><span class="bc-badge bc-badge-neutral">Deterministic Local</span></td><td>Assistant computes exact math locally — never sends data out.</td></tr>
+              <tr><td><strong>Background Cron Reminders</strong></td><td><span class="bc-badge bc-badge-neutral">In-App Only</span></td><td>Use Automation Center when open; no server cron on GitHub Pages.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Website: <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
+      </div>
+    </div>`;
+}
+
+Object.defineProperty(__exp, "renderHelpView", { get: () => renderHelpView, enumerable: true });
 
   };
   __mods["src/views/landing.js"] = function(__exp, __req) {
@@ -6368,6 +9026,350 @@ Object.defineProperty(__exp, "renderPricingCardsHtml", { get: () => renderPricin
 Object.defineProperty(__exp, "openUpgradeModal", { get: () => openUpgradeModal, enumerable: true });
 
   };
+  __mods["src/views/payments.js"] = function(__exp, __req) {
+const { exportPaymentsCsv } = __req("src/lib/exports.js");
+const { esc, formatDate, formatMoney, getEffectiveStatus, round2 } = __req("src/lib/format.js");
+const { icon } = __req("src/lib/icons.js");
+const { getClientById } = __req("src/lib/store.js");
+let searchQuery = '';
+let methodFilter = 'all';
+
+function renderPaymentsView(state) {
+  const cur = state.business.defaultCurrency || 'INR';
+  const rows = [];
+  for (const doc of state.documents || []) {
+    if (getEffectiveStatus(doc) === 'void') continue;
+    const c = getClientById(doc.clientId) || doc.clientSnapshot;
+    for (const p of doc.payments || []) {
+      rows.push({
+        docId: doc.id,
+        docNumber: doc.number,
+        clientName: c?.name || '—',
+        date: p.date || doc.issueDate,
+        method: p.method || 'UPI',
+        note: p.note || '',
+        currency: doc.currency || cur,
+        amount: Number(p.amount || 0),
+        tdsAmount: Number(p.tdsAmount || 0),
+      });
+    }
+  }
+  rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const primaryRows = rows.filter((r) => r.currency === cur);
+  const netCash = round2(primaryRows.reduce((s, r) => s + r.amount, 0));
+  const tdsTotal = round2(primaryRows.reduce((s, r) => s + r.tdsAmount, 0));
+  const grossSettled = round2(netCash + tdsTotal);
+
+  const filtered = rows.filter((r) => {
+    if (methodFilter !== 'all' && !r.method.toLowerCase().includes(methodFilter.toLowerCase())) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      if (!`${r.docNumber} ${r.clientName} ${r.note} ${r.method}`.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+
+  return `
+    <div class="bc-page">
+      <div class="bc-page-head">
+        <div>
+          <h1 class="bc-page-title">Payments & TDS Ledger</h1>
+          <p class="bc-page-sub">Track partial payments, UPI/NEFT references, Net Cash Received vs TDS Receivable & printable payment receipts.</p>
+        </div>
+        <div class="bc-head-actions">
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="export-payments-csv">${icon('download', 15)} Export CSV</button>
+          <a href="#/documents" class="bc-btn bc-btn-primary">${icon('plus', 15)} Record on Invoice</a>
+        </div>
+      </div>
+
+      <div class="bc-kpi-grid bc-kpi-3">
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Gross Settled (${esc(cur)})</div>
+          <div class="bc-kpi-val">${esc(formatMoney(grossSettled, cur))}</div>
+          <div class="bc-kpi-meta">${primaryRows.length} payment entry(ies)</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Net Cash Received</div>
+          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(netCash, cur))}</div>
+          <div class="bc-kpi-meta">Deposited to bank / UPI / cash</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">TDS Receivable (26AS)</div>
+          <div class="bc-kpi-val">${esc(formatMoney(tdsTotal, cur))}</div>
+          <div class="bc-kpi-meta">Deducted at source by clients</div>
+        </div>
+      </div>
+
+      <div class="bc-card">
+        <div class="bc-toolbar">
+          <div class="bc-filter-pills">
+            ${[
+              ['all', 'All Methods'],
+              ['upi', 'UPI'],
+              ['bank', 'NEFT/Bank'],
+              ['cash', 'Cash'],
+              ['cheque', 'Cheque'],
+              ['card', 'Card'],
+            ]
+              .map(([k, lbl]) => `<button type="button" class="bc-pill ${methodFilter === k ? 'active' : ''}" data-pay-filter="${k}">${lbl}</button>`)
+              .join('')}
+          </div>
+          <div class="bc-search-box">
+            ${icon('search', 15)}
+            <input type="search" id="pay-search" placeholder="Search invoice #, client, UTR..." value="${esc(searchQuery)}" />
+          </div>
+        </div>
+
+        ${
+          filtered.length
+            ? `<div class="bc-table-wrap">
+                <table class="bc-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Invoice #</th>
+                      <th>Client</th>
+                      <th>Method</th>
+                      <th>UTR / Ref</th>
+                      <th class="bc-num">Net Cash</th>
+                      <th class="bc-num">TDS</th>
+                      <th class="bc-num">Gross</th>
+                      <th class="bc-right">Receipt</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${filtered
+                      .map(
+                        (r, i) => `<tr>
+                          <td>${esc(formatDate(r.date))}</td>
+                          <td><a href="#/builder?id=${encodeURIComponent(r.docId)}" class="bc-row-link">${esc(r.docNumber)}</a></td>
+                          <td>${esc(r.clientName)}</td>
+                          <td><span class="bc-type-tag">${esc(r.method)}</span></td>
+                          <td class="bc-text-xs">${esc(r.note || '—')}</td>
+                          <td class="bc-num bc-kpi-pos"><strong>${esc(formatMoney(r.amount, r.currency))}</strong></td>
+                          <td class="bc-num bc-text-xs">${r.tdsAmount > 0 ? esc(formatMoney(r.tdsAmount, r.currency)) : '—'}</td>
+                          <td class="bc-num"><strong>${esc(formatMoney(r.amount + r.tdsAmount, r.currency))}</strong></td>
+                          <td class="bc-right"><button type="button" class="bc-icon-btn" title="Print Receipt" data-action="pay-receipt" data-idx="${i}">${icon('printer', 14)}</button></td>
+                        </tr>`,
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+            : `<div class="bc-empty"><p>No payments logged yet. Open any invoice to record partial payments or TDS deductions.</p></div>`
+        }
+      </div>
+    </div>
+  `;
+}
+
+function openReceiptModal(row, business) {
+  const host = document.getElementById('modal-host');
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Payment Receipt">
+        <div class="bc-modal-head bc-no-print">
+          <h2 class="bc-modal-title">Payment Receipt</h2>
+          <button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body" id="receipt-area">
+          <div class="bc-receipt-box">
+            <div class="bc-text-xs bc-text-muted">PAYMENT RECEIPT</div>
+            <h3 style="margin:4px 0 12px;">${esc(business.name || 'BillCraft Seller')}</h3>
+            <div class="bc-kv"><span>Received From</span><strong>${esc(row.clientName)}</strong></div>
+            <div class="bc-kv"><span>Invoice #</span><strong>${esc(row.docNumber)}</strong></div>
+            <div class="bc-kv"><span>Date</span><strong>${esc(formatDate(row.date))}</strong></div>
+            <div class="bc-kv"><span>Method</span><strong>${esc(row.method)}</strong></div>
+            ${row.note ? `<div class="bc-kv"><span>Ref / UTR</span><strong>${esc(row.note)}</strong></div>` : ''}
+            <hr class="bc-hr" />
+            <div class="bc-kv"><span>Net Cash Received</span><strong>${esc(formatMoney(row.amount, row.currency))}</strong></div>
+            ${row.tdsAmount > 0 ? `<div class="bc-kv"><span>TDS Deducted</span><strong>${esc(formatMoney(row.tdsAmount, row.currency))}</strong></div>` : ''}
+            <div class="bc-kv" style="font-size:15px;"><span>Total Settled</span><strong>${esc(formatMoney(row.amount + row.tdsAmount, row.currency))}</strong></div>
+          </div>
+        </div>
+        <div class="bc-modal-foot bc-no-print">
+          <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Close</button>
+          <button type="button" class="bc-btn bc-btn-primary" id="print-receipt-btn">${icon('printer', 14)} Print Receipt</button>
+        </div>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelector('#print-receipt-btn')?.addEventListener('click', () => {
+    const html = host.querySelector('#receipt-area')?.innerHTML || '';
+    const win = window.open('', '_blank', 'width=520,height=640');
+    if (win) {
+      win.document.write(`<!doctype html><html><head><title>Receipt_${esc(row.docNumber)}</title><style>body{font-family:Inter,system-ui,sans-serif;padding:24px;color:#0f172a}.bc-kv{display:flex;justify-content:space-between;padding:6px 0;font-size:14px}.bc-hr{border:0;border-top:1px solid #e2e8f0;margin:10px 0}</style></head><body>${html}</body></html>`);
+      win.document.close();
+      win.focus();
+      setTimeout(() => win.print(), 200);
+    } else {
+      window.print();
+    }
+  });
+}
+
+function bindPaymentsEvents(root, ctx) {
+  root.querySelectorAll('[data-pay-filter]').forEach((b) =>
+    b.addEventListener('click', () => {
+      methodFilter = b.dataset.payFilter;
+      ctx.rerender();
+    }),
+  );
+  const search = root.querySelector('#pay-search');
+  search?.addEventListener('input', () => {
+    searchQuery = search.value;
+    ctx.rerender();
+    const next = document.getElementById('pay-search');
+    if (next) {
+      next.focus();
+      next.setSelectionRange(searchQuery.length, searchQuery.length);
+    }
+  });
+  root.querySelector('[data-action="export-payments-csv"]')?.addEventListener('click', () => {
+    exportPaymentsCsv(ctx.getState().documents);
+    ctx.toast('Exported payments & TDS CSV.', 'success');
+  });
+  root.querySelectorAll('[data-action="pay-receipt"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const s = ctx.getState();
+      const rows = [];
+      for (const doc of s.documents || []) {
+        if (getEffectiveStatus(doc) === 'void') continue;
+        const c = getClientById(doc.clientId) || doc.clientSnapshot;
+        for (const p of doc.payments || []) {
+          rows.push({
+            docNumber: doc.number,
+            clientName: c?.name || '—',
+            date: p.date || doc.issueDate,
+            method: p.method || 'UPI',
+            note: p.note || '',
+            currency: doc.currency || s.business.defaultCurrency || 'INR',
+            amount: Number(p.amount || 0),
+            tdsAmount: Number(p.tdsAmount || 0),
+          });
+        }
+      }
+      rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      const filtered = rows.filter((r) => {
+        if (methodFilter !== 'all' && !r.method.toLowerCase().includes(methodFilter.toLowerCase())) return false;
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase();
+          if (!`${r.docNumber} ${r.clientName} ${r.note} ${r.method}`.toLowerCase().includes(q)) return false;
+        }
+        return true;
+      });
+      const item = filtered[Number(btn.dataset.idx)];
+      if (item) openReceiptModal(item, s.business);
+    });
+  });
+}
+
+Object.defineProperty(__exp, "renderPaymentsView", { get: () => renderPaymentsView, enumerable: true });
+Object.defineProperty(__exp, "bindPaymentsEvents", { get: () => bindPaymentsEvents, enumerable: true });
+
+  };
+  __mods["src/views/pay_view.js"] = function(__exp, __req) {
+const { APP_CONFIG } = __req("src/config/pricing.js");
+const { buildUpiUri, esc, formatDate, formatMoney, safeUrl } = __req("src/lib/format.js");
+const { icon } = __req("src/lib/icons.js");
+const { decodePayPayload } = __req("src/lib/paylink.js");
+const { qrSvg } = __req("src/lib/qr.js");
+/**
+ * Stateless public "?pay=<base64_payload>" View & Pay screen.
+ * Decodes minimal invoice payment info strictly in the browser — zero backend needed.
+ */
+function renderPublicPayView(token) {
+  const payload = decodePayPayload(token);
+  if (!payload) {
+    return `
+      <div class="bc-pay-page">
+        <div class="bc-pay-card">
+          <div class="bc-pay-brand">${icon('logo', 32)} <span>${esc(APP_CONFIG.brandName)}</span></div>
+          <h1>Invalid or Expired Payment Link</h1>
+          <p class="bc-text-muted">This payment link could not be decoded. Please ask the sender to share a fresh link from their invoice.</p>
+          <a href="#/" class="bc-btn bc-btn-primary">Go to ${esc(APP_CONFIG.brandName)}</a>
+        </div>
+      </div>`;
+  }
+
+  const upiUri =
+    payload.upiId && payload.currency === 'INR'
+      ? buildUpiUri({
+          upiId: payload.upiId,
+          payeeName: payload.businessName,
+          amount: payload.amountDue,
+          note: payload.invoiceNumber,
+          ref: payload.invoiceNumber,
+        })
+      : '';
+  const qr = upiUri ? qrSvg(upiUri, 200, '#0f172a', '#ffffff') : '';
+  const onlineUrl = safeUrl(payload.payLink, false);
+
+  return `
+    <div class="bc-pay-page">
+      <div class="bc-pay-card">
+        <div class="bc-pay-brand">${icon('logo', 30)} <span>${esc(APP_CONFIG.brandName)}</span></div>
+        <div class="bc-pay-kicker">PAYMENT REQUEST</div>
+        <h1 class="bc-pay-biz">${esc(payload.businessName)}</h1>
+        ${payload.clientName ? `<p class="bc-text-sm bc-text-muted" style="margin:0;">For: <strong>${esc(payload.clientName)}</strong></p>` : ''}
+
+        <div class="bc-pay-amount-box">
+          <span class="bc-text-xs bc-text-muted">Amount Due (${esc(payload.currency)})</span>
+          <div class="bc-pay-amount">${esc(formatMoney(payload.amountDue, payload.currency))}</div>
+          <div class="bc-pay-meta">
+            <span>Invoice <strong>${esc(payload.invoiceNumber)}</strong></span>
+            ${payload.dueDate ? `<span>Due <strong>${esc(formatDate(payload.dueDate))}</strong></span>` : ''}
+          </div>
+        </div>
+
+        ${
+          qr
+            ? `<div class="bc-pay-qr-wrap">
+                ${qr}
+                <div class="bc-text-xs bc-text-muted">Scan with GPay, PhonePe, Paytm, or any UPI app</div>
+              </div>`
+            : ''
+        }
+
+        <div class="bc-btn-stack" style="width:100%;">
+          ${upiUri ? `<a href="${esc(upiUri)}" class="bc-btn bc-btn-primary bc-btn-lg bc-btn-block">${icon('creditCard', 16)} Pay via UPI App</a>` : ''}
+          ${
+            payload.upiId
+              ? `<button type="button" class="bc-btn bc-btn-secondary bc-btn-block" id="pay-copy-upi" data-upi="${esc(payload.upiId)}">${icon('copy', 15)} Copy UPI ID: ${esc(payload.upiId)}</button>`
+              : ''
+          }
+          ${onlineUrl ? `<a href="${esc(onlineUrl)}" target="_blank" rel="noopener noreferrer" class="bc-btn bc-btn-secondary bc-btn-block">${icon('link', 15)} Pay via Online Gateway</a>` : ''}
+        </div>
+
+        <p class="bc-pay-privacy">
+          ${icon('shield', 13)} Stateless zero-server link — only payment details are encoded in this URL.
+          Always confirm the payee name (<strong>${esc(payload.businessName)}</strong>) in your UPI app before paying.
+        </p>
+      </div>
+    </div>`;
+}
+
+function bindPublicPayEvents(root, toast) {
+  root.querySelector('#pay-copy-upi')?.addEventListener('click', async (e) => {
+    const upi = e.currentTarget.dataset.upi;
+    try {
+      await navigator.clipboard.writeText(upi);
+      toast?.('UPI ID copied!', 'success');
+    } catch {
+      toast?.('Copy failed — please copy manually.', 'warning');
+    }
+  });
+}
+
+Object.defineProperty(__exp, "renderPublicPayView", { get: () => renderPublicPayView, enumerable: true });
+Object.defineProperty(__exp, "bindPublicPayEvents", { get: () => bindPublicPayEvents, enumerable: true });
+
+  };
   __mods["src/views/recurring.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
 const { addDaysIso, addIntervalIso, daysUntil, esc, formatDate, formatMoney, todayIso, uid } = __req("src/lib/format.js");
@@ -6550,15 +9552,199 @@ Object.defineProperty(__exp, "renderRecurringView", { get: () => renderRecurring
 Object.defineProperty(__exp, "bindRecurringEvents", { get: () => bindRecurringEvents, enumerable: true });
 
   };
+  __mods["src/views/reports.js"] = function(__exp, __req) {
+const { buildCsv, computeDocumentTotals, daysUntil, esc, formatMoney, getEffectiveStatus, round2, todayIso } = __req("src/lib/format.js");
+const { downloadFile } = __req("src/lib/exports.js");
+const { icon } = __req("src/lib/icons.js");
+const { getClientById } = __req("src/lib/store.js");
+let activeTab = 'pnl'; // 'pnl' | 'aging' | 'customers' | 'products' | 'forecast'
+
+function renderReportsView(state) {
+  const cur = state.business.defaultCurrency || 'INR';
+  const invoices = state.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
+  const creditNotes = state.documents.filter((d) => d.type === 'credit_note' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
+  const debitNotes = state.documents.filter((d) => d.type === 'debit_note' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
+  const expenses = (state.expenses || []).filter((e) => (e.currency || cur) === cur);
+  const purchases = (state.purchases || []).filter((p) => (p.currency || cur) === cur);
+
+  const billedGross = round2(invoices.reduce((s, d) => s + computeDocumentTotals(d).total, 0));
+  const cnTotal = round2(creditNotes.reduce((s, d) => s + computeDocumentTotals(d).total, 0));
+  const dnTotal = round2(debitNotes.reduce((s, d) => s + computeDocumentTotals(d).total, 0));
+  const netSales = round2(billedGross - cnTotal + dnTotal);
+  const netCash = round2(invoices.reduce((s, d) => s + computeDocumentTotals(d).netCashPaid, 0));
+  const tdsTotal = round2(invoices.reduce((s, d) => s + computeDocumentTotals(d).tdsTotal, 0));
+  const expTotal = round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+  const purTotal = round2(purchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+  const cashProfit = round2(netCash - expTotal - purTotal);
+  const accrualProfit = round2(netSales - expTotal - purTotal);
+
+  // Aging buckets
+  const buckets = { current: 0, d30: 0, d60: 0, d60plus: 0 };
+  const unpaidList = [];
+  for (const d of invoices) {
+    const t = computeDocumentTotals(d);
+    const st = getEffectiveStatus(d);
+    if (t.balanceDue <= 0.01 || st === 'draft') continue;
+    const overdueDays = Math.max(0, -daysUntil(d.dueDate, todayIso()));
+    if (overdueDays === 0) buckets.current = round2(buckets.current + t.balanceDue);
+    else if (overdueDays <= 30) buckets.d30 = round2(buckets.d30 + t.balanceDue);
+    else if (overdueDays <= 60) buckets.d60 = round2(buckets.d60 + t.balanceDue);
+    else buckets.d60plus = round2(buckets.d60plus + t.balanceDue);
+    unpaidList.push({ doc: d, client: getClientById(d.clientId)?.name || '—', bal: t.balanceDue, overdueDays });
+  }
+  unpaidList.sort((a, b) => b.overdueDays - a.overdueDays);
+
+  // Customer performance
+  const custMap = new Map();
+  for (const d of invoices) {
+    const name = getClientById(d.clientId)?.name || d.clientSnapshot?.name || 'Unassigned';
+    const t = computeDocumentTotals(d);
+    const prev = custMap.get(name) || { count: 0, billed: 0, paid: 0, due: 0 };
+    prev.count++;
+    prev.billed = round2(prev.billed + t.total);
+    prev.paid = round2(prev.paid + t.netCashPaid);
+    prev.due = round2(prev.due + t.balanceDue);
+    custMap.set(name, prev);
+  }
+  const custRows = [...custMap.entries()].sort((a, b) => b[1].billed - a[1].billed);
+
+  // Product performance
+  const prodMap = new Map();
+  for (const d of invoices) {
+    const t = computeDocumentTotals(d);
+    for (const it of t.items) {
+      const k = (it.description || 'Untitled Item').trim();
+      const prev = prodMap.get(k) || { qty: 0, revenue: 0 };
+      prev.qty = round2(prev.qty + Number(it.qty || 0));
+      prev.revenue = round2(prev.revenue + Number(it.net || 0));
+      prodMap.set(k, prev);
+    }
+  }
+  const prodRows = [...prodMap.entries()].sort((a, b) => b[1].revenue - a[1].revenue);
+
+  // Forecast (estimates clearly labeled)
+  const expectedIn = round2(invoices.filter((d) => getEffectiveStatus(d) !== 'draft').reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0));
+  const recurringMonthly = round2((state.recurring || []).filter((r) => r.active && (r.currency || cur) === cur).reduce((s, r) => s + Number(r.amount || 0), 0));
+  const recurringExpenses = round2(expenses.filter((e) => e.recurring).reduce((s, e) => s + Number(e.amount || 0), 0));
+  const estNet30 = round2(expectedIn + recurringMonthly - recurringExpenses);
+
+  return `
+    <div class="bc-page">
+      <div class="bc-page-head">
+        <div>
+          <h1 class="bc-page-title">Reports & Analytics</h1>
+          <p class="bc-page-sub">Live financial reports computed strictly from your local ${esc(cur)} records — P&L, Aging, Top Clients/Items & Cashflow Estimates.</p>
+        </div>
+        <div class="bc-head-actions">
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="export-report-csv">${icon('download', 15)} Export Current CSV</button>
+          <button type="button" class="bc-btn bc-btn-primary" data-action="print-report">${icon('printer', 15)} Print Report</button>
+        </div>
+      </div>
+
+      <div class="bc-tabs-row bc-no-print">
+        ${[
+          ['pnl', 'Profit & Loss'],
+          ['aging', `Aging (${unpaidList.length})`],
+          ['customers', `Customers (${custRows.length})`],
+          ['products', `Products (${prodRows.length})`],
+          ['forecast', 'Cashflow Forecast (Est.)'],
+        ]
+          .map(([k, lbl]) => `<button type="button" class="bc-tab-btn ${activeTab === k ? 'active' : ''}" data-rep-tab="${k}">${esc(lbl)}</button>`)
+          .join('')}
+      </div>
+
+      ${
+        activeTab === 'pnl'
+          ? `<div class="bc-kpi-grid">
+              <div class="bc-kpi-card"><div class="bc-kpi-label">Net Billed (Accrual)</div><div class="bc-kpi-val">${esc(formatMoney(netSales, cur))}</div><div class="bc-kpi-meta">After CN/DN adjustments</div></div>
+              <div class="bc-kpi-card"><div class="bc-kpi-label">Net Cash Collected</div><div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(netCash, cur))}</div><div class="bc-kpi-meta">TDS withheld: ${esc(formatMoney(tdsTotal, cur))}</div></div>
+              <div class="bc-kpi-card"><div class="bc-kpi-label">Total Outflows</div><div class="bc-kpi-val">${esc(formatMoney(expTotal + purTotal, cur))}</div><div class="bc-kpi-meta">Exp: ${esc(formatMoney(expTotal, cur))} · Pur: ${esc(formatMoney(purTotal, cur))}</div></div>
+              <div class="bc-kpi-card"><div class="bc-kpi-label">Cash Net Profit</div><div class="bc-kpi-val ${cashProfit < 0 ? 'bc-kpi-danger' : 'bc-kpi-pos'}">${esc(formatMoney(cashProfit, cur))}</div><div class="bc-kpi-meta">Accrual: ${esc(formatMoney(accrualProfit, cur))}</div></div>
+            </div>
+            <div class="bc-card">
+              <h3>Profit & Loss Statement (${esc(cur)})</h3>
+              <div class="bc-table-wrap">
+                <table class="bc-table">
+                  <thead><tr><th>Line Item</th><th class="bc-num">Amount</th></tr></thead>
+                  <tbody>
+                    <tr><td>Gross Invoiced Sales (${invoices.length} invoices)</td><td class="bc-num">${esc(formatMoney(billedGross, cur))}</td></tr>
+                    <tr><td>Less: Credit Notes (${creditNotes.length})</td><td class="bc-num">−${esc(formatMoney(cnTotal, cur))}</td></tr>
+                    <tr><td>Add: Debit Notes (${debitNotes.length})</td><td class="bc-num">+${esc(formatMoney(dnTotal, cur))}</td></tr>
+                    <tr class="bc-row-total"><td><strong>Net Sales (Accrual Revenue)</strong></td><td class="bc-num"><strong>${esc(formatMoney(netSales, cur))}</strong></td></tr>
+                    <tr><td>Less: Operating Expenses</td><td class="bc-num">−${esc(formatMoney(expTotal, cur))}</td></tr>
+                    <tr><td>Less: Supplier Purchases</td><td class="bc-num">−${esc(formatMoney(purTotal, cur))}</td></tr>
+                    <tr class="bc-row-total"><td><strong>Estimated Accrual Profit</strong></td><td class="bc-num"><strong>${esc(formatMoney(accrualProfit, cur))}</strong></td></tr>
+                    <tr><td><strong>Net Cash Profit (Cash Collected − Outflows)</strong></td><td class="bc-num"><strong class="${cashProfit < 0 ? 'bc-kpi-danger' : 'bc-kpi-pos'}">${esc(formatMoney(cashProfit, cur))}</strong></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>`
+          : activeTab === 'aging'
+            ? `<div class="bc-kpi-grid">
+                <div class="bc-kpi-card"><div class="bc-kpi-label">Not Yet Due</div><div class="bc-kpi-val">${esc(formatMoney(buckets.current, cur))}</div></div>
+                <div class="bc-kpi-card"><div class="bc-kpi-label">1–30 Days Overdue</div><div class="bc-kpi-val">${esc(formatMoney(buckets.d30, cur))}</div></div>
+                <div class="bc-kpi-card"><div class="bc-kpi-label">31–60 Days Overdue</div><div class="bc-kpi-val bc-kpi-danger">${esc(formatMoney(buckets.d60, cur))}</div></div>
+                <div class="bc-kpi-card"><div class="bc-kpi-label">60+ Days Overdue</div><div class="bc-kpi-val bc-kpi-danger">${esc(formatMoney(buckets.d60plus, cur))}</div></div>
+              </div>
+              <div class="bc-card">
+                <h3>Outstanding Invoices by Age</h3>
+                ${unpaidList.length ? `<div class="bc-table-wrap"><table class="bc-table"><thead><tr><th>Invoice #</th><th>Client</th><th>Due Date</th><th class="bc-num">Days Overdue</th><th class="bc-num">Balance</th></tr></thead><tbody>${unpaidList.map((u) => `<tr><td><a href="#/builder?id=${encodeURIComponent(u.doc.id)}" class="bc-row-link">${esc(u.doc.number)}</a></td><td>${esc(u.client)}</td><td>${esc(u.doc.dueDate)}</td><td class="bc-num">${u.overdueDays > 0 ? `<span class="bc-badge bc-badge-overdue">${u.overdueDays}d</span>` : 'Current'}</td><td class="bc-num"><strong>${esc(formatMoney(u.bal, cur))}</strong></td></tr>`).join('')}</tbody></table></div>` : `<div class="bc-empty"><p>All issued invoices are fully settled!</p></div>`}
+              </div>`
+            : activeTab === 'customers'
+              ? `<div class="bc-card"><h3>Customer Revenue & Balances</h3>${custRows.length ? `<div class="bc-table-wrap"><table class="bc-table"><thead><tr><th>Customer</th><th class="bc-num">Invoices</th><th class="bc-num">Billed</th><th class="bc-num">Cash Paid</th><th class="bc-num">Balance Due</th></tr></thead><tbody>${custRows.map(([n, v]) => `<tr><td><strong>${esc(n)}</strong></td><td class="bc-num">${v.count}</td><td class="bc-num">${esc(formatMoney(v.billed, cur))}</td><td class="bc-num bc-kpi-pos">${esc(formatMoney(v.paid, cur))}</td><td class="bc-num ${v.due > 0 ? 'bc-kpi-danger' : ''}"><strong>${esc(formatMoney(v.due, cur))}</strong></td></tr>`).join('')}</tbody></table></div>` : `<div class="bc-empty"><p>No customer invoices yet.</p></div>`}</div>`
+              : activeTab === 'products'
+                ? `<div class="bc-card"><h3>Best-Selling Products & Services</h3>${prodRows.length ? `<div class="bc-table-wrap"><table class="bc-table"><thead><tr><th>Item / Service</th><th class="bc-num">Qty Sold</th><th class="bc-num">Pre-Tax Revenue</th></tr></thead><tbody>${prodRows.map(([n, v]) => `<tr><td><strong>${esc(n)}</strong></td><td class="bc-num">${esc(v.qty)}</td><td class="bc-num"><strong>${esc(formatMoney(v.revenue, cur))}</strong></td></tr>`).join('')}</tbody></table></div>` : `<div class="bc-empty"><p>No invoiced items yet.</p></div>`}</div>`
+                : `<div class="bc-card bc-form-stack">
+                    <div class="bc-banner-info">${icon('shield', 16)}<span><strong>Estimate Only:</strong> Forecast figures below project potential 30-day cashflow from open receivables and recurring items — they are NOT actual realized accounting results.</span></div>
+                    <div class="bc-kpi-grid">
+                      <div class="bc-kpi-card"><div class="bc-kpi-label">Expected In (Open AR)</div><div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(expectedIn, cur))}</div><div class="bc-kpi-meta">Sent/partial/overdue balances</div></div>
+                      <div class="bc-kpi-card"><div class="bc-kpi-label">Est. Recurring Revenue</div><div class="bc-kpi-val">${esc(formatMoney(recurringMonthly, cur))}</div><div class="bc-kpi-meta">Active retainers</div></div>
+                      <div class="bc-kpi-card"><div class="bc-kpi-label">Est. Recurring Expenses</div><div class="bc-kpi-val">${esc(formatMoney(recurringExpenses, cur))}</div><div class="bc-kpi-meta">Expenses flagged recurring</div></div>
+                      <div class="bc-kpi-card"><div class="bc-kpi-label">Projected 30-Day Net</div><div class="bc-kpi-val ${estNet30 < 0 ? 'bc-kpi-danger' : 'bc-kpi-pos'}">${esc(formatMoney(estNet30, cur))}</div><div class="bc-kpi-meta">Estimate — not actual</div></div>
+                    </div>
+                  </div>`
+      }
+    </div>
+  `;
+}
+
+function bindReportsEvents(root, ctx) {
+  root.querySelectorAll('[data-rep-tab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.repTab;
+      ctx.rerender();
+    }),
+  );
+  root.querySelector('[data-action="print-report"]')?.addEventListener('click', () => window.print());
+  root.querySelector('[data-action="export-report-csv"]')?.addEventListener('click', () => {
+    const s = ctx.getState();
+    const cur = s.business.defaultCurrency || 'INR';
+    const invoices = s.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
+    const csv = buildCsv(
+      ['Invoice #', 'Date', 'Due Date', 'Client', 'Status', 'Taxable', 'Tax', 'Total', 'Cash Paid', 'TDS', 'Balance'],
+      invoices.map((d) => {
+        const t = computeDocumentTotals(d);
+        return [d.number, d.issueDate, d.dueDate, getClientById(d.clientId)?.name || '', getEffectiveStatus(d), t.taxableAmount, t.taxTotal, t.total, t.netCashPaid, t.tdsTotal, t.balanceDue];
+      }),
+    );
+    downloadFile(`billcraft-report-${cur}-${todayIso()}.csv`, csv, 'text/csv;charset=utf-8');
+    ctx.toast('Exported report CSV.', 'success');
+  });
+}
+
+Object.defineProperty(__exp, "renderReportsView", { get: () => renderReportsView, enumerable: true });
+Object.defineProperty(__exp, "bindReportsEvents", { get: () => bindReportsEvents, enumerable: true });
+
+  };
   __mods["src/views/settings.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
 const { getCurrentUser, isEmailJsConfigured, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, sendWelcomeEmail, signOut, updateCurrentUserProfile } = __req("src/lib/auth.js");
 const { downloadFile } = __req("src/lib/exports.js");
-const { esc, safeUrl } = __req("src/lib/format.js");
+const { esc, formatDate, safeUrl } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, validateGstin } = __req("src/lib/india.js");
-const { clearAllData, exportJsonBackup, importJsonBackup, loadSampleData } = __req("src/lib/store.js");
-const { INVOICE_TEMPLATES } = __req("src/lib/templates.js");
+const { clearAllData, createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, importJsonBackup, listBusinesses, loadSampleData, logAudit, parseBackupJson, switchBusinessWorkspace } = __req("src/lib/store.js");
+const { INVOICE_TEMPLATES, PRINT_FORMATS } = __req("src/lib/templates.js");
 const { resetWizard } = __req("src/views/wizard.js");
 function renderSettingsView(state) {
   const b = state.business;
@@ -6566,13 +9752,16 @@ function renderSettingsView(state) {
   const logoSrc = safeUrl(b.logoDataUrl, true);
   const sigSrc = safeUrl(b.signatureDataUrl, true);
   const gstCheck = validateGstin(b.taxId);
+  const businesses = listBusinesses();
+  const activeBizId = getActiveBusinessId();
+  const recentAudit = (state.auditLog || []).slice(0, 15);
 
   return `
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
           <h1 class="bc-page-title">Settings</h1>
-          <p class="bc-page-sub">Manage your company details, GSTIN, UPI QR defaults, signature, backups, and account.</p>
+          <p class="bc-page-sub">Manage company profile, GSTIN, FY numbering series, multi-business workspaces, v2.0 backups, and audit history.</p>
         </div>
         <div class="bc-head-actions">
           <button type="button" class="bc-btn bc-btn-secondary" data-action="rerun-wizard">${icon('wand', 15)} Open Setup Wizard</button>
@@ -6586,7 +9775,7 @@ function renderSettingsView(state) {
             <div class="bc-logo-preview">${logoSrc ? `<img src="${logoSrc}" alt="Logo preview">` : icon('logo', 40)}</div>
             <div>
               <strong>Company Logo</strong>
-              <p class="bc-text-xs bc-text-muted">PNG/JPG/WEBP under 300 KB. Free on all A4 PDFs.</p>
+              <p class="bc-text-xs bc-text-muted">PNG/JPG/WEBP under 300 KB. Free on all A4/A5 PDFs.</p>
               <div class="bc-inline-group">
                 <label class="bc-btn bc-btn-secondary bc-btn-sm">${icon('upload', 13)} Upload Logo<input type="file" id="logo-file-input" accept="image/png,image/jpeg,image/webp" hidden /></label>
                 ${logoSrc ? `<button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" data-action="remove-logo">Remove</button>` : ''}
@@ -6638,6 +9827,30 @@ function renderSettingsView(state) {
           </div>
 
           <hr class="bc-hr" />
+          <h3>Document Numbering Series (FY / Year)</h3>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Numbering Format</span>
+              <select name="numberingStyle" class="bc-input">
+                <option value="fy" ${(b.numberingStyle || 'fy') === 'fy' ? 'selected' : ''}>Indian FY (e.g. INV/26-27/001)</option>
+                <option value="year" ${b.numberingStyle === 'year' ? 'selected' : ''}>Calendar Year (e.g. INV-2026-001)</option>
+              </select>
+            </label>
+            <label class="bc-field"><span>Invoice Prefix / Next #</span>
+              <div class="bc-inline-group">
+                <input type="text" name="invoicePrefix" class="bc-input" value="${esc(b.invoicePrefix)}" />
+                <input type="number" min="1" name="nextInvoiceSeq" class="bc-input" style="max-width:86px;" value="${esc(b.nextInvoiceSeq)}" />
+              </div>
+            </label>
+            <label class="bc-field"><span>Proforma Prefix</span><input type="text" name="proformaPrefix" class="bc-input" value="${esc(b.proformaPrefix || 'PI')}" /></label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Quote Prefix</span><input type="text" name="quotePrefix" class="bc-input" value="${esc(b.quotePrefix || 'QT')}" /></label>
+            <label class="bc-field"><span>Credit Note Prefix</span><input type="text" name="creditNotePrefix" class="bc-input" value="${esc(b.creditNotePrefix || 'CN')}" /></label>
+            <label class="bc-field"><span>Debit Note Prefix</span><input type="text" name="debitNotePrefix" class="bc-input" value="${esc(b.debitNotePrefix || 'DN')}" /></label>
+            <label class="bc-field"><span>Challan Prefix</span><input type="text" name="challanPrefix" class="bc-input" value="${esc(b.challanPrefix || 'DC')}" /></label>
+          </div>
+
+          <hr class="bc-hr" />
           <h3>Invoice, GST & Signature Defaults</h3>
           <div class="bc-field-row">
             <label class="bc-field"><span>Primary Currency</span>
@@ -6656,17 +9869,16 @@ function renderSettingsView(state) {
             </label>
           </div>
           <div class="bc-field-row">
-            <label class="bc-field"><span>Invoice Prefix</span><input type="text" name="invoicePrefix" class="bc-input" value="${esc(b.invoicePrefix)}" /></label>
-            <label class="bc-field"><span>Next #</span><input type="number" min="1" name="nextInvoiceSeq" class="bc-input" value="${esc(b.nextInvoiceSeq)}" /></label>
             <label class="bc-field"><span>Default SAC/HSN</span>
               <input type="text" list="set-sac-list" name="defaultHsn" class="bc-input" value="${esc(b.defaultHsn || '998314')}" />
               <datalist id="set-sac-list">${COMMON_SAC_CODES.map((c) => `<option value="${c.code}">${esc(c.label)}</option>`).join('')}</datalist>
             </label>
             <label class="bc-field"><span>Due Days</span><input type="number" min="0" name="defaultTermsDays" class="bc-input" value="${esc(b.defaultTermsDays)}" /></label>
-          </div>
-          <div class="bc-field-row">
             <label class="bc-field"><span>Default Invoice Style</span>
               <select name="template" class="bc-input">${INVOICE_TEMPLATES.map((tpl) => `<option value="${tpl.id}" ${(b.template || 'studio') === tpl.id ? 'selected' : ''}>${esc(tpl.name)}</option>`).join('')}</select>
+            </label>
+            <label class="bc-field"><span>Print Format</span>
+              <select name="printFormat" class="bc-input">${PRINT_FORMATS.map((pf) => `<option value="${pf.id}" ${(b.printFormat || 'a4') === pf.id ? 'selected' : ''}>${esc(pf.name)}</option>`).join('')}</select>
             </label>
           </div>
           <div class="bc-field-row">
@@ -6686,6 +9898,25 @@ function renderSettingsView(state) {
         </form>
 
         <div class="bc-settings-side">
+          <div class="bc-card bc-form-stack">
+            <h3>${icon('building', 17)} Multi-Business Workspaces</h3>
+            <p class="bc-text-xs bc-text-muted" style="margin:0;">Run separate brands/entities with completely isolated clients, GSTINs, invoices & reports.</p>
+            <div class="bc-biz-list">
+              ${businesses
+                .map(
+                  (biz) => `<button type="button" class="bc-biz-row ${biz.id === activeBizId ? 'active' : ''}" data-switch-biz="${esc(biz.id)}">
+                    <span><strong>${esc(biz.name)}</strong></span>
+                    <span class="bc-badge ${biz.id === activeBizId ? 'bc-badge-paid' : 'bc-badge-neutral'}">${biz.id === activeBizId ? 'Active' : 'Switch'}</span>
+                  </button>`,
+                )
+                .join('')}
+            </div>
+            <form id="new-biz-form" class="bc-inline-group">
+              <input type="text" name="bizName" class="bc-input" placeholder="New business name..." required />
+              <button type="submit" class="bc-btn bc-btn-secondary bc-btn-sm">${icon('plus', 13)} Create</button>
+            </form>
+          </div>
+
           <div class="bc-card bc-form-stack">
             <h3>${icon('user', 17)} Account & Profile</h3>
             <div class="bc-acct-box">
@@ -6737,19 +9968,82 @@ function renderSettingsView(state) {
           </div>
 
           <div class="bc-card bc-form-stack">
-            <h3>${icon('shield', 17)} Data Backup & Privacy</h3>
-            <p class="bc-text-sm bc-text-muted">All invoices, GSTINs, catalog items, and reports live privately in your profile's browser storage. Export backups regularly.</p>
+            <h3>${icon('shield', 17)} Backup & Restore (Schema v2.0)</h3>
+            <p class="bc-text-xs bc-text-muted" style="margin:0;">Last backup: <strong>${state.lastBackupAt ? esc(formatDate(state.lastBackupAt.slice(0, 10))) : 'Never'}</strong>. Export includes all docs, clients, suppliers, inventory, expenses, purchases & settings.</p>
             <div class="bc-btn-stack">
-              <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Download JSON Backup</button>
-              <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Restore JSON Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
+              <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Export Full Backup (.json)</button>
+              <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Import / Restore Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
               <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-action="load-demo">Load Sample Indian GST Data</button>
               <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" data-action="clear-all">${icon('trash', 15)} Clear Profile Data</button>
             </div>
+          </div>
+
+          <div class="bc-card bc-form-stack">
+            <h3>${icon('history', 17)} Recent Audit Log</h3>
+            ${
+              recentAudit.length
+                ? `<div class="bc-audit-list">
+                    ${recentAudit
+                      .map(
+                        (a) => `<div class="bc-audit-row">
+                          <strong>${esc(a.action)}</strong>
+                          <span class="bc-text-xs bc-text-muted">${esc(a.detail)} · ${esc(String(a.at || '').slice(0, 10))}</span>
+                        </div>`,
+                      )
+                      .join('')}
+                  </div>`
+                : `<p class="bc-text-xs bc-text-muted" style="margin:0;">Actions you take (create invoice, record payment, export backup) appear here.</p>`
+            }
           </div>
         </div>
       </div>
     </div>
   `;
+}
+
+function openRestoreChoiceModal(jsonText, parsed, ctx) {
+  const host = document.getElementById('modal-host');
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Restore Backup">
+        <div class="bc-modal-head">
+          <h2 class="bc-modal-title">Restore Backup (v${esc(parsed.version)})</h2>
+          <button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body bc-form-stack">
+          <p class="bc-text-sm bc-text-muted" style="margin:0;">
+            Found <strong>${parsed.data.documents.length}</strong> documents, <strong>${parsed.data.clients.length}</strong> clients, <strong>${parsed.data.catalog.length}</strong> catalog items, <strong>${parsed.data.expenses.length}</strong> expenses.
+            ${parsed.exportedAt ? `<br>Exported: ${esc(parsed.exportedAt.slice(0, 10))}` : ''}
+          </p>
+          <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="restore-merge-btn">${icon('layers', 15)} Merge with Existing Data (Safe)</button>
+          <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" id="restore-overwrite-btn">${icon('upload', 15)} Overwrite Workspace</button>
+          <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-modal-close>Cancel</button>
+        </div>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelector('#restore-merge-btn')?.addEventListener('click', () => {
+    try {
+      const msg = importJsonBackup(jsonText, 'merge');
+      host.innerHTML = '';
+      ctx.toast(msg, 'success');
+    } catch (err) {
+      ctx.toast(err.message || 'Merge failed.', 'warning');
+    }
+  });
+  host.querySelector('#restore-overwrite-btn')?.addEventListener('click', () => {
+    try {
+      const msg = importJsonBackup(jsonText, 'overwrite');
+      host.innerHTML = '';
+      ctx.toast(msg, 'success');
+    } catch (err) {
+      ctx.toast(err.message || 'Restore failed.', 'warning');
+    }
+  });
 }
 
 function bindSettingsEvents(root, ctx) {
@@ -6794,17 +10088,41 @@ function bindSettingsEvents(root, ctx) {
       s.business.defaultCurrency = f.defaultCurrency.value;
       s.business.defaultTaxMode = f.defaultTaxMode.value;
       s.business.defaultTaxRate = Number(f.defaultTaxRate.value) || 0;
+      s.business.numberingStyle = f.numberingStyle?.value === 'year' ? 'year' : 'fy';
       s.business.invoicePrefix = f.invoicePrefix.value.trim() || 'INV';
+      s.business.proformaPrefix = f.proformaPrefix?.value.trim() || 'PI';
+      s.business.quotePrefix = f.quotePrefix?.value.trim() || 'QT';
+      s.business.creditNotePrefix = f.creditNotePrefix?.value.trim() || 'CN';
+      s.business.debitNotePrefix = f.debitNotePrefix?.value.trim() || 'DN';
+      s.business.challanPrefix = f.challanPrefix?.value.trim() || 'DC';
       s.business.nextInvoiceSeq = Math.max(1, Number(f.nextInvoiceSeq.value) || 1);
       s.business.defaultHsn = f.defaultHsn.value.trim();
       s.business.defaultTermsDays = Math.max(0, Number(f.defaultTermsDays.value) || 14);
       if (f.template?.value) s.business.template = f.template.value;
+      if (f.printFormat?.value) s.business.printFormat = f.printFormat.value;
       s.business.signatureText = f.signatureText.value.trim();
       s.business.showHsn = f.showHsn.checked;
       s.onboardingComplete = true;
       s.isDemoData = false;
+      logAudit('Updated Settings', s.business.name || 'Business profile');
     });
     ctx.toast('Business & GST settings saved!', 'success');
+  });
+
+  root.querySelectorAll('[data-switch-biz]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.switchBiz === getActiveBusinessId()) return;
+      switchBusinessWorkspace(btn.dataset.switchBiz);
+      ctx.toast('Switched business workspace.', 'success');
+    });
+  });
+
+  root.querySelector('#new-biz-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = e.target.bizName.value.trim();
+    if (!name) return;
+    createBusinessWorkspace(name);
+    ctx.toast(`Created workspace "${name}".`, 'success');
   });
 
   const handleUpload = (id, key, label) => {
@@ -6883,18 +10201,21 @@ function bindSettingsEvents(root, ctx) {
   });
 
   root.querySelector('[data-action="backup-json"]')?.addEventListener('click', () => {
-    downloadFile(`billcraft-backup-${new Date().toISOString().slice(0, 10)}.json`, exportJsonBackup(), 'application/json');
-    ctx.toast('Backup JSON downloaded.', 'success');
+    downloadFile(`billcraft-backup-v2-${new Date().toISOString().slice(0, 10)}.json`, exportJsonBackup(), 'application/json');
+    ctx.toast('Full v2.0 backup JSON downloaded.', 'success');
   });
 
   root.querySelector('#restore-file-input')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      importJsonBackup(await file.text());
-      ctx.toast('Backup restored!', 'success');
+      const text = await file.text();
+      const parsed = parseBackupJson(text);
+      openRestoreChoiceModal(text, parsed, ctx);
     } catch (err) {
-      ctx.toast(err.message || 'Could not restore backup.', 'warning');
+      ctx.toast(err.message || 'Invalid backup JSON file.', 'warning');
+    } finally {
+      e.target.value = '';
     }
   });
 
@@ -7511,6 +10832,330 @@ function bindWizardEvents(root, ctx) {
 Object.defineProperty(__exp, "resetWizard", { get: () => resetWizard, enumerable: true });
 Object.defineProperty(__exp, "renderWizardView", { get: () => renderWizardView, enumerable: true });
 Object.defineProperty(__exp, "bindWizardEvents", { get: () => bindWizardEvents, enumerable: true });
+
+  };
+  __mods["src/views/suppliers.js"] = function(__exp, __req) {
+const { buildCsv, esc, formatDate, formatMoney, round2, todayIso, uid } = __req("src/lib/format.js");
+const { downloadFile } = __req("src/lib/exports.js");
+const { icon } = __req("src/lib/icons.js");
+const { INDIAN_STATES, getStateByCode, validateGstin } = __req("src/lib/india.js");
+const { getSupplierById, logAudit } = __req("src/lib/store.js");
+let activeTab = 'suppliers'; // 'suppliers' | 'purchases'
+
+function renderSuppliersView(state) {
+  const cur = state.business.defaultCurrency || 'INR';
+  const suppliers = state.suppliers || [];
+  const purchases = state.purchases || [];
+
+  const totalPurchased = round2(purchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+  const totalItc = round2(purchases.reduce((s, p) => s + Number(p.taxAmount || 0), 0));
+  const totalPaid = round2(purchases.reduce((s, p) => s + Number(p.paidAmount || 0), 0));
+  const payable = round2(Math.max(0, totalPurchased - totalPaid));
+
+  return `
+    <div class="bc-page">
+      <div class="bc-page-head">
+        <div>
+          <h1 class="bc-page-title">Suppliers & Purchases</h1>
+          <p class="bc-page-sub">Track vendor GSTINs, inward purchase bills, Input Tax Credit (ITC for GSTR-3B prep), and payables separately from operating expenses.</p>
+        </div>
+        <div class="bc-head-actions">
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="export-purchases-csv">${icon('download', 15)} Export CSV</button>
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="add-purchase">${icon('plus', 15)} Purchase Bill</button>
+          <button type="button" class="bc-btn bc-btn-primary" data-action="add-supplier">${icon('plus', 15)} Add Supplier</button>
+        </div>
+      </div>
+
+      <div class="bc-kpi-grid">
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Total Purchases</div>
+          <div class="bc-kpi-val">${esc(formatMoney(totalPurchased, cur))}</div>
+          <div class="bc-kpi-meta">${purchases.length} bill(s) recorded</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Input GST / ITC</div>
+          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalItc, cur))}</div>
+          <div class="bc-kpi-meta">Synced to GSTR-3B Prep</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Paid to Suppliers</div>
+          <div class="bc-kpi-val">${esc(formatMoney(totalPaid, cur))}</div>
+          <div class="bc-kpi-meta">Recorded settlements</div>
+        </div>
+        <div class="bc-kpi-card">
+          <div class="bc-kpi-label">Payables Outstanding</div>
+          <div class="bc-kpi-val ${payable > 0 ? 'bc-kpi-danger' : ''}">${esc(formatMoney(payable, cur))}</div>
+          <div class="bc-kpi-meta">${suppliers.length} supplier profile(s)</div>
+        </div>
+      </div>
+
+      <div class="bc-tabs-row">
+        <button type="button" class="bc-tab-btn ${activeTab === 'suppliers' ? 'active' : ''}" data-sup-tab="suppliers">Suppliers (${suppliers.length})</button>
+        <button type="button" class="bc-tab-btn ${activeTab === 'purchases' ? 'active' : ''}" data-sup-tab="purchases">Purchase Bills & ITC (${purchases.length})</button>
+      </div>
+
+      ${
+        activeTab === 'purchases'
+          ? `<div class="bc-card">
+              <h3>Purchase Register (${purchases.length})</h3>
+              ${
+                purchases.length
+                  ? `<div class="bc-table-wrap">
+                      <table class="bc-table">
+                        <thead><tr><th>Date</th><th>Bill #</th><th>Supplier</th><th class="bc-num">Taxable</th><th class="bc-num">Input GST</th><th class="bc-num">Total</th><th class="bc-num">Paid</th><th class="bc-num">Due</th><th class="bc-right">Actions</th></tr></thead>
+                        <tbody>
+                          ${[...purchases]
+                            .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+                            .map((p) => {
+                              const sup = getSupplierById(p.supplierId);
+                              const due = round2(Math.max(0, Number(p.totalAmount || 0) - Number(p.paidAmount || 0)));
+                              return `<tr>
+                                <td>${esc(formatDate(p.date))}</td>
+                                <td><strong>${esc(p.billNumber || '—')}</strong></td>
+                                <td>${esc(sup?.name || p.supplierName || '—')}</td>
+                                <td class="bc-num">${esc(formatMoney(p.taxableAmount || 0, cur))}</td>
+                                <td class="bc-num bc-kpi-pos">${esc(formatMoney(p.taxAmount || 0, cur))}</td>
+                                <td class="bc-num"><strong>${esc(formatMoney(p.totalAmount || 0, cur))}</strong></td>
+                                <td class="bc-num">${esc(formatMoney(p.paidAmount || 0, cur))}</td>
+                                <td class="bc-num ${due > 0 ? 'bc-kpi-danger' : ''}">${esc(formatMoney(due, cur))}</td>
+                                <td class="bc-right">
+                                  <div class="bc-row-actions">
+                                    ${due > 0 ? `<button type="button" class="bc-icon-btn bc-accent-text" title="Mark Paid" data-action="pay-purchase" data-id="${esc(p.id)}">${icon('checkCircle', 14)}</button>` : ''}
+                                    <button type="button" class="bc-icon-btn bc-danger-icon" title="Delete" data-action="delete-purchase" data-id="${esc(p.id)}">${icon('trash', 14)}</button>
+                                  </div>
+                                </td>
+                              </tr>`;
+                            })
+                            .join('')}
+                        </tbody>
+                      </table>
+                    </div>`
+                  : `<div class="bc-empty"><p>No purchase bills yet. Record inward GST bills to automatically populate ITC in GSTR-3B Prep.</p></div>`
+              }
+            </div>`
+          : `<div class="bc-card">
+              ${
+                suppliers.length
+                  ? `<div class="bc-client-grid">
+                      ${suppliers
+                        .map((sup) => {
+                          const bills = purchases.filter((p) => p.supplierId === sup.id);
+                          const tot = round2(bills.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+                          const due = round2(bills.reduce((s, p) => s + Math.max(0, Number(p.totalAmount || 0) - Number(p.paidAmount || 0)), 0));
+                          return `<div class="bc-card bc-client-card">
+                            <div class="bc-client-head">
+                              <div class="bc-client-avatar">${icon('truck', 18)}</div>
+                              <div class="bc-client-info">
+                                <h3>${esc(sup.name)}</h3>
+                                <div class="bc-text-xs bc-text-muted">${esc(sup.state || sup.email || 'Supplier')}</div>
+                              </div>
+                              <div class="bc-row-actions">
+                                <button type="button" class="bc-icon-btn" data-action="edit-supplier" data-id="${esc(sup.id)}">${icon('edit', 14)}</button>
+                                <button type="button" class="bc-icon-btn bc-danger-icon" data-action="delete-supplier" data-id="${esc(sup.id)}">${icon('trash', 14)}</button>
+                              </div>
+                            </div>
+                            <div class="bc-client-meta">
+                              ${sup.taxId ? `<div>${icon('shield', 13)} GSTIN: ${esc(sup.taxId)}</div>` : ''}
+                              ${sup.phone ? `<div>${icon('message', 13)} ${esc(sup.phone)}</div>` : ''}
+                              ${sup.email ? `<div>${icon('mail', 13)} ${esc(sup.email)}</div>` : ''}
+                            </div>
+                            <div class="bc-client-stats">
+                              <div><span>Purchased</span><strong>${esc(formatMoney(tot, cur))}</strong></div>
+                              <div><span>Payable</span><strong class="${due > 0 ? 'bc-kpi-danger' : ''}">${esc(formatMoney(due, cur))}</strong></div>
+                              <div><span>Bills</span><strong>${bills.length}</strong></div>
+                            </div>
+                          </div>`;
+                        })
+                        .join('')}
+                    </div>`
+                  : `<div class="bc-empty"><p>No suppliers added yet.</p><button type="button" class="bc-btn bc-btn-primary" data-action="add-supplier">Add First Supplier</button></div>`
+              }
+            </div>`
+      }
+    </div>
+  `;
+}
+
+function openSupplierModal(supId, ctx) {
+  const existing = supId ? getSupplierById(supId) : null;
+  const host = document.getElementById('modal-host');
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal" role="dialog" aria-modal="true" aria-label="Supplier">
+        <div class="bc-modal-head"><h2 class="bc-modal-title">${existing ? 'Edit Supplier' : 'Add Supplier'}</h2><button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button></div>
+        <form class="bc-modal-body bc-form-stack" id="sup-form">
+          <label class="bc-field"><span>Supplier Name *</span><input type="text" name="name" class="bc-input" required value="${esc(existing?.name || '')}" /></label>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>GSTIN</span><input type="text" name="taxId" id="sup-gst" class="bc-input bc-mono-input" value="${esc(existing?.taxId || '')}" style="text-transform:uppercase;" /><span class="bc-text-xs bc-text-muted" id="sup-gst-hint"></span></label>
+            <label class="bc-field"><span>State</span><select name="stateCode" id="sup-state" class="bc-input"><option value="">— Select —</option>${INDIAN_STATES.map((s) => `<option value="${s.code}" ${existing?.stateCode === s.code ? 'selected' : ''}>${esc(s.name)} (${s.code})</option>`).join('')}</select></label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Phone</span><input type="text" name="phone" class="bc-input" value="${esc(existing?.phone || '')}" /></label>
+            <label class="bc-field"><span>Email</span><input type="email" name="email" class="bc-input" value="${esc(existing?.email || '')}" /></label>
+          </div>
+          <label class="bc-field"><span>Address</span><input type="text" name="address" class="bc-input" value="${esc(existing?.address || '')}" /></label>
+          <div class="bc-modal-foot"><button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button><button type="submit" class="bc-btn bc-btn-primary">Save Supplier</button></div>
+        </form>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) => el.addEventListener('click', (e) => { if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = ''; }));
+  host.querySelector('#sup-gst')?.addEventListener('input', (e) => {
+    const val = e.target.value.toUpperCase();
+    e.target.value = val;
+    const chk = validateGstin(val);
+    const hint = host.querySelector('#sup-gst-hint');
+    if (hint) { hint.textContent = chk.message; hint.className = `bc-text-xs ${chk.valid ? 'bc-accent-text' : 'bc-kpi-danger'}`; }
+    if (chk.stateCode) host.querySelector('#sup-state').value = chk.stateCode;
+  });
+  host.querySelector('#sup-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const stObj = getStateByCode(f.stateCode.value);
+    const item = {
+      id: existing?.id || uid('sup'),
+      name: f.name.value.trim(),
+      taxId: f.taxId.value.trim().toUpperCase(),
+      stateCode: stObj?.code || '',
+      state: stObj?.name || '',
+      phone: f.phone.value.trim(),
+      email: f.email.value.trim(),
+      address: f.address.value.trim(),
+    };
+    ctx.updateState((s) => {
+      s.suppliers = s.suppliers || [];
+      const idx = s.suppliers.findIndex((x) => x.id === item.id);
+      if (idx >= 0) s.suppliers[idx] = item;
+      else s.suppliers.unshift(item);
+      logAudit(existing ? 'Updated Supplier' : 'Added Supplier', item.name);
+    });
+    host.innerHTML = '';
+    ctx.toast('Supplier saved.', 'success');
+  });
+}
+
+function openPurchaseModal(ctx) {
+  const s = ctx.getState();
+  const cur = s.business.defaultCurrency || 'INR';
+  const host = document.getElementById('modal-host');
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal" role="dialog" aria-modal="true" aria-label="Record Purchase Bill">
+        <div class="bc-modal-head"><h2 class="bc-modal-title">Record Purchase Bill (ITC)</h2><button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button></div>
+        <form class="bc-modal-body bc-form-stack" id="pur-form">
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Supplier</span>
+              <select name="supplierId" class="bc-input">
+                <option value="">— Walk-in / Other —</option>
+                ${(s.suppliers || []).map((sup) => `<option value="${esc(sup.id)}">${esc(sup.name)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="bc-field"><span>Vendor Bill # *</span><input type="text" name="billNumber" class="bc-input" required placeholder="BILL-001" /></label>
+            <label class="bc-field"><span>Date</span><input type="date" name="date" class="bc-input" value="${todayIso()}" required /></label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Taxable Amount *</span><input type="number" step="0.01" min="0" name="taxableAmount" id="pur-taxable" class="bc-input" required /></label>
+            <label class="bc-field"><span>Input GST (ITC)</span><input type="number" step="0.01" min="0" name="taxAmount" id="pur-tax" class="bc-input" value="0" /></label>
+            <label class="bc-field"><span>Paid Now</span><input type="number" step="0.01" min="0" name="paidAmount" class="bc-input" value="0" /></label>
+          </div>
+          <label class="bc-field"><span>Notes / Items</span><input type="text" name="note" class="bc-input" placeholder="e.g. Raw materials, stock restock" /></label>
+          <p class="bc-text-xs bc-text-muted" id="pur-tot-hint" style="margin:0;">Total Bill: ${esc(formatMoney(0, cur))}</p>
+          <div class="bc-modal-foot"><button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button><button type="submit" class="bc-btn bc-btn-primary">Save Purchase</button></div>
+        </form>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) => el.addEventListener('click', (e) => { if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = ''; }));
+  const tx = host.querySelector('#pur-taxable');
+  const gst = host.querySelector('#pur-tax');
+  const hint = host.querySelector('#pur-tot-hint');
+  const upd = () => {
+    const tot = round2((Number(tx.value) || 0) + (Number(gst.value) || 0));
+    hint.textContent = `Total Bill: ${formatMoney(tot, cur)}`;
+  };
+  tx?.addEventListener('input', upd);
+  gst?.addEventListener('input', upd);
+  host.querySelector('#pur-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const taxableAmount = round2(Number(f.taxableAmount.value) || 0);
+    const taxAmount = round2(Number(f.taxAmount.value) || 0);
+    const totalAmount = round2(taxableAmount + taxAmount);
+    const paidAmount = round2(Math.min(totalAmount, Number(f.paidAmount.value) || 0));
+    const sup = getSupplierById(f.supplierId.value);
+    ctx.updateState((st) => {
+      st.purchases = st.purchases || [];
+      st.purchases.unshift({
+        id: uid('pur'),
+        supplierId: f.supplierId.value,
+        supplierName: sup?.name || 'Supplier',
+        billNumber: f.billNumber.value.trim(),
+        date: f.date.value || todayIso(),
+        currency: cur,
+        taxableAmount,
+        taxAmount,
+        totalAmount,
+        paidAmount,
+        note: f.note.value.trim(),
+      });
+      logAudit('Recorded Purchase Bill', `${f.billNumber.value.trim()} (${formatMoney(totalAmount, cur)})`);
+    });
+    activeTab = 'purchases';
+    host.innerHTML = '';
+    ctx.toast('Purchase bill & ITC saved.', 'success');
+  });
+}
+
+function bindSuppliersEvents(root, ctx) {
+  root.querySelectorAll('[data-sup-tab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.supTab;
+      ctx.rerender();
+    }),
+  );
+  root.querySelector('[data-action="add-supplier"]')?.addEventListener('click', () => openSupplierModal(null, ctx));
+  root.querySelectorAll('[data-action="edit-supplier"]').forEach((b) => b.addEventListener('click', () => openSupplierModal(b.dataset.id, ctx)));
+  root.querySelectorAll('[data-action="delete-supplier"]').forEach((b) =>
+    b.addEventListener('click', () => {
+      ctx.updateState((s) => {
+        s.suppliers = (s.suppliers || []).filter((x) => x.id !== b.dataset.id);
+        logAudit('Deleted Supplier', b.dataset.id);
+      });
+      ctx.toast('Supplier removed.', 'info');
+    }),
+  );
+  root.querySelector('[data-action="add-purchase"]')?.addEventListener('click', () => openPurchaseModal(ctx));
+  root.querySelectorAll('[data-action="pay-purchase"]').forEach((b) =>
+    b.addEventListener('click', () => {
+      ctx.updateState((s) => {
+        const p = (s.purchases || []).find((x) => x.id === b.dataset.id);
+        if (p) {
+          p.paidAmount = p.totalAmount;
+          logAudit('Settled Purchase Bill', p.billNumber);
+        }
+      });
+      ctx.toast('Purchase bill marked paid.', 'success');
+    }),
+  );
+  root.querySelectorAll('[data-action="delete-purchase"]').forEach((b) =>
+    b.addEventListener('click', () => {
+      ctx.updateState((s) => {
+        s.purchases = (s.purchases || []).filter((x) => x.id !== b.dataset.id);
+      });
+      ctx.toast('Purchase bill deleted.', 'info');
+    }),
+  );
+  root.querySelector('[data-action="export-purchases-csv"]')?.addEventListener('click', () => {
+    const purchases = ctx.getState().purchases || [];
+    const csv = buildCsv(
+      ['Date', 'Bill #', 'Supplier', 'Taxable', 'Input GST', 'Total', 'Paid', 'Note'],
+      purchases.map((p) => [p.date, p.billNumber, p.supplierName, p.taxableAmount, p.taxAmount, p.totalAmount, p.paidAmount, p.note]),
+    );
+    downloadFile(`billcraft-purchases-${todayIso()}.csv`, csv, 'text/csv;charset=utf-8');
+    ctx.toast('Exported purchases CSV.', 'success');
+  });
+}
+
+Object.defineProperty(__exp, "renderSuppliersView", { get: () => renderSuppliersView, enumerable: true });
+Object.defineProperty(__exp, "bindSuppliersEvents", { get: () => bindSuppliersEvents, enumerable: true });
 
   };
   __req("src/main.js");

@@ -27,32 +27,62 @@ export const INVOICE_TEMPLATES = [
 
 const TEMPLATE_IDS = INVOICE_TEMPLATES.map((t) => t.id);
 
+export const PRINT_FORMATS = [
+  { id: 'a4', name: 'A4 Standard', desc: 'Full-page GST invoice' },
+  { id: 'a5', name: 'A5 Compact', desc: 'Half-page B2B trader slip' },
+  { id: 'thermal', name: '80mm Thermal', desc: 'Retail POS receipt' },
+];
+
+const PRINT_FORMAT_IDS = PRINT_FORMATS.map((f) => f.id);
+
 /**
- * Renders a print-ready A4 Invoice or Quote document in 6 designer templates:
- * - 'studio', 'modern', 'classic', 'executive', 'minimal', 'gst_boxed'
- * Includes India GSTIN/PAN, Place of Supply, HSN/SAC, mixed GST rates, UPI QR, and Signature.
+ * Renders a print-ready Invoice, Proforma, Quote, Credit Note, Debit Note, or Delivery Challan
+ * in 6 designer templates and 3 print formats (A4 Standard, A5 Compact, 80mm Thermal POS).
+ * Includes India GSTIN/PAN, Place of Supply, HSN/SAC, mixed GST slabs, RCM, TDS, UPI QR, and Signature.
  */
 export function renderDocumentHtml(doc, client, business, opts = {}) {
   const totals = computeDocumentTotals(doc);
   const effectiveStatus = getEffectiveStatus(doc);
-  const currency = doc.currency || business.defaultCurrency || 'INR';
-  const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : business.accentColor || '#059669';
-  const template = TEMPLATE_IDS.includes(doc.template) ? doc.template : TEMPLATE_IDS.includes(business.template) ? business.template : 'studio';
-  const isQuote = doc.type === 'quote';
+  const biz = opts.useSnapshot && doc.businessSnapshot ? { ...business, ...doc.businessSnapshot } : business;
+  const cli = client || doc.clientSnapshot || null;
+  const currency = doc.currency || biz.defaultCurrency || 'INR';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : biz.accentColor || '#059669';
+  const template = TEMPLATE_IDS.includes(doc.template) ? doc.template : TEMPLATE_IDS.includes(biz.template) ? biz.template : 'studio';
+  const rawFmt = opts.printFormat || doc.printFormat || biz.printFormat || 'a4';
+  const printFormat = PRINT_FORMAT_IDS.includes(rawFmt) ? rawFmt : 'a4';
+  const docType = doc.type || 'invoice';
+  const isQuote = docType === 'quote';
+  const isChallan = docType === 'challan';
+  const isProforma = docType === 'proforma';
+  const isNote = docType === 'credit_note' || docType === 'debit_note';
+  const isNonPayableDoc = isQuote || isChallan || isProforma || docType === 'credit_note';
   const isGstDoc = doc.taxMode === 'gst_intra' || doc.taxMode === 'gst_inter';
-  const titleLabel = isQuote ? 'QUOTE / ESTIMATE' : isGstDoc ? 'TAX INVOICE' : 'INVOICE';
-  const showWatermark = APP_CONFIG.freeForNow ? false : (opts.forceWatermark ?? !(isPro() && business.hideBranding));
-  const logoSrc = isPro() || opts.previewMode ? safeUrl(business.logoDataUrl, true) : '';
-  const sigSrc = safeUrl(business.signatureDataUrl, true);
-  const sigText = String(business.signatureText || business.ownerName || '').trim();
+  const titleLabel =
+    docType === 'quote'
+      ? 'QUOTE / ESTIMATE'
+      : docType === 'proforma'
+        ? 'PROFORMA INVOICE'
+        : docType === 'credit_note'
+          ? 'CREDIT NOTE'
+          : docType === 'debit_note'
+            ? 'DEBIT NOTE'
+            : docType === 'challan'
+              ? 'DELIVERY CHALLAN'
+              : isGstDoc
+                ? 'TAX INVOICE'
+                : 'INVOICE';
+  const showWatermark = APP_CONFIG.freeForNow ? false : (opts.forceWatermark ?? !(isPro() && biz.hideBranding));
+  const logoSrc = isPro() || opts.previewMode ? safeUrl(biz.logoDataUrl, true) : '';
+  const sigSrc = safeUrl(biz.signatureDataUrl, true);
+  const sigText = String(biz.signatureText || biz.ownerName || '').trim();
 
-  const payUrl = safeUrl(doc.payLink || business.paymentLink, false);
+  const payUrl = safeUrl(doc.payLink || biz.paymentLink, false);
   const upiAmount = totals.balanceDue > 0 ? totals.balanceDue : totals.total;
   const upiUri =
-    doc.showUpiQr && business.upiId
+    !isChallan && !isNote && doc.showUpiQr && biz.upiId
       ? buildUpiUri({
-          upiId: business.upiId,
-          payeeName: business.name || business.ownerName || APP_CONFIG.brandName,
+          upiId: biz.upiId,
+          payeeName: biz.name || biz.ownerName || APP_CONFIG.brandName,
           amount: currency === 'INR' ? upiAmount : 0,
           note: `${doc.number}`,
           ref: doc.number,
@@ -62,14 +92,14 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
   let qrHtml = '';
   let qrCaption = '';
   if (upiUri) {
-    qrHtml = qrSvg(upiUri, 92, '#0f172a', '#ffffff');
+    qrHtml = qrSvg(upiUri, printFormat === 'thermal' ? 76 : 92, '#0f172a', '#ffffff');
     qrCaption = currency === 'INR' ? `Scan & Pay ${formatMoney(upiAmount, 'INR')}` : 'Scan to pay via UPI';
-  } else if (doc.showPayLink && payUrl && payUrl.length <= 180) {
-    qrHtml = qrSvg(payUrl, 92, '#0f172a', '#ffffff');
+  } else if (!isChallan && doc.showPayLink && payUrl && payUrl.length <= 180) {
+    qrHtml = qrSvg(payUrl, printFormat === 'thermal' ? 76 : 92, '#0f172a', '#ffffff');
     qrCaption = 'Scan to pay online';
   }
 
-  const showHsn = Boolean(business.showHsn !== false && (totals.items.some((it) => String(it.hsn || '').trim()) || isGstDoc));
+  const showHsn = Boolean(biz.showHsn !== false && (totals.items.some((it) => String(it.hsn || '').trim()) || isGstDoc));
   const showItemDiscount = totals.items.some((it) => it.discountPct > 0);
   const showItemTax = doc.taxMode !== 'none' && totals.hasLineTax;
 
@@ -91,17 +121,17 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
   const statusBadge =
     effectiveStatus === 'void'
       ? `<span class="doc-stamp doc-stamp-void">VOID</span>`
-      : !isQuote && effectiveStatus === 'paid'
+      : !isNonPayableDoc && effectiveStatus === 'paid'
         ? `<span class="doc-stamp doc-stamp-paid">PAID</span>`
-        : !isQuote && effectiveStatus === 'overdue'
+        : !isNonPayableDoc && effectiveStatus === 'overdue'
           ? `<span class="doc-stamp doc-stamp-overdue">OVERDUE</span>`
-          : !isQuote && effectiveStatus === 'partial'
+          : !isNonPayableDoc && effectiveStatus === 'partial'
             ? `<span class="doc-stamp doc-stamp-partial">PARTIAL</span>`
             : '';
 
-  const businessAddress = [business.address, business.city, business.state ? `${business.state}${business.stateCode ? ' (' + business.stateCode + ')' : ''}` : '', business.country].filter(Boolean).join(', ');
-  const clientAddress = [client?.address, client?.state ? `${client.state}${client.stateCode ? ' (' + client.stateCode + ')' : ''}` : ''].filter(Boolean).join(', ');
-  const posLabel = formatPlaceOfSupply(doc.placeOfSupply || client?.stateCode || client?.state || '');
+  const businessAddress = [biz.address, biz.city, biz.state ? `${biz.state}${biz.stateCode ? ' (' + biz.stateCode + ')' : ''}` : '', biz.country].filter(Boolean).join(', ');
+  const clientAddress = [cli?.address, cli?.state ? `${cli.state}${cli.stateCode ? ' (' + cli.stateCode + ')' : ''}` : ''].filter(Boolean).join(', ');
+  const posLabel = formatPlaceOfSupply(doc.placeOfSupply || cli?.stateCode || cli?.state || '');
 
   const taxIdLine = (prefix, id, pan) => {
     const parts = [];
@@ -110,17 +140,17 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
     return parts.join(' · ');
   };
 
-  const sellerTaxMeta = taxIdLine(isGstDoc || business.gstRegistered ? 'GSTIN' : 'Tax ID', business.taxId, business.pan);
+  const sellerTaxMeta = taxIdLine(isGstDoc || biz.gstRegistered ? 'GSTIN' : 'Tax ID', biz.taxId, biz.pan);
 
   const headerHtml =
-    template === 'modern'
+    template === 'modern' && printFormat !== 'thermal'
       ? `
       <div class="doc-modern-band" style="background:${accent}">
         <div class="doc-brand-col">
-          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-name-inv">${esc(business.name || 'Your Business')}</div>`}
-          ${logoSrc && business.name ? `<div class="doc-brand-sub-inv">${esc(business.name)}</div>` : ''}
+          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-name-inv">${esc(biz.name || 'Your Business')}</div>`}
+          ${logoSrc && biz.name ? `<div class="doc-brand-sub-inv">${esc(biz.name)}</div>` : ''}
           ${businessAddress ? `<div class="doc-meta-inv">${esc(businessAddress)}</div>` : ''}
-          ${business.email ? `<div class="doc-meta-inv">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${biz.email ? `<div class="doc-meta-inv">${esc(biz.email)}${biz.phone ? ' · ' + esc(biz.phone) : ''}</div>` : ''}
           ${sellerTaxMeta ? `<div class="doc-meta-inv">${sellerTaxMeta}</div>` : ''}
         </div>
         <div class="doc-title-col">
@@ -129,15 +159,15 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
           ${statusBadge}
         </div>
       </div>`
-      : template === 'executive'
+      : template === 'executive' && printFormat !== 'thermal'
         ? `
       <div class="doc-exec-band">
         <div class="doc-exec-accent" style="background:${accent}"></div>
         <div class="doc-brand-col">
-          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((business.name || 'B').slice(0, 1).toUpperCase())}</div>`}
-          <div class="doc-brand-name-inv">${esc(business.name || 'Your Business')}</div>
+          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((biz.name || 'B').slice(0, 1).toUpperCase())}</div>`}
+          <div class="doc-brand-name-inv">${esc(biz.name || 'Your Business')}</div>
           ${businessAddress ? `<div class="doc-meta-inv">${esc(businessAddress)}</div>` : ''}
-          ${business.email ? `<div class="doc-meta-inv">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${biz.email ? `<div class="doc-meta-inv">${esc(biz.email)}${biz.phone ? ' · ' + esc(biz.phone) : ''}</div>` : ''}
           ${sellerTaxMeta ? `<div class="doc-meta-inv">${sellerTaxMeta}</div>` : ''}
         </div>
         <div class="doc-title-col">
@@ -146,7 +176,7 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
           ${statusBadge}
         </div>
       </div>`
-        : template === 'gst_boxed'
+        : template === 'gst_boxed' && printFormat !== 'thermal'
           ? `
       <div class="doc-gst-title-bar" style="background:${accent}14;border-bottom-color:${accent}">
         <span class="doc-gst-title-text" style="color:${accent}">${esc(titleLabel)}</span>
@@ -155,27 +185,29 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
       <div class="doc-header doc-header-gst">
         <div class="doc-brand-col">
           ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : ''}
-          <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
-          ${business.ownerName ? `<div class="doc-meta">${esc(business.ownerName)}</div>` : ''}
+          <div class="doc-brand-name">${esc(biz.name || 'Your Business')}</div>
+          ${biz.ownerName ? `<div class="doc-meta">${esc(biz.ownerName)}</div>` : ''}
           ${businessAddress ? `<div class="doc-meta">${esc(businessAddress)}</div>` : ''}
-          ${business.email ? `<div class="doc-meta">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${biz.email ? `<div class="doc-meta">${esc(biz.email)}${biz.phone ? ' · ' + esc(biz.phone) : ''}</div>` : ''}
           ${sellerTaxMeta ? `<div class="doc-meta"><strong>${sellerTaxMeta}</strong></div>` : ''}
         </div>
         <div class="doc-title-col doc-gst-meta-box">
-          <div class="doc-kv"><span>Invoice Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
-          <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
+          <div class="doc-kv"><span>Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
+          <div class="doc-kv"><span>${isQuote ? 'Valid Until' : isChallan ? 'Delivery Date' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
           ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
+          ${isNote && doc.originalInvoiceNumber ? `<div class="doc-kv"><span>Against Inv #</span><strong>${esc(doc.originalInvoiceNumber)}</strong></div>` : ''}
+          ${isNote && doc.originalInvoiceDate ? `<div class="doc-kv"><span>Inv Date</span><strong>${esc(formatDate(doc.originalInvoiceDate))}</strong></div>` : ''}
           ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
         </div>
       </div>`
           : `
       <div class="doc-header">
         <div class="doc-brand-col">
-          ${template === 'minimal' ? (logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : '') : logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((business.name || 'B').slice(0, 1).toUpperCase())}</div>`}
-          <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
-          ${business.ownerName ? `<div class="doc-meta">${esc(business.ownerName)}</div>` : ''}
+          ${printFormat === 'thermal' ? '' : template === 'minimal' ? (logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : '') : logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((biz.name || 'B').slice(0, 1).toUpperCase())}</div>`}
+          <div class="doc-brand-name">${esc(biz.name || 'Your Business')}</div>
+          ${biz.ownerName && printFormat !== 'thermal' ? `<div class="doc-meta">${esc(biz.ownerName)}</div>` : ''}
           ${businessAddress ? `<div class="doc-meta">${esc(businessAddress)}</div>` : ''}
-          ${business.email ? `<div class="doc-meta">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${biz.email || biz.phone ? `<div class="doc-meta">${esc([biz.email, biz.phone].filter(Boolean).join(' · '))}</div>` : ''}
           ${sellerTaxMeta ? `<div class="doc-meta">${sellerTaxMeta}</div>` : ''}
         </div>
         <div class="doc-title-col">
@@ -185,17 +217,21 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
         </div>
       </div>`;
 
+  const rcmBanner = totals.rcm
+    ? `<div class="doc-rcm-banner"><strong>Reverse Charge Mechanism (RCM): YES</strong> — GST of ${esc(formatMoney(totals.taxTotal, currency))} is payable directly by the recipient under reverse charge and is excluded from the payable total below.</div>`
+    : '';
+
   const paymentBlock =
-    business.bankName || business.bankAccount || business.upiId || payUrl || qrHtml
+    !isChallan && (biz.bankName || biz.bankAccount || biz.upiId || payUrl || qrHtml)
       ? `
       <div class="doc-pay-grid">
         <div class="doc-pay-info">
           <div class="doc-section-label">Payment Details</div>
-          ${business.bankHolder ? `<div><strong>Account Name:</strong> ${esc(business.bankHolder)}</div>` : ''}
-          ${business.bankName ? `<div><strong>Bank:</strong> ${esc(business.bankName)}</div>` : ''}
-          ${business.bankAccount ? `<div><strong>Account No.:</strong> ${esc(business.bankAccount)}</div>` : ''}
-          ${business.bankIfscOrRouting ? `<div><strong>IFSC / Routing:</strong> ${esc(business.bankIfscOrRouting)}</div>` : ''}
-          ${business.upiId ? `<div><strong>UPI ID:</strong> ${esc(business.upiId)}</div>` : ''}
+          ${biz.bankHolder ? `<div><strong>Account Name:</strong> ${esc(biz.bankHolder)}</div>` : ''}
+          ${biz.bankName ? `<div><strong>Bank:</strong> ${esc(biz.bankName)}</div>` : ''}
+          ${biz.bankAccount ? `<div><strong>Account No.:</strong> ${esc(biz.bankAccount)}</div>` : ''}
+          ${biz.bankIfscOrRouting ? `<div><strong>IFSC / Routing:</strong> ${esc(biz.bankIfscOrRouting)}</div>` : ''}
+          ${biz.upiId ? `<div><strong>UPI ID:</strong> ${esc(biz.upiId)}</div>` : ''}
           ${
             doc.showPayLink && payUrl
               ? `<div class="doc-pay-link-row"><strong>Pay Online:</strong> <a href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer" style="color:${accent}">${esc(payUrl)}</a></div>`
@@ -214,17 +250,18 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
       : '';
 
   const paymentsLog =
-    !isQuote && doc.payments?.length
+    !isNonPayableDoc && doc.payments?.length
       ? `
       <div class="doc-payments-log">
-        <div class="doc-section-label">Recorded Payments</div>
+        <div class="doc-section-label">Recorded Payments & TDS</div>
         ${doc.payments
-          .map(
-            (p) => `<div class="doc-pay-row">
-              <span>${esc(formatDate(p.date))} · ${esc(p.method || 'Payment')}${p.note ? ' (' + esc(p.note) + ')' : ''}</span>
+          .map((p) => {
+            const tds = Number(p.tdsAmount || 0);
+            return `<div class="doc-pay-row">
+              <span>${esc(formatDate(p.date))} · ${esc(p.method || 'Payment')}${p.note ? ' (' + esc(p.note) + ')' : ''}${tds > 0 ? ` · TDS: ${esc(formatMoney(tds, currency))}` : ''}</span>
               <strong>${esc(formatMoney(p.amount, currency))}</strong>
-            </div>`,
-          )
+            </div>`;
+          })
           .join('')}
       </div>`
       : '';
@@ -233,44 +270,52 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
     sigSrc || sigText
       ? `
       <div class="doc-sig-box">
-        <div class="doc-sig-label">For ${esc(business.name || 'Authorized Signatory')}</div>
+        <div class="doc-sig-label">For ${esc(biz.name || 'Authorized Signatory')}</div>
         ${sigSrc ? `<img class="doc-sig-img" src="${sigSrc}" alt="Signature" />` : `<div class="doc-sig-script">${esc(sigText)}</div>`}
-        <div class="doc-sig-line">Authorized Signatory</div>
+        <div class="doc-sig-line">${isChallan ? 'Receiver / Authorized Signatory' : 'Authorized Signatory'}</div>
       </div>`
       : '';
 
   return `
-  <article class="doc-paper doc-tpl-${template} ${effectiveStatus === 'void' ? 'doc-is-void' : ''}" style="--doc-accent:${accent}">
-    ${template === 'studio' ? `<div class="doc-top-bar" style="background:${accent}"></div>` : ''}
+  <article class="doc-paper doc-tpl-${template} doc-fmt-${printFormat} ${effectiveStatus === 'void' ? 'doc-is-void' : ''}" style="--doc-accent:${accent}">
+    ${template === 'studio' && printFormat !== 'thermal' ? `<div class="doc-top-bar" style="background:${accent}"></div>` : ''}
     ${headerHtml}
+    ${rcmBanner}
 
     <div class="doc-parties">
       <div class="doc-bill-to">
-        <div class="doc-section-label">${isQuote ? 'Prepared For' : 'Bill To'}</div>
-        <div class="doc-client-name">${esc(client?.name || 'Select a Client')}</div>
-        ${client?.contactName ? `<div class="doc-meta">Attn: ${esc(client.contactName)}</div>` : ''}
+        <div class="doc-section-label">${isQuote ? 'Prepared For' : isChallan ? 'Deliver To' : 'Bill To'}</div>
+        <div class="doc-client-name">${esc(cli?.name || 'Select a Client')}</div>
+        ${cli?.contactName ? `<div class="doc-meta">Attn: ${esc(cli.contactName)}</div>` : ''}
         ${clientAddress ? `<div class="doc-meta">${esc(clientAddress)}</div>` : ''}
-        ${client?.email ? `<div class="doc-meta">${esc(client.email)}</div>` : ''}
-        ${client?.phone ? `<div class="doc-meta">${esc(client.phone)}</div>` : ''}
-        ${client?.taxId ? `<div class="doc-meta">${isGstDoc ? 'GSTIN' : 'Tax ID'}: ${esc(client.taxId)}</div>` : ''}
-        ${client?.shippingAddress ? `<div class="doc-meta doc-ship-meta"><strong>Ship To:</strong> ${esc(client.shippingAddress)}</div>` : ''}
+        ${cli?.email ? `<div class="doc-meta">${esc(cli.email)}</div>` : ''}
+        ${cli?.phone ? `<div class="doc-meta">${esc(cli.phone)}</div>` : ''}
+        ${cli?.taxId ? `<div class="doc-meta">${isGstDoc ? 'GSTIN' : 'Tax ID'}: ${esc(cli.taxId)}</div>` : ''}
+        ${cli?.shippingAddress ? `<div class="doc-meta doc-ship-meta"><strong>Ship To:</strong> ${esc(cli.shippingAddress)}</div>` : ''}
       </div>
       ${
-        template === 'gst_boxed'
+        template === 'gst_boxed' && printFormat !== 'thermal'
           ? `<div class="doc-dates-card doc-gst-bal-box">
               <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
-              ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : `<div class="doc-kv"><span>Total Value</span><strong style="color:${accent}">${esc(formatMoney(totals.total, currency))}</strong></div>`}
+              ${totals.rcm ? `<div class="doc-kv"><span>Reverse Charge</span><strong>Yes</strong></div>` : ''}
+              ${totals.pricingMode === 'inclusive' ? `<div class="doc-kv"><span>Pricing</span><strong>Tax-Inclusive</strong></div>` : ''}
+              ${!isNonPayableDoc ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : `<div class="doc-kv"><span>Total Value</span><strong style="color:${accent}">${esc(formatMoney(totals.total, currency))}</strong></div>`}
             </div>`
           : `<div class="doc-dates-card">
               <div class="doc-kv"><span>Issue Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
-              <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
+              <div class="doc-kv"><span>${isQuote ? 'Valid Until' : isChallan ? 'Dispatch Date' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
               ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
+              ${isNote && doc.originalInvoiceNumber ? `<div class="doc-kv"><span>Against Inv #</span><strong>${esc(doc.originalInvoiceNumber)}</strong></div>` : ''}
+              ${isNote && doc.originalInvoiceDate ? `<div class="doc-kv"><span>Orig. Date</span><strong>${esc(formatDate(doc.originalInvoiceDate))}</strong></div>` : ''}
               ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
               <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
-              ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : ''}
+              ${totals.rcm ? `<div class="doc-kv"><span>Reverse Charge</span><strong>Yes (RCM)</strong></div>` : ''}
+              ${!isNonPayableDoc ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : ''}
             </div>`
       }
     </div>
+
+    ${totals.pricingMode === 'inclusive' ? `<div class="doc-pricing-note">Rates entered are tax-inclusive; GST has been extracted for the taxable breakdown below.</div>` : ''}
 
     <div class="doc-table-wrap">
       <table class="doc-table">
@@ -298,17 +343,20 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
         ${paymentsLog}
       </div>
       <div class="doc-totals-col">
-        <div class="doc-tot-row"><span>Subtotal</span><span>${esc(formatMoney(totals.subtotal, currency))}</span></div>
+        <div class="doc-tot-row"><span>${totals.pricingMode === 'inclusive' ? 'Taxable Subtotal' : 'Subtotal'}</span><span>${esc(formatMoney(totals.subtotal, currency))}</span></div>
         ${totals.itemDiscountTotal > 0 ? `<div class="doc-tot-row"><span>Line Discounts</span><span>−${esc(formatMoney(totals.itemDiscountTotal, currency))}</span></div>` : ''}
         ${totals.docDiscountAmt > 0 ? `<div class="doc-tot-row"><span>Discount${doc.discountType === 'percent' ? ` (${esc(doc.discountValue)}%)` : ''}</span><span>−${esc(formatMoney(totals.docDiscountAmt, currency))}</span></div>` : ''}
-        ${totals.taxLines.map((tl) => `<div class="doc-tot-row"><span>${esc(tl.label)}</span><span>${esc(formatMoney(tl.amount, currency))}</span></div>`).join('')}
+        ${totals.taxLines.map((tl) => `<div class="doc-tot-row ${totals.rcm ? 'doc-tot-rcm' : ''}"><span>${esc(tl.label)}${totals.rcm ? ' (RCM*)' : ''}</span><span>${esc(formatMoney(tl.amount, currency))}</span></div>`).join('')}
+        ${totals.shippingCharge > 0 ? `<div class="doc-tot-row"><span>Shipping / Addl.</span><span>${esc(formatMoney(totals.shippingCharge, currency))}</span></div>` : ''}
+        ${totals.roundOffAmt !== 0 ? `<div class="doc-tot-row"><span>Round Off</span><span>${totals.roundOffAmt > 0 ? '+' : '−'}${esc(formatMoney(Math.abs(totals.roundOffAmt), currency))}</span></div>` : ''}
         <div class="doc-tot-grand" style="border-top-color:${accent}">
-          <span>Total</span>
+          <span>${totals.rcm ? 'Payable Total' : 'Total'}</span>
           <span>${esc(formatMoney(totals.total, currency))}</span>
         </div>
-        ${!isQuote && totals.amountPaid > 0 ? `<div class="doc-tot-row doc-tot-paid"><span>Amount Paid</span><span>−${esc(formatMoney(totals.amountPaid, currency))}</span></div>` : ''}
+        ${!isNonPayableDoc && totals.netCashPaid > 0 ? `<div class="doc-tot-row doc-tot-paid"><span>Cash Received</span><span>−${esc(formatMoney(totals.netCashPaid, currency))}</span></div>` : ''}
+        ${!isNonPayableDoc && totals.tdsTotal > 0 ? `<div class="doc-tot-row doc-tot-paid"><span>TDS Deducted</span><span>−${esc(formatMoney(totals.tdsTotal, currency))}</span></div>` : ''}
         ${
-          !isQuote && totals.amountPaid > 0
+          !isNonPayableDoc && totals.amountPaid > 0
             ? `<div class="doc-tot-balance" style="background:${accent}14;color:${accent}">
                 <span>Balance Due</span>
                 <strong>${esc(formatMoney(totals.balanceDue, currency))}</strong>
@@ -329,8 +377,8 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
     </div>
 
     <div class="doc-footer">
-      <span>${esc(business.website || business.email || '')}</span>
-      ${showWatermark ? `<span class="doc-watermark">Created with <strong>${esc(APP_CONFIG.brandName)}</strong></span>` : '<span>Computer-generated invoice</span>'}
+      <span>${esc(biz.website || biz.email || '')}</span>
+      ${showWatermark ? `<span class="doc-watermark">Created with <strong>${esc(APP_CONFIG.brandName)}</strong></span>` : `<span>Computer-generated ${esc(titleLabel.toLowerCase())}</span>`}
     </div>
   </article>`;
 }

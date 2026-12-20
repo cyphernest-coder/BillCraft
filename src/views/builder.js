@@ -1,16 +1,28 @@
 import { APP_CONFIG } from '../config/pricing.js';
-import { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, todayIso, uid } from '../lib/format.js';
+import { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, round2, todayIso, uid } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { COMMON_SAC_CODES, INDIAN_STATES, resolveGstMode } from '../lib/india.js';
-import { generateNextNumber, getClientById, getDocumentById, saveDocument } from '../lib/store.js';
-import { INVOICE_TEMPLATES, renderDocumentHtml } from '../lib/templates.js';
+import { buildStatelessPayUrl } from '../lib/paylink.js';
+import {
+  bumpSequence,
+  createCreditNoteFromInvoice,
+  DOC_TYPE_META,
+  generateNextNumber,
+  getClientById,
+  getDocumentById,
+  saveDocument,
+} from '../lib/store.js';
+import { INVOICE_TEMPLATES, PRINT_FORMATS, renderDocumentHtml } from '../lib/templates.js';
 
 let draft = null;
 let draftIsNew = true;
 let draftKey = '';
 
+const ALL_DOC_TYPES = ['invoice', 'proforma', 'quote', 'credit_note', 'debit_note', 'challan'];
+
 function makeNewDraft(state, type = 'invoice', clientId = '') {
   const b = state.business;
+  const docType = ALL_DOC_TYPES.includes(type) ? type : 'invoice';
   const dueDays = Math.max(0, Number(b.defaultTermsDays) || 14);
   const client = clientId ? getClientById(clientId) : state.clients[0] || null;
   const currency = client?.currency || b.defaultCurrency || 'INR';
@@ -19,29 +31,36 @@ function makeNewDraft(state, type = 'invoice', clientId = '') {
 
   return {
     id: uid('doc'),
-    type: type === 'quote' ? 'quote' : 'invoice',
-    number: generateNextNumber(type === 'quote' ? 'quote' : 'invoice'),
+    type: docType,
+    number: generateNextNumber(docType),
     poNumber: '',
+    originalInvoiceNumber: '',
+    originalInvoiceDate: '',
     clientId: client?.id || '',
     placeOfSupply: pos,
     issueDate: todayIso(),
-    dueDate: addDaysIso(todayIso(), type === 'quote' ? 30 : dueDays),
+    dueDate: addDaysIso(todayIso(), docType === 'quote' || docType === 'proforma' ? 30 : docType === 'challan' || docType === 'credit_note' ? 0 : dueDays),
     status: 'draft',
     currency,
     taxMode,
+    pricingMode: 'exclusive',
+    rcm: false,
+    shippingCharge: 0,
+    roundOffEnabled: false,
     taxLabel: b.defaultTaxLabel || 'GST',
     taxRate: taxMode === 'none' ? 0 : Number(b.defaultTaxRate ?? 18),
     discountType: 'percent',
     discountValue: 0,
     template: b.template || 'studio',
+    printFormat: b.printFormat || 'a4',
     accentColor: b.accentColor || '#059669',
     items: [
-      { id: uid('it'), description: '', hsn: b.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' },
+      { id: uid('it'), catalogItemId: '', description: '', hsn: b.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' },
     ],
     payments: [],
     notes: b.defaultNotes || '',
-    terms: type === 'quote' ? 'Quote valid for 30 days.' : dueDays === 0 ? 'Due on receipt.' : `Net ${dueDays} days.`,
-    showUpiQr: Boolean(currency === 'INR' && b.upiId),
+    terms: docType === 'quote' ? 'Quote valid for 30 days.' : docType === 'challan' ? 'Goods delivered for approval / job work. Not a tax invoice.' : dueDays === 0 ? 'Due on receipt.' : `Net ${dueDays} days.`,
+    showUpiQr: Boolean(currency === 'INR' && b.upiId && docType !== 'challan' && docType !== 'credit_note'),
     showPayLink: Boolean(b.paymentLink),
     payLink: b.paymentLink || '',
   };
@@ -60,6 +79,8 @@ export function initBuilderDraft(state, queryParams) {
     const existing = getDocumentById(id);
     if (existing) {
       draft = JSON.parse(JSON.stringify(existing));
+      if (!draft.printFormat) draft.printFormat = state.business.printFormat || 'a4';
+      if (!draft.pricingMode) draft.pricingMode = 'exclusive';
       draftIsNew = false;
       return;
     }
@@ -71,12 +92,22 @@ export function initBuilderDraft(state, queryParams) {
 export function renderBuilderView(state, queryParams) {
   initBuilderDraft(state, queryParams);
   const client = getClientById(draft.clientId);
-  const isQuote = draft.type === 'quote';
+  const docType = draft.type || 'invoice';
+  const meta = DOC_TYPE_META[docType] || DOC_TYPE_META.invoice;
+  const isQuote = docType === 'quote' || docType === 'proforma';
+  const isNote = docType === 'credit_note' || docType === 'debit_note';
+  const isChallan = docType === 'challan';
   const isGst = draft.taxMode === 'gst_intra' || draft.taxMode === 'gst_inter';
   const statusOpts = isQuote
     ? ['draft', 'sent', 'accepted', 'declined']
-    : ['draft', 'sent', 'partial', 'paid', 'void'];
+    : isChallan
+      ? ['draft', 'dispatched', 'delivered', 'converted', 'void']
+      : isNote
+        ? ['draft', 'issued', 'void']
+        : ['draft', 'sent', 'partial', 'paid', 'void'];
   const totals = computeDocumentTotals(draft);
+  const existingInvoices = state.documents.filter((d) => d.type === 'invoice' && d.id !== draft.id);
+  const activeFmt = draft.printFormat || state.business.printFormat || 'a4';
 
   return `
     <div class="bc-page bc-builder-page">
@@ -84,11 +115,13 @@ export function renderBuilderView(state, queryParams) {
         <div class="bc-builder-title-wrap">
           <a href="#/documents" class="bc-icon-btn" title="Back to Documents">${icon('arrowLeft', 18)}</a>
           <div>
-            <h1 class="bc-page-title">${draftIsNew ? (isQuote ? 'New Quote' : 'New Tax Invoice') : `Edit ${esc(draft.number)}`}</h1>
-            <p class="bc-page-sub">Live A4 PDF preview updates as you type.</p>
+            <h1 class="bc-page-title">${draftIsNew ? `New ${esc(meta.label)}` : `Edit ${esc(draft.number)}`}</h1>
+            <p class="bc-page-sub">Live ${esc(activeFmt.toUpperCase())} preview updates as you type.</p>
           </div>
         </div>
         <div class="bc-head-actions">
+          ${!draftIsNew ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="builder-duplicate">${icon('copy', 15)} Duplicate</button>` : ''}
+          ${!draftIsNew && docType === 'invoice' ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="builder-credit-note" title="Issue Credit Note">${icon('file', 15)} Credit Note</button>` : ''}
           ${!draftIsNew ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="builder-remind">${icon('message', 15)} Share</button>` : ''}
           <button type="button" class="bc-btn bc-btn-secondary" data-action="builder-print">${icon('printer', 15)} Save / Print PDF</button>
           <button type="button" class="bc-btn bc-btn-primary" data-action="builder-save">${icon('check', 15)} ${draftIsNew ? 'Save Document' : 'Save Changes'}</button>
@@ -98,9 +131,8 @@ export function renderBuilderView(state, queryParams) {
       <div class="bc-builder-split">
         <div class="bc-builder-form bc-no-print">
           <div class="bc-card bc-form-card">
-            <div class="bc-seg bc-seg-full">
-              <button type="button" class="bc-seg-btn ${draft.type === 'invoice' ? 'active' : ''}" data-action="set-doc-type" data-value="invoice">Tax Invoice</button>
-              <button type="button" class="bc-seg-btn ${draft.type === 'quote' ? 'active' : ''}" data-action="set-doc-type" data-value="quote">Quote / Estimate</button>
+            <div class="bc-doc-type-tabs" role="tablist" aria-label="Document Type">
+              ${ALL_DOC_TYPES.map((t) => `<button type="button" class="bc-pill ${docType === t ? 'active' : ''}" data-action="set-doc-type" data-value="${t}">${esc(DOC_TYPE_META[t].short)}</button>`).join('')}
             </div>
 
             <div class="bc-field-row">
@@ -113,6 +145,22 @@ export function renderBuilderView(state, queryParams) {
                 </select>
               </label>
             </div>
+
+            ${
+              isNote
+                ? `<div class="bc-field-row bc-note-ref-row">
+                    <label class="bc-field">
+                      <span>Original Invoice #</span>
+                      <input type="text" list="b-orig-inv-list" class="bc-input" data-bind="originalInvoiceNumber" value="${esc(draft.originalInvoiceNumber || '')}" placeholder="e.g. INV/26-27/001" />
+                      <datalist id="b-orig-inv-list">${existingInvoices.map((inv) => `<option value="${esc(inv.number)}">${esc(inv.issueDate)}</option>`).join('')}</datalist>
+                    </label>
+                    <label class="bc-field">
+                      <span>Original Inv. Date</span>
+                      <input type="date" class="bc-input" data-bind="originalInvoiceDate" value="${esc(draft.originalInvoiceDate || '')}" />
+                    </label>
+                  </div>`
+                : ''
+            }
 
             <div class="bc-field-row">
               <label class="bc-field bc-field-full">
@@ -135,7 +183,7 @@ export function renderBuilderView(state, queryParams) {
                 </select>
               </label>
               <label class="bc-field"><span>Issue Date</span><input type="date" class="bc-input" data-bind="issueDate" value="${esc(draft.issueDate)}" /></label>
-              <label class="bc-field"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><input type="date" class="bc-input" data-bind="dueDate" value="${esc(draft.dueDate)}" /></label>
+              <label class="bc-field"><span>${isQuote ? 'Valid Until' : isChallan ? 'Dispatch Date' : 'Due Date'}</span><input type="date" class="bc-input" data-bind="dueDate" value="${esc(draft.dueDate)}" /></label>
             </div>
 
             ${
@@ -200,7 +248,7 @@ export function renderBuilderView(state, queryParams) {
           </div>
 
           <div class="bc-card bc-form-card">
-            <h3>Taxes, Discount & Payment QR</h3>
+            <h3>Taxes, Charges, RCM & Payment QR</h3>
             <div class="bc-field-row">
               <label class="bc-field bc-field-grow">
                 <span>Tax Mode</span>
@@ -215,6 +263,13 @@ export function renderBuilderView(state, queryParams) {
                 <span>Default Rate (%)</span>
                 <input type="number" step="0.1" min="0" max="100" class="bc-input" data-bind="taxRate" value="${esc(draft.taxRate)}" ${draft.taxMode === 'none' ? 'disabled' : ''} />
               </label>
+              <label class="bc-field">
+                <span>Pricing</span>
+                <select class="bc-input" data-bind="pricingMode">
+                  <option value="exclusive" ${draft.pricingMode !== 'inclusive' ? 'selected' : ''}>Tax-Exclusive</option>
+                  <option value="inclusive" ${draft.pricingMode === 'inclusive' ? 'selected' : ''}>Tax-Inclusive</option>
+                </select>
+              </label>
             </div>
             <div class="bc-field-row">
               <label class="bc-field">
@@ -225,6 +280,11 @@ export function renderBuilderView(state, queryParams) {
                 </select>
               </label>
               <label class="bc-field"><span>Discount Value</span><input type="number" step="0.01" min="0" class="bc-input" data-bind="discountValue" value="${esc(draft.discountValue || 0)}" /></label>
+              <label class="bc-field"><span>Shipping / Addl.</span><input type="number" step="0.01" min="0" class="bc-input" data-bind="shippingCharge" value="${esc(draft.shippingCharge || 0)}" /></label>
+            </div>
+            <div class="bc-check-row">
+              <label class="bc-check"><input type="checkbox" data-bind-check="rcm" ${draft.rcm ? 'checked' : ''} ${draft.taxMode === 'none' ? 'disabled' : ''} /><span><strong>Reverse Charge (RCM)</strong> — GST payable by recipient (excluded from total)</span></label>
+              <label class="bc-check"><input type="checkbox" data-bind-check="roundOffEnabled" ${draft.roundOffEnabled ? 'checked' : ''} /><span>Auto Round-Off total to nearest whole ${esc(draft.currency)}</span></label>
             </div>
             <label class="bc-field"><span>Online Payment Link (optional)</span><input type="url" class="bc-input" data-bind="payLink" placeholder="https://razorpay.me/..." value="${esc(draft.payLink || '')}" /></label>
             <div class="bc-check-row">
@@ -234,10 +294,10 @@ export function renderBuilderView(state, queryParams) {
           </div>
 
           ${
-            !isQuote && (draft.payments?.length || !draftIsNew)
+            !isQuote && !isChallan && docType !== 'credit_note' && (draft.payments?.length || !draftIsNew)
               ? `<div class="bc-card bc-form-card">
                   <div class="bc-card-head">
-                    <h3>Payments Recorded</h3>
+                    <h3>Payments & TDS Recorded</h3>
                     <span class="bc-text-xs bc-text-muted">Balance: <strong>${esc(formatMoney(totals.balanceDue, draft.currency))}</strong></span>
                   </div>
                   ${
@@ -246,7 +306,7 @@ export function renderBuilderView(state, queryParams) {
                           ${draft.payments
                             .map(
                               (p, idx) => `<div class="bc-pay-hist-row">
-                                <span>${esc(formatDate(p.date))} · <strong>${esc(formatMoney(p.amount, draft.currency))}</strong> · ${esc(p.method)}${p.note ? ' (' + esc(p.note) + ')' : ''}</span>
+                                <span>${esc(formatDate(p.date))} · <strong>${esc(formatMoney(p.amount, draft.currency))}</strong>${Number(p.tdsAmount || 0) > 0 ? ` + TDS ${esc(formatMoney(p.tdsAmount, draft.currency))}` : ''} · ${esc(p.method)}${p.note ? ' (' + esc(p.note) + ')' : ''}</span>
                                 <button type="button" class="bc-icon-btn bc-danger-icon" data-action="remove-payment" data-idx="${idx}" title="Remove payment">${icon('trash', 13)}</button>
                               </div>`,
                             )
@@ -254,7 +314,7 @@ export function renderBuilderView(state, queryParams) {
                         </div>`
                       : '<p class="bc-text-xs bc-text-muted" style="margin:0;">No payments logged yet.</p>'
                   }
-                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="quick-add-payment">${icon('plus', 13)} Record Payment / Advance</button>
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="quick-add-payment">${icon('plus', 13)} Record Payment / TDS</button>
                 </div>`
               : ''
           }
@@ -284,8 +344,16 @@ export function renderBuilderView(state, queryParams) {
         </div>
 
         <div class="bc-builder-preview-pane">
-          <div class="bc-preview-sticky" id="live-doc-preview">
-            ${renderDocumentHtml(draft, client, state.business)}
+          <div class="bc-preview-sticky-wrap">
+            <div class="bc-preview-toolbar bc-no-print">
+              <span class="bc-text-xs bc-text-muted">${icon('printer', 13)} Print Layout</span>
+              <div class="bc-seg">
+                ${PRINT_FORMATS.map((f) => `<button type="button" class="bc-seg-btn ${activeFmt === f.id ? 'active' : ''}" data-action="set-print-format" data-value="${f.id}" title="${esc(f.desc)}">${esc(f.name)}</button>`).join('')}
+              </div>
+            </div>
+            <div class="bc-preview-sticky" id="live-doc-preview">
+              ${renderDocumentHtml(draft, client, state.business, { printFormat: activeFmt })}
+            </div>
           </div>
         </div>
       </div>
@@ -297,7 +365,7 @@ function refreshPreview(state) {
   const el = document.getElementById('live-doc-preview');
   if (!el || !draft) return;
   const client = getClientById(draft.clientId);
-  el.innerHTML = renderDocumentHtml(draft, client, state.business);
+  el.innerHTML = renderDocumentHtml(draft, client, state.business, { printFormat: draft.printFormat || 'a4' });
   const totals = computeDocumentTotals(draft);
   totals.items.forEach((computed, idx) => {
     const pill = document.querySelector(`[data-item-total="${idx}"]`);
@@ -307,12 +375,15 @@ function refreshPreview(state) {
 
 function printWithFilename(client) {
   const orig = document.title;
+  const fmt = draft?.printFormat || 'a4';
+  document.body.dataset.printFormat = fmt;
   const safeNum = String(draft?.number || 'Invoice').replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeClient = String(client?.name || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
   document.title = safeClient ? `${safeNum}_${safeClient}` : safeNum;
   window.print();
   setTimeout(() => {
     document.title = orig;
+    delete document.body.dataset.printFormat;
   }, 500);
 }
 
@@ -330,7 +401,7 @@ function openCatalogPickerModal(ctx) {
           ${items
             .map(
               (it) => `<button type="button" class="bc-picker-row" data-pick-cat="${esc(it.id)}">
-                <div><strong>${esc(it.name)}</strong><div class="bc-text-xs bc-text-muted">${esc(it.description || '')} ${it.hsn ? '· SAC ' + esc(it.hsn) : ''} · GST ${esc(it.taxRate ?? 18)}%</div></div>
+                <div><strong>${esc(it.name)}</strong>${it.itemType === 'product' ? ` <span class="bc-badge bc-badge-neutral">Stock: ${esc(it.stockQty ?? 0)}</span>` : ''}<div class="bc-text-xs bc-text-muted">${esc(it.description || '')} ${it.hsn ? '· HSN/SAC ' + esc(it.hsn) : ''} · GST ${esc(it.taxRate ?? 18)}%</div></div>
                 <strong>${esc(formatMoney(it.rate, it.currency || 'INR'))}</strong>
               </button>`,
             )
@@ -350,6 +421,7 @@ function openCatalogPickerModal(ctx) {
         const blankFirst = draft.items.length === 1 && !draft.items[0].description && !draft.items[0].rate;
         const nextRow = {
           id: uid('it'),
+          catalogItemId: cat.id,
           description: cat.description ? `${cat.name} — ${cat.description}` : cat.name,
           hsn: cat.hsn || '',
           qty: 1,
@@ -368,17 +440,19 @@ function openCatalogPickerModal(ctx) {
 
 function openAfterSaveModal(docId, client, ctx) {
   const host = document.getElementById('modal-host');
+  const payUrl = buildStatelessPayUrl(draft, client, ctx.getState().business);
   host.innerHTML = `
     <div class="bc-modal-backdrop" data-modal-close>
-      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Invoice Saved">
+      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Document Saved">
         <div class="bc-modal-head">
           <h2 class="bc-modal-title">${icon('checkCircle', 20)} ${esc(draft.number)} Saved!</h2>
           <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
         </div>
         <div class="bc-modal-body bc-form-stack">
           <p class="bc-text-muted bc-text-sm" style="margin:0;">What would you like to do next?</p>
-          <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="as-print-btn">${icon('printer', 15)} Download / Print A4 PDF</button>
+          <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="as-print-btn">${icon('printer', 15)} Download / Print ${esc((draft.printFormat || 'A4').toUpperCase())} PDF</button>
           <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" id="as-share-btn">${icon('message', 15)} Send via WhatsApp / Email</button>
+          <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" id="as-paylink-btn">${icon('link', 15)} Copy "View & Pay" Link</button>
           <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-modal-close>Keep Editing</button>
         </div>
       </div>
@@ -396,6 +470,14 @@ function openAfterSaveModal(docId, client, ctx) {
     host.innerHTML = '';
     ctx.openReminderModal(docId);
   });
+  host.querySelector('#as-paylink-btn')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(payUrl);
+      ctx.toast('Stateless View & Pay link copied!', 'success');
+    } catch {
+      ctx.toast('Could not copy automatically.', 'warning');
+    }
+  });
 }
 
 export function bindBuilderEvents(root, ctx) {
@@ -403,15 +485,19 @@ export function bindBuilderEvents(root, ctx) {
     const field = el.dataset.bind;
     const handler = () => {
       let val = el.value;
-      if (['taxRate', 'discountValue'].includes(field)) val = val === '' ? 0 : Number(val);
+      if (['taxRate', 'discountValue', 'shippingCharge'].includes(field)) val = val === '' ? 0 : Number(val);
       draft[field] = val;
+      if (field === 'originalInvoiceNumber') {
+        const match = ctx.getState().documents.find((d) => d.type === 'invoice' && d.number === val);
+        if (match?.issueDate) draft.originalInvoiceDate = match.issueDate;
+      }
       if (field === 'clientId') {
         const cl = getClientById(val);
         if (cl) {
           if (cl.currency) draft.currency = cl.currency;
           if (cl.stateCode) draft.placeOfSupply = cl.stateCode;
           draft.taxMode = resolveGstMode({ business: ctx.getState().business, client: cl, placeOfSupply: draft.placeOfSupply });
-          draft.showUpiQr = Boolean(draft.currency === 'INR' && ctx.getState().business.upiId);
+          draft.showUpiQr = Boolean(draft.currency === 'INR' && ctx.getState().business.upiId && draft.type !== 'challan');
         }
         ctx.rerender();
         return;
@@ -422,7 +508,7 @@ export function bindBuilderEvents(root, ctx) {
         ctx.rerender();
         return;
       }
-      if (field === 'taxMode' || field === 'discountType' || field === 'taxRate') {
+      if (field === 'taxMode' || field === 'discountType' || field === 'taxRate' || field === 'pricingMode') {
         ctx.rerender();
         return;
       }
@@ -471,6 +557,13 @@ export function bindBuilderEvents(root, ctx) {
     });
   });
 
+  root.querySelectorAll('[data-action="set-print-format"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.printFormat = btn.dataset.value;
+      ctx.rerender();
+    });
+  });
+
   root.querySelectorAll('[data-action="set-accent"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       draft.accentColor = btn.dataset.value;
@@ -479,7 +572,7 @@ export function bindBuilderEvents(root, ctx) {
   });
 
   root.querySelector('[data-action="add-item"]')?.addEventListener('click', () => {
-    draft.items.push({ id: uid('it'), description: '', hsn: ctx.getState().business.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' });
+    draft.items.push({ id: uid('it'), catalogItemId: '', description: '', hsn: ctx.getState().business.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' });
     ctx.rerender();
   });
 
@@ -489,7 +582,7 @@ export function bindBuilderEvents(root, ctx) {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.idx);
       if (draft.items.length <= 1) {
-        draft.items = [{ id: uid('it'), description: '', hsn: '', qty: 1, rate: 0, discountPct: 0, taxRate: '' }];
+        draft.items = [{ id: uid('it'), catalogItemId: '', description: '', hsn: '', qty: 1, rate: 0, discountPct: 0, taxRate: '' }];
       } else {
         draft.items.splice(idx, 1);
       }
@@ -516,11 +609,23 @@ export function bindBuilderEvents(root, ctx) {
     host.innerHTML = `
       <div class="bc-modal-backdrop" data-modal-close>
         <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Add Payment">
-          <div class="bc-modal-head"><h2 class="bc-modal-title">Record Payment</h2><button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button></div>
+          <div class="bc-modal-head"><h2 class="bc-modal-title">Record Payment & TDS</h2><button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button></div>
           <form class="bc-modal-body bc-form-stack" id="bp-form">
-            <label class="bc-field"><span>Amount (${esc(draft.currency)})</span><input type="number" step="0.01" min="0.01" name="amount" class="bc-input" value="${t.balanceDue.toFixed(2)}" required /></label>
+            <label class="bc-field"><span>TDS % Preset (on Taxable ${esc(formatMoney(t.taxableAmount, draft.currency))})</span>
+              <select name="tdsPct" id="bp-tds-pct" class="bc-input">
+                <option value="0">0% — No TDS deducted</option>
+                <option value="1">1% (Sec 194C / Ind.)</option>
+                <option value="2">2% (Sec 194C / 194J Tech)</option>
+                <option value="5">5% (Sec 194H / Rent)</option>
+                <option value="10">10% (Sec 194J Prof.)</option>
+              </select>
+            </label>
+            <div class="bc-field-row">
+              <label class="bc-field"><span>Net Cash (${esc(draft.currency)})</span><input type="number" step="0.01" min="0" name="amount" id="bp-cash" class="bc-input" value="${t.balanceDue.toFixed(2)}" required /></label>
+              <label class="bc-field"><span>TDS Deducted</span><input type="number" step="0.01" min="0" name="tdsAmount" id="bp-tds" class="bc-input" value="0" /></label>
+            </div>
             <label class="bc-field"><span>Date</span><input type="date" name="date" class="bc-input" value="${todayIso()}" required /></label>
-            <label class="bc-field"><span>Method</span><select name="method" class="bc-input"><option>UPI</option><option>Bank Transfer (NEFT/IMPS)</option><option>Card / Razorpay</option><option>Cash</option></select></label>
+            <label class="bc-field"><span>Method</span><select name="method" class="bc-input"><option>UPI</option><option>Bank Transfer (NEFT/IMPS)</option><option>Card / Razorpay</option><option>Cash</option><option>Cheque</option></select></label>
             <label class="bc-field"><span>UTR / Reference</span><input type="text" name="note" class="bc-input" placeholder="Optional" /></label>
             <div class="bc-modal-foot"><button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button><button type="submit" class="bc-btn bc-btn-primary">Add Payment</button></div>
           </form>
@@ -531,11 +636,20 @@ export function bindBuilderEvents(root, ctx) {
         if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
       }),
     );
+    host.querySelector('#bp-tds-pct')?.addEventListener('change', (e) => {
+      const pct = Number(e.target.value) || 0;
+      const tds = round2(t.taxableAmount * (pct / 100));
+      host.querySelector('#bp-tds').value = tds.toFixed(2);
+      host.querySelector('#bp-cash').value = Math.max(0, round2(t.balanceDue - tds)).toFixed(2);
+    });
     host.querySelector('#bp-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const f = e.target;
+      const amount = Number(f.amount.value) || 0;
+      const tdsAmount = Number(f.tdsAmount.value) || 0;
+      if (amount <= 0 && tdsAmount <= 0) return;
       draft.payments = draft.payments || [];
-      draft.payments.push({ id: uid('pay'), date: f.date.value, amount: Number(f.amount.value) || 0, method: f.method.value, note: f.note.value.trim() });
+      draft.payments.push({ id: uid('pay'), date: f.date.value, amount, tdsAmount, method: f.method.value, note: f.note.value.trim() });
       const nt = computeDocumentTotals(draft);
       draft.status = nt.balanceDue <= 0.005 ? 'paid' : 'partial';
       host.innerHTML = '';
@@ -550,6 +664,34 @@ export function bindBuilderEvents(root, ctx) {
       draft.status = nt.amountPaid <= 0 ? 'sent' : nt.balanceDue <= 0.005 ? 'paid' : 'partial';
       ctx.rerender();
     });
+  });
+
+  root.querySelector('[data-action="builder-duplicate"]')?.addEventListener('click', () => {
+    const newId = uid('doc');
+    ctx.updateState((s) => {
+      const copy = JSON.parse(JSON.stringify(draft));
+      copy.id = newId;
+      copy.number = generateNextNumber(draft.type);
+      copy.issueDate = todayIso();
+      copy.status = 'draft';
+      copy.payments = [];
+      copy.createdAt = todayIso();
+      delete copy.convertedFrom;
+      s.documents.unshift(copy);
+      bumpSequence(draft.type);
+    });
+    ctx.toast('Duplicated as draft.', 'success');
+    draftKey = '';
+    window.location.hash = `#/builder?id=${encodeURIComponent(newId)}`;
+  });
+
+  root.querySelector('[data-action="builder-credit-note"]')?.addEventListener('click', () => {
+    const cnId = createCreditNoteFromInvoice(draft.id);
+    if (cnId) {
+      ctx.toast('Credit Note created against this invoice!', 'success');
+      draftKey = '';
+      window.location.hash = `#/builder?id=${encodeURIComponent(cnId)}`;
+    }
   });
 
   root.querySelector('[data-action="builder-save"]')?.addEventListener('click', () => {

@@ -21,7 +21,9 @@ import {
   esc,
   getEffectiveStatus,
   getIndianFY,
+  getIndianFYShort,
   getIndianQuarter,
+  parseCsv,
   safeUrl,
 } from '../src/lib/format.js';
 import { computeGstinCheckDigit, resolveGstMode, validateGstin } from '../src/lib/india.js';
@@ -42,7 +44,29 @@ import {
   signOut,
   signUpWithEmail,
 } from '../src/lib/auth.js';
-import { createSeedState, getState, setActiveUser, updateState } from '../src/lib/store.js';
+import {
+  adjustStock,
+  convertDocToInvoice,
+  createBusinessWorkspace,
+  createCreditNoteFromInvoice,
+  createSeedState,
+  exportJsonBackup,
+  generateNextNumber,
+  getState,
+  importJsonBackup,
+  listBusinesses,
+  parseBackupJson,
+  replaceState,
+  saveDocument,
+  setActiveUser,
+  shouldRemindBackup,
+  switchBusinessWorkspace,
+  updateState,
+} from '../src/lib/store.js';
+import { decodePayPayload, encodePayPayload } from '../src/lib/paylink.js';
+import { getSampleCatalogCsv, getSampleClientsCsv, previewCatalogCsvImport, previewClientsCsvImport } from '../src/lib/csv_import.js';
+import { buildGstr1Json, computeGstr3bSummary } from '../src/lib/exports.js';
+import { answerBusinessQuestion } from '../src/lib/assistant.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -327,6 +351,161 @@ test('Seed state uses INR/GST & production dist bundle compiles cleanly', () => 
   const appJs = fs.readFileSync(path.join(rootDir, 'dist', 'app.js'), 'utf8');
   assert.ok(!appJs.includes('\nimport '), 'Unresolved import in dist/app.js');
   assert.ok(!appJs.includes('\nexport '), 'Unresolved export in dist/app.js');
+});
+
+// 10. RCM, Tax-Inclusive, Shipping, Round-Off & TDS split math
+test('RCM excludes GST from payable total; tax-inclusive, shipping, round-off, and TDS split accurately', () => {
+  const rcmDoc = {
+    type: 'invoice',
+    taxMode: 'gst_intra',
+    taxRate: 18,
+    rcm: true,
+    items: [{ description: 'GTA Freight', qty: 1, rate: 10000, discountPct: 0 }],
+    payments: [],
+  };
+  const rt = computeDocumentTotals(rcmDoc);
+  assert.equal(rt.rcm, true);
+  assert.equal(rt.taxTotal, 1800);
+  assert.equal(rt.payableTax, 0);
+  assert.equal(rt.total, 10000);
+
+  const inclDoc = {
+    type: 'invoice',
+    taxMode: 'gst_inter',
+    pricingMode: 'inclusive',
+    taxRate: 18,
+    shippingCharge: 50.4,
+    roundOffEnabled: true,
+    items: [{ description: 'Retail Kit', qty: 1, rate: 1180, discountPct: 0 }],
+    payments: [{ amount: 1100, tdsAmount: 100 }],
+  };
+  const it = computeDocumentTotals(inclDoc);
+  assert.equal(it.subtotal, 1000);
+  assert.equal(it.taxTotal, 180);
+  assert.equal(it.preRoundTotal, 1230.4);
+  assert.equal(it.roundOffAmt, -0.4);
+  assert.equal(it.total, 1230);
+  assert.equal(it.netCashPaid, 1100);
+  assert.equal(it.tdsTotal, 100);
+  assert.equal(it.amountPaid, 1200);
+  assert.equal(it.balanceDue, 30);
+});
+
+// 11. Stateless ?pay= link round-trip
+test('Stateless View & Pay token encodes/decodes cleanly and rejects corrupted tokens', () => {
+  const tok = encodePayPayload({
+    businessName: 'CraftPixel Studio',
+    upiId: 'craftpixel@okaxis',
+    invoiceNumber: 'INV/26-27/001',
+    amountDue: 11800,
+    currency: 'INR',
+    dueDate: '2026-12-30',
+    clientName: 'Kiran Digital',
+  });
+  const dec = decodePayPayload(tok);
+  assert.equal(dec.businessName, 'CraftPixel Studio');
+  assert.equal(dec.upiId, 'craftpixel@okaxis');
+  assert.equal(dec.invoiceNumber, 'INV/26-27/001');
+  assert.equal(dec.amountDue, 11800);
+  assert.equal(decodePayPayload('not_valid_base64!!!'), null);
+});
+
+// 12. RFC-4180 CSV parser + Bulk Import with Mod-36 GSTIN validation
+test('CSV parser and bulk Client/Catalog importers flag invalid GSTINs and duplicates', () => {
+  const parsed = parseCsv('Name,Note\n"Acme, LLP","Line ""1"""\nBeta,Plain');
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[1][0], 'Acme, LLP');
+  assert.equal(parsed[1][1], 'Line "1"');
+
+  const validGst = '29ABCDE1234F1Z' + computeGstinCheckDigit('29ABCDE1234F1Z');
+  const badGst = '29ABCDE1234F1Z' + (computeGstinCheckDigit('29ABCDE1234F1Z') === '0' ? '1' : '0');
+  const clCsv = `Name,GSTIN,State,Phone\nGood Corp,${validGst},Karnataka,+919800000001\nBad GST Corp,${badGst},Karnataka,+919800000002\nGood Corp,,Karnataka,+919800000003`;
+  const clPrev = previewClientsCsvImport(clCsv, []);
+  assert.equal(clPrev.ok, true);
+  assert.equal(clPrev.validRows.length, 2);
+  assert.equal(clPrev.invalidRows.length, 1);
+  assert.equal(clPrev.validRows[1].duplicate, true);
+  assert.ok(getSampleClientsCsv().includes('Name'));
+
+  const catPrev = previewCatalogCsvImport(getSampleCatalogCsv(), []);
+  assert.equal(catPrev.ok, true);
+  assert.equal(catPrev.validRows.length, 2);
+  assert.equal(catPrev.invalidRows.length, 0);
+});
+
+// 13. FY numbering, doc conversion, credit notes, stock auto-decrement, backup v2.0, GSTR-1 JSON, multi-business & AI assistant
+test('FY numbering, conversions, credit notes, stock tracking, backup v2.0, GSTR-1 JSON, multi-biz & AI assistant', () => {
+  setActiveUser({ uid: 'test_plat', name: 'Tester', email: 'test@example.in' });
+  replaceState(createSeedState({ name: 'Tester', email: 'test@example.in' }));
+  assert.equal(getIndianFYShort('2026-12-20'), '26-27');
+  assert.ok(generateNextNumber('invoice', '2026-12-20').startsWith('INV/26-27/'));
+  assert.ok(generateNextNumber('credit_note', '2026-12-20').startsWith('CN/26-27/'));
+  assert.ok(generateNextNumber('challan', '2026-12-20').startsWith('DC/26-27/'));
+
+  // Add tracked product & verify auto-decrement on new invoice save
+  updateState((s) => {
+    s.catalog.push({ id: 'prd_1', itemType: 'product', name: 'POS Printer', rate: 5000, purchasePrice: 3000, taxRate: 18, stockQty: 10, minStock: 3 });
+  });
+  saveDocument({
+    id: 'inv_stk_1',
+    type: 'invoice',
+    number: 'INV/26-27/901',
+    clientId: getState().clients[0]?.id || '',
+    issueDate: '2026-12-20',
+    dueDate: '2026-12-30',
+    status: 'sent',
+    currency: 'INR',
+    taxMode: 'gst_intra',
+    taxRate: 18,
+    items: [{ catalogItemId: 'prd_1', description: 'POS Printer', hsn: '8443', qty: 4, rate: 5000, discountPct: 0 }],
+    payments: [],
+  }, true);
+  assert.equal(getState().catalog.find((i) => i.id === 'prd_1').stockQty, 6);
+  adjustStock('prd_1', 2, 'Restock', 'BILL-1');
+  assert.equal(getState().catalog.find((i) => i.id === 'prd_1').stockQty, 8);
+
+  // Convert quote -> invoice & invoice -> credit note
+  const quoteId = getState().documents.find((d) => d.type === 'quote')?.id;
+  assert.ok(quoteId);
+  const convId = convertDocToInvoice(quoteId);
+  assert.ok(convId);
+  const cnId = createCreditNoteFromInvoice(convId);
+  assert.ok(cnId);
+  assert.equal(getState().documents.find((d) => d.id === cnId).type, 'credit_note');
+
+  // GSTR-1 JSON schema & GSTR-3B prep
+  const g1 = buildGstr1Json(getState().documents, getState().business, getState().clients, '122026');
+  assert.ok(Array.isArray(g1.b2b) && Array.isArray(g1.b2cs) && Array.isArray(g1.cdnr) && g1.hsn && Array.isArray(g1.hsn.data));
+  const g3b = computeGstr3bSummary(getState().documents, getState().purchases, 'INR');
+  assert.ok(typeof g3b.netPayable === 'number' && g3b.totalOutTax >= 0);
+
+  // Backup reminder logic + v2.0 export/merge/overwrite
+  updateState((s) => { s.lastBackupAt = ''; });
+  while (getState().documents.filter((d) => d.type === 'invoice').length <= 5) {
+    updateState((s) => {
+      s.documents.push({ id: 'extra_' + s.documents.length, type: 'invoice', number: 'INV/EX/' + s.documents.length, issueDate: '2026-12-01', dueDate: '2026-12-10', status: 'paid', currency: 'INR', taxMode: 'gst_intra', taxRate: 18, items: [{ description: 'Item', qty: 1, rate: 100 }], payments: [{ amount: 118, date: '2026-12-01' }] });
+    });
+  }
+  assert.equal(shouldRemindBackup(getState()), true);
+  const backupJson = exportJsonBackup();
+  assert.equal(shouldRemindBackup(getState()), false);
+  const parsedBak = parseBackupJson(backupJson);
+  assert.equal(parsedBak.version, '2.0');
+  const mergeMsg = importJsonBackup(backupJson, 'merge');
+  assert.ok(mergeMsg.includes('Merged 0 docs'));
+
+  // Local AI Assistant deterministic math
+  const aiRes = answerBusinessQuestion('What is my net profit?', getState());
+  assert.ok(aiRes.title.includes('Net Profit') && aiRes.formula && aiRes.range);
+
+  // Multi-business workspace isolation
+  const biz2 = createBusinessWorkspace('Second Retail Co');
+  assert.equal(getState().business.name, 'Second Retail Co');
+  assert.equal(getState().documents.length, 0);
+  assert.ok(listBusinesses().length >= 2);
+  switchBusinessWorkspace('default');
+  assert.ok(getState().documents.length > 0);
+  assert.ok(biz2);
 });
 
 console.log(`\nAll ${passed} tests passed.\n`);

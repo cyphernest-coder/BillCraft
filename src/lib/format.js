@@ -140,13 +140,71 @@ export function monthKey(isoDate) {
 }
 
 /**
- * Computes complete financial breakdown for an invoice or quote.
+ * Parses an RFC-4180 CSV string into an array of row arrays (handles quoted fields,
+ * escaped quotes, commas inside quotes, and CRLF/LF newlines).
+ */
+export function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (src[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => String(c || '').trim() !== ''));
+}
+
+/**
+ * Computes complete financial breakdown for an invoice, quote, proforma,
+ * credit note, debit note, or delivery challan.
  *
  * Tax modes:
  * - 'none': no tax
  * - 'flat': single Tax/VAT rate applied after discount (or per line item if specified)
  * - 'gst_intra': India GST split equally into CGST (rate/2) + SGST (rate/2)
  * - 'gst_inter': India IGST (full rate)
+ *
+ * Supports:
+ * - pricingMode: 'exclusive' (default) | 'inclusive' (tax extracted from item rate)
+ * - rcm: boolean (Reverse Charge Mechanism — GST shown for reference, excluded from payable total)
+ * - shippingCharge: number (added before round-off)
+ * - roundOffEnabled: boolean (rounds grand total to nearest whole unit)
+ * - payments[].tdsAmount / tdsRate: tracks Gross Settled vs Net Cash Received vs TDS Receivable
  */
 export function computeDocumentTotals(doc) {
   const items = Array.isArray(doc?.items) ? doc.items : [];
@@ -155,21 +213,44 @@ export function computeDocumentTotals(doc) {
   let hasLineTax = false;
   const fallbackRate = Math.max(0, Number(doc?.taxRate) || 0);
   const taxMode = doc?.taxMode || 'gst_intra';
+  const pricingMode = doc?.pricingMode === 'inclusive' ? 'inclusive' : 'exclusive';
+  const rcm = Boolean(doc?.rcm) && taxMode !== 'none';
+  const shippingCharge = round2(Math.max(0, Number(doc?.shippingCharge) || 0));
+  const roundOffEnabled = Boolean(doc?.roundOffEnabled);
 
   const computedItems = items.map((item) => {
     const qty = Math.max(0, Number(item.qty) || 0);
     const rate = Math.max(0, Number(item.rate) || 0);
-    const gross = round2(qty * rate);
-    const discPct = Math.min(100, Math.max(0, Number(item.discountPct) || 0));
-    const discAmt = round2(gross * (discPct / 100));
-    const net = round2(gross - discAmt);
-    subtotal += gross;
-    itemDiscountTotal += discAmt;
     const itemTaxRate = item.taxRate === '' || item.taxRate == null ? null : Math.max(0, Number(item.taxRate) || 0);
     if (taxMode !== 'none' && itemTaxRate !== null) {
       hasLineTax = true;
     }
-    return { ...item, qty, rate, gross, discountPct: discPct, discountAmt: discAmt, net, explicitTaxRate: itemTaxRate };
+    const effectiveRate = taxMode === 'none' ? 0 : itemTaxRate !== null ? itemTaxRate : fallbackRate;
+    const rawGross = round2(qty * rate);
+    const discPct = Math.min(100, Math.max(0, Number(item.discountPct) || 0));
+    const rawDiscAmt = round2(rawGross * (discPct / 100));
+    const rawNet = round2(rawGross - rawDiscAmt);
+
+    // If tax-inclusive, extract the pre-tax base so GST lines always add up cleanly
+    const divisor = pricingMode === 'inclusive' && effectiveRate > 0 ? 1 + effectiveRate / 100 : 1;
+    const gross = divisor > 1 ? round2(rawGross / divisor) : rawGross;
+    const discAmt = divisor > 1 ? round2(rawDiscAmt / divisor) : rawDiscAmt;
+    const net = divisor > 1 ? round2(rawNet / divisor) : rawNet;
+
+    subtotal += gross;
+    itemDiscountTotal += discAmt;
+    return {
+      ...item,
+      qty,
+      rate,
+      gross,
+      discountPct: discPct,
+      discountAmt: discAmt,
+      net,
+      rawNet,
+      explicitTaxRate: itemTaxRate,
+      effectiveTaxRate: effectiveRate,
+    };
   });
 
   subtotal = round2(subtotal);
@@ -193,7 +274,7 @@ export function computeDocumentTotals(doc) {
   let taxLines = [];
 
   if (taxMode !== 'none') {
-    if (hasLineTax) {
+    if (hasLineTax || pricingMode === 'inclusive') {
       // Proportional invoice discount distributed across lines for accurate mixed-slab GST
       taxTotal = round2(
         computedItems.reduce((sum, it) => {
@@ -201,6 +282,7 @@ export function computeDocumentTotals(doc) {
           const effectiveRate = it.explicitTaxRate !== null ? it.explicitTaxRate : fallbackRate;
           const lineTax = round2(lineTaxable * (effectiveRate / 100));
           it.itemTaxAmt = lineTax;
+          it.lineTaxable = lineTaxable;
           it.effectiveTaxRate = effectiveRate;
           return sum + lineTax;
         }, 0),
@@ -208,11 +290,14 @@ export function computeDocumentTotals(doc) {
     } else if (fallbackRate > 0) {
       taxTotal = round2(taxableAmount * (fallbackRate / 100));
       computedItems.forEach((it) => {
+        const lineTaxable = round2(it.net * discountRatio);
+        it.lineTaxable = lineTaxable;
         it.effectiveTaxRate = fallbackRate;
-        it.itemTaxAmt = round2(round2(it.net * discountRatio) * (fallbackRate / 100));
+        it.itemTaxAmt = round2(lineTaxable * (fallbackRate / 100));
       });
     } else {
       computedItems.forEach((it) => {
+        it.lineTaxable = round2(it.net * discountRatio);
         it.effectiveTaxRate = 0;
         it.itemTaxAmt = 0;
       });
@@ -241,14 +326,24 @@ export function computeDocumentTotals(doc) {
     }
   } else {
     computedItems.forEach((it) => {
+      it.lineTaxable = round2(it.net * discountRatio);
       it.effectiveTaxRate = 0;
       it.itemTaxAmt = 0;
     });
   }
 
-  const total = round2(taxableAmount + taxTotal);
+  // Under Reverse Charge Mechanism (RCM), the recipient pays GST directly to the government,
+  // so tax is reported on the invoice but excluded from the supplier's payable total.
+  const payableTax = rcm ? 0 : taxTotal;
+  const preRoundTotal = round2(taxableAmount + payableTax + shippingCharge);
+  const roundedTotal = roundOffEnabled ? Math.round(preRoundTotal) : preRoundTotal;
+  const roundOffAmt = round2(roundedTotal - preRoundTotal);
+  const total = round2(roundedTotal);
+
   const payments = Array.isArray(doc?.payments) ? doc.payments : [];
-  const amountPaid = round2(payments.reduce((sum, p) => sum + Math.max(0, Number(p.amount) || 0), 0));
+  const tdsTotal = round2(payments.reduce((sum, p) => sum + Math.max(0, Number(p.tdsAmount) || 0), 0));
+  const netCashPaid = round2(payments.reduce((sum, p) => sum + Math.max(0, Number(p.amount) || 0), 0));
+  const amountPaid = round2(netCashPaid + tdsTotal);
   const balanceDue = round2(Math.max(0, total - amountPaid));
 
   return {
@@ -259,12 +354,21 @@ export function computeDocumentTotals(doc) {
     totalDiscount: round2(itemDiscountTotal + docDiscountAmt),
     taxableAmount,
     taxTotal,
+    payableTax,
+    rcm,
+    pricingMode,
+    shippingCharge,
+    roundOffEnabled,
+    roundOffAmt,
     cgst,
     sgst,
     igst,
     hasLineTax,
     taxLines,
+    preRoundTotal,
     total,
+    tdsTotal,
+    netCashPaid,
     amountPaid,
     balanceDue,
   };
@@ -276,7 +380,7 @@ export function computeDocumentTotals(doc) {
 export function getEffectiveStatus(doc, refIso = todayIso()) {
   if (!doc) return 'draft';
   if (doc.status === 'void') return 'void';
-  if (doc.type === 'quote') {
+  if (['quote', 'challan', 'proforma'].includes(doc.type)) {
     return doc.status || 'draft';
   }
   const totals = computeDocumentTotals(doc);
@@ -285,6 +389,9 @@ export function getEffectiveStatus(doc, refIso = todayIso()) {
   }
   if (doc.status === 'draft') {
     return 'draft';
+  }
+  if (doc.type === 'credit_note' || doc.type === 'debit_note') {
+    return doc.status || 'issued';
   }
   if (doc.dueDate && daysUntil(doc.dueDate, refIso) < 0) {
     return 'overdue';
@@ -301,6 +408,22 @@ export function getIndianFY(isoDate = todayIso()) {
   const m = d.getMonth() + 1;
   const startYear = m >= 4 ? y : y - 1;
   return `FY ${startYear}-${String(startYear + 1).slice(-2)}`;
+}
+
+export function getIndianFYShort(isoDate = todayIso()) {
+  const d = parseIsoDate(isoDate) || new Date();
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  const startYear = m >= 4 ? y : y - 1;
+  return `${String(startYear).slice(-2)}-${String(startYear + 1).slice(-2)}`;
+}
+
+/**
+ * GSTR-1 return period code in MMYYYY format (e.g. "122026").
+ */
+export function getGstr1Period(isoDate = todayIso()) {
+  const d = parseIsoDate(isoDate) || new Date();
+  return `${String(d.getMonth() + 1).padStart(2, '0')}${d.getFullYear()}`;
 }
 
 export function getIndianQuarter(isoDate = todayIso()) {

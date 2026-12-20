@@ -1,10 +1,26 @@
 import { APP_CONFIG } from './config/pricing.js';
 import { getCurrentUser, isAuthenticated, refreshEmailVerification, sendVerificationEmail, signOut, subscribeAuth } from './lib/auth.js';
+import { downloadFile } from './lib/exports.js';
 import { esc, getEffectiveStatus } from './lib/format.js';
 import { icon } from './lib/icons.js';
 import { buildReminderTemplates, mailtoUrl, whatsappUrl } from './lib/reminders.js';
-import { getClientById, getDocumentById, getState, setActiveUser, subscribe, updateState } from './lib/store.js';
+import {
+  createBusinessWorkspace,
+  exportJsonBackup,
+  getActiveBusinessId,
+  getClientById,
+  getDocumentById,
+  getState,
+  listBusinesses,
+  setActiveUser,
+  shouldRemindBackup,
+  subscribe,
+  switchBusinessWorkspace,
+  updateState,
+} from './lib/store.js';
+import { bindAssistantEvents, renderAssistantView } from './views/assistant.js';
 import { bindAuthEvents, renderAuthView } from './views/auth.js';
+import { bindAutomationEvents, renderAutomationView } from './views/automation.js';
 import { bindBuilderEvents, renderBuilderView } from './views/builder.js';
 import { bindCatalogEvents, renderCatalogView } from './views/catalog.js';
 import { bindClientsEvents, openClientModal, renderClientsView } from './views/clients.js';
@@ -12,16 +28,38 @@ import { bindDashboardEvents, renderDashboardView } from './views/dashboard.js';
 import { bindDocumentsEvents, renderDocumentsView } from './views/documents.js';
 import { bindExpensesEvents, renderExpensesView } from './views/expenses.js';
 import { bindGstReportEvents, renderGstReportView } from './views/gst_report.js';
+import { renderHelpView } from './views/help.js';
 import { bindLandingEvents, renderLandingView } from './views/landing.js';
+import { bindPaymentsEvents, renderPaymentsView } from './views/payments.js';
+import { bindPublicPayEvents, renderPublicPayView } from './views/pay_view.js';
 import { bindRecurringEvents, renderRecurringView } from './views/recurring.js';
+import { bindReportsEvents, renderReportsView } from './views/reports.js';
 import { bindSettingsEvents, renderSettingsView } from './views/settings.js';
+import { bindSuppliersEvents, renderSuppliersView } from './views/suppliers.js';
 import { bindWizardEvents, renderWizardView, resetWizard } from './views/wizard.js';
 
 let mobileNavOpen = false;
 let verifyBannerDismissed = false;
+let backupBannerDismissed = false;
 
 // Bind active storage workspace to currently signed-in user on boot
 setActiveUser(getCurrentUser());
+
+function getStatelessPayToken() {
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const token = qs.get('pay');
+    if (token) return token;
+  } catch {
+    // ignore
+  }
+  const raw = window.location.hash || '';
+  if (raw.startsWith('#/pay?')) {
+    const hp = new URLSearchParams(raw.slice(6));
+    return hp.get('pay') || hp.get('token') || '';
+  }
+  return '';
+}
 
 function parseRoute() {
   const raw = window.location.hash || '#/';
@@ -94,8 +132,8 @@ function openReminderModal(docId) {
         <div class="bc-modal" role="dialog" aria-modal="true" aria-label="Send Reminder">
           <div class="bc-modal-head">
             <div>
-              <h2 class="bc-modal-title">${doc.type === 'quote' ? 'Share Quote' : 'Share / Payment Reminder'} — ${esc(doc.number)}</h2>
-              <p class="bc-modal-sub">${esc(client?.name || 'Client')} · Pick a tone and send in 1 click.</p>
+              <h2 class="bc-modal-title">${doc.type === 'quote' || doc.type === 'proforma' ? 'Share Document' : 'Share / Payment Reminder'} — ${esc(doc.number)}</h2>
+              <p class="bc-modal-sub">${esc(client?.name || 'Client')} · Includes stateless View & Pay link when applicable.</p>
             </div>
             <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
           </div>
@@ -104,7 +142,7 @@ function openReminderModal(docId) {
               ${templates.map((tp, i) => `<button type="button" class="bc-pill ${i === activeIdx ? 'active' : ''}" data-tone="${i}">${esc(tp.label)}</button>`).join('')}
             </div>
             <label class="bc-field"><span>Email Subject</span><input type="text" class="bc-input" id="rem-subject" value="${esc(t.subject)}" /></label>
-            <label class="bc-field"><span>Message</span><textarea rows="7" class="bc-input" id="rem-body">${esc(t.body)}</textarea></label>
+            <label class="bc-field"><span>Message</span><textarea rows="8" class="bc-input" id="rem-body">${esc(t.body)}</textarea></label>
             <div class="bc-reminder-actions">
               <button type="button" class="bc-btn bc-btn-secondary" id="rem-copy-btn">${icon('copy', 15)} Copy Text</button>
               <a href="${esc(mailHref)}" class="bc-btn bc-btn-secondary" id="rem-mail-link">${icon('mail', 15)} Open Email</a>
@@ -159,6 +197,7 @@ const ctx = {
   rerender: () => render(),
   onAuthSuccess: (user, isNew, next = '/setup') => {
     verifyBannerDismissed = false;
+    backupBannerDismissed = false;
     setActiveUser(user);
     resetWizard();
     const st = getState();
@@ -176,17 +215,52 @@ function renderShell(activePath, contentHtml) {
   const user = getCurrentUser();
   const isDark = state.ui.theme === 'dark';
   const overdueCount = state.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) === 'overdue').length;
+  const lowStockCount = (state.catalog || []).filter((i) => i.itemType === 'product' && Number(i.stockQty || 0) <= Number(i.minStock || 0)).length;
+  const businesses = listBusinesses();
+  const activeBizId = getActiveBusinessId();
+  const showBackupBanner = shouldRemindBackup(state) && !backupBannerDismissed;
 
-  const navItems = [
-    ['/dashboard', 'dashboard', 'Overview', 0],
-    ['/documents', 'fileText', 'Invoices & Quotes', overdueCount],
-    ['/builder', 'plus', 'Make Invoice', 0],
-    ['/clients', 'users', 'Clients', 0],
-    ['/catalog', 'catalog', 'Items Catalog', 0],
-    ['/gst-report', 'tax', 'GST / Tax Report', 0],
-    ['/expenses', 'wallet', 'Expenses & Profit', 0],
-    ['/recurring', 'repeat', 'Recurring', 0],
-    ['/settings', 'settings', 'Settings', 0],
+  const navGroups = [
+    {
+      label: 'OVERVIEW',
+      items: [
+        ['/dashboard', 'dashboard', 'Dashboard', 0],
+        ['/reports', 'barChart', 'Reports & Analytics', 0],
+      ],
+    },
+    {
+      label: 'SALES',
+      items: [
+        ['/documents', 'fileText', 'Invoices & Docs', overdueCount],
+        ['/builder', 'plus', 'Make Invoice', 0],
+        ['/clients', 'users', 'Customers', 0],
+        ['/payments', 'creditCard', 'Payments & TDS', 0],
+      ],
+    },
+    {
+      label: 'MANAGEMENT',
+      items: [
+        ['/catalog', 'box', 'Products & Stock', lowStockCount],
+        ['/expenses', 'wallet', 'Expenses', 0],
+        ['/suppliers', 'truck', 'Suppliers & ITC', 0],
+        ['/gst-report', 'tax', 'GST & Taxation', 0],
+      ],
+    },
+    {
+      label: 'INTELLIGENCE',
+      items: [
+        ['/assistant', 'bot', 'AI Assistant', 0],
+        ['/automation', 'zap', 'Automation', 0],
+        ['/recurring', 'repeat', 'Recurring', 0],
+      ],
+    },
+    {
+      label: 'SYSTEM',
+      items: [
+        ['/settings', 'settings', 'Settings', 0],
+        ['/help', 'help', 'Help & Support', 0],
+      ],
+    },
   ];
 
   return `
@@ -209,15 +283,31 @@ function renderShell(activePath, contentHtml) {
           <button type="button" class="bc-icon-btn bc-mobile-only" id="mobile-close-btn" aria-label="Close menu">${icon('x', 18)}</button>
         </div>
 
+        <div class="bc-biz-switcher">
+          <label class="bc-sr-only" for="side-biz-select">Switch business workspace</label>
+          <select id="side-biz-select" class="bc-biz-select" title="Switch Business">
+            ${businesses.map((bz) => `<option value="${esc(bz.id)}" ${bz.id === activeBizId ? 'selected' : ''}>${esc(bz.name)}</option>`).join('')}
+            <option value="__new__">+ New Business Workspace</option>
+          </select>
+        </div>
+
         <nav class="bc-side-nav">
-          ${navItems
+          ${navGroups
             .map(
-              ([href, ic, label, badge]) => `
-              <a href="#${href}" class="bc-nav-item ${activePath === href ? 'active' : ''}">
-                ${icon(ic, 17)}
-                <span>${esc(label)}</span>
-                ${badge > 0 ? `<span class="bc-nav-badge-red">${badge}</span>` : ''}
-              </a>`,
+              (grp) => `
+              <div class="bc-nav-group">
+                <div class="bc-nav-group-label">${esc(grp.label)}</div>
+                ${grp.items
+                  .map(
+                    ([href, ic, label, badge]) => `
+                    <a href="#${href}" class="bc-nav-item ${activePath === href ? 'active' : ''}">
+                      ${icon(ic, 16)}
+                      <span>${esc(label)}</span>
+                      ${badge > 0 ? `<span class="bc-nav-badge-red">${badge}</span>` : ''}
+                    </a>`,
+                  )
+                  .join('')}
+              </div>`,
             )
             .join('')}
         </nav>
@@ -256,6 +346,20 @@ function renderShell(activePath, contentHtml) {
               </div>`
             : ''
         }
+        ${
+          showBackupBanner
+            ? `<div class="bc-backup-banner bc-no-print" role="status">
+                <div class="bc-verify-banner-text">
+                  ${icon('shield', 16)}
+                  <span>You have <strong>${state.documents.filter((d) => d.type === 'invoice').length}</strong> invoices and haven't backed up in 7+ days. Download a safe JSON copy now.</span>
+                </div>
+                <div class="bc-verify-banner-actions">
+                  <button type="button" class="bc-btn bc-btn-primary bc-btn-sm" id="banner-backup-btn">${icon('download', 13)} Download Backup</button>
+                  <button type="button" class="bc-icon-btn" id="banner-backup-dismiss" aria-label="Dismiss backup reminder">${icon('x', 15)}</button>
+                </div>
+              </div>`
+            : ''
+        }
         ${contentHtml}
       </main>
     </div>
@@ -266,6 +370,15 @@ function render() {
   applyTheme();
   const root = document.getElementById('app');
   if (!root) return;
+
+  // Stateless public "?pay=<base64>" View & Pay link (bypasses auth gate completely)
+  const payToken = getStatelessPayToken();
+  if (payToken) {
+    root.innerHTML = renderPublicPayView(payToken);
+    bindPublicPayEvents(root, showToast);
+    return;
+  }
+
   const { path, params } = parseRoute();
 
   // Public routes
@@ -316,21 +429,39 @@ function render() {
   } else if (path === '/clients') {
     bodyHtml = renderClientsView(state);
     bindFn = bindClientsEvents;
+  } else if (path === '/payments') {
+    bodyHtml = renderPaymentsView(state);
+    bindFn = bindPaymentsEvents;
   } else if (path === '/catalog') {
     bodyHtml = renderCatalogView(state);
     bindFn = bindCatalogEvents;
-  } else if (path === '/gst-report') {
-    bodyHtml = renderGstReportView(state);
-    bindFn = bindGstReportEvents;
   } else if (path === '/expenses') {
     bodyHtml = renderExpensesView(state);
     bindFn = bindExpensesEvents;
+  } else if (path === '/suppliers') {
+    bodyHtml = renderSuppliersView(state);
+    bindFn = bindSuppliersEvents;
+  } else if (path === '/gst-report') {
+    bodyHtml = renderGstReportView(state);
+    bindFn = bindGstReportEvents;
+  } else if (path === '/reports') {
+    bodyHtml = renderReportsView(state);
+    bindFn = bindReportsEvents;
+  } else if (path === '/assistant') {
+    bodyHtml = renderAssistantView(state);
+    bindFn = bindAssistantEvents;
+  } else if (path === '/automation') {
+    bodyHtml = renderAutomationView(state);
+    bindFn = bindAutomationEvents;
   } else if (path === '/recurring') {
     bodyHtml = renderRecurringView(state);
     bindFn = bindRecurringEvents;
   } else if (path === '/settings') {
     bodyHtml = renderSettingsView(state);
     bindFn = bindSettingsEvents;
+  } else if (path === '/help') {
+    bodyHtml = renderHelpView(state);
+    bindFn = null;
   } else {
     window.location.hash = '#/dashboard';
     return;
@@ -350,6 +481,32 @@ function render() {
   root.querySelector('#mobile-close-btn')?.addEventListener('click', closeNav);
   root.querySelector('#sidebar-backdrop')?.addEventListener('click', closeNav);
   root.querySelectorAll('.bc-nav-item').forEach((el) => el.addEventListener('click', closeNav));
+
+  root.querySelector('#side-biz-select')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (val === '__new__') {
+      const name = window.prompt('Enter new business name:');
+      if (name && name.trim()) {
+        createBusinessWorkspace(name.trim());
+        showToast(`Created workspace "${name.trim()}".`, 'success');
+      } else {
+        render();
+      }
+      return;
+    }
+    switchBusinessWorkspace(val);
+    showToast('Switched business workspace.', 'success');
+  });
+
+  root.querySelector('#banner-backup-btn')?.addEventListener('click', () => {
+    downloadFile(`billcraft-backup-v2-${new Date().toISOString().slice(0, 10)}.json`, exportJsonBackup(), 'application/json');
+    showToast('Backup JSON v2.0 downloaded!', 'success');
+  });
+  root.querySelector('#banner-backup-dismiss')?.addEventListener('click', () => {
+    backupBannerDismissed = true;
+    render();
+  });
+
   root.querySelector('#verify-resend-btn')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;

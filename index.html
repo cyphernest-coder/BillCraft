@@ -2194,6 +2194,374 @@ code {
     scroll-behavior: auto !important;
   }
 }
+
+/* ================= Complete Platform UI Upgrades ================= */
+.bc-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+
+/* Grouped Sidebar & Business Switcher */
+.bc-biz-switcher { padding: 0 2px 10px; }
+.bc-biz-select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--bc-border);
+  background: var(--bc-bg);
+  color: var(--bc-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bc-nav-group { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+.bc-nav-group-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: var(--bc-text-soft);
+  padding: 4px 10px 2px;
+}
+
+/* Banners */
+.bc-backup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--bc-accent-soft);
+  border: 1px solid rgba(5, 150, 105, 0.28);
+  font-size: 13px;
+}
+.bc-banner-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: var(--bc-surface-2);
+  border: 1px solid var(--bc-border);
+  color: var(--bc-text-muted);
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.bc-banner-warn {
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+/* Tabs & Doc Type Pills */
+.bc-tabs-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.bc-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--bc-border);
+  background: var(--bc-surface);
+  color: var(--bc-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.bc-tab-btn:hover { border-color: var(--bc-accent); color: var(--bc-text); }
+.bc-tab-btn.active {
+  background: var(--bc-accent);
+  border-color: var(--bc-accent);
+  color: #fff;
+}
+.bc-doc-type-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bc-note-ref-row {
+  padding: 10px;
+  border-radius: 9px;
+  background: var(--bc-bg);
+  border: 1px dashed var(--bc-border-strong);
+}
+.bc-badge-neutral { background: var(--bc-surface-2); color: var(--bc-text-muted); }
+.bc-input-sm { padding: 6px 10px; font-size: 13px; width: auto; }
+.bc-row-total td { background: var(--bc-bg); border-top: 1.5px solid var(--bc-border-strong); }
+
+/* CSV Import Preview */
+.bc-csv-preview-wrap { max-height: 300px; overflow-y: auto; border: 1px solid var(--bc-border); border-radius: 8px; }
+.bc-row-invalid { background: rgba(220, 38, 38, 0.08); }
+.bc-row-dup { background: rgba(217, 119, 6, 0.08); }
+
+/* Multi-Business & Audit Log in Settings */
+.bc-biz-list { display: flex; flex-direction: column; gap: 6px; }
+.bc-biz-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--bc-border);
+  background: var(--bc-bg);
+  color: var(--bc-text);
+  cursor: pointer;
+}
+.bc-biz-row.active { border-color: var(--bc-accent); background: var(--bc-accent-soft); }
+.bc-audit-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.bc-audit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bc-bg);
+  border: 1px solid var(--bc-border);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.bc-page-head .bc-head-actions { flex-wrap: wrap; }
+
+/* Receipt Box */
+.bc-receipt-box {
+  padding: 18px;
+  border-radius: 10px;
+  border: 1px dashed var(--bc-border-strong);
+  background: var(--bc-bg);
+}
+.bc-receipt-box .bc-kv { display: flex; justify-content: space-between; padding: 4px 0; font-size: 13px; }
+
+/* RCM & Inclusive Notes on Invoice Paper */
+.doc-rcm-banner {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 11px;
+}
+.doc-pricing-note { font-size: 10.5px; color: #64748b; font-style: italic; margin: 0 0 8px; }
+.doc-tot-rcm { text-decoration: line-through; opacity: 0.72; }
+
+/* Print Format Switcher Toolbar */
+.bc-preview-sticky-wrap { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.bc-preview-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bc-surface);
+  border: 1px solid var(--bc-border);
+}
+.bc-preview-sticky-wrap .bc-preview-sticky { position: static; }
+
+/* A5 Compact Format */
+.doc-paper.doc-fmt-a5 {
+  max-width: 560px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 18px 20px 16px;
+  font-size: 10.5px;
+  line-height: 1.38;
+}
+.doc-paper.doc-fmt-a5 .doc-number,
+.doc-paper.doc-fmt-a5 .doc-number-inv { font-size: 15px; }
+.doc-paper.doc-fmt-a5 .doc-brand-name,
+.doc-paper.doc-fmt-a5 .doc-brand-name-inv { font-size: 14px; }
+.doc-paper.doc-fmt-a5 .doc-table td,
+.doc-paper.doc-fmt-a5 .doc-table th { padding: 5px 4px; font-size: 10px; }
+.doc-paper.doc-fmt-a5 .doc-tot-grand { font-size: 13.5px; }
+
+/* 80mm Thermal POS Receipt Format */
+.doc-paper.doc-fmt-thermal {
+  max-width: 310px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 14px 12px;
+  border-radius: 3px;
+  border: 1px dashed #64748b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #000;
+  background: #fff;
+}
+.doc-paper.doc-fmt-thermal .doc-header,
+.doc-paper.doc-fmt-thermal .doc-parties,
+.doc-paper.doc-fmt-thermal .doc-summary-wrap,
+.doc-paper.doc-fmt-thermal .doc-pay-grid,
+.doc-paper.doc-fmt-thermal .doc-bottom-split,
+.doc-paper.doc-fmt-thermal .doc-footer {
+  flex-direction: column;
+  grid-template-columns: 1fr;
+  text-align: center;
+  align-items: center;
+  gap: 8px;
+}
+.doc-paper.doc-fmt-thermal .doc-brand-col,
+.doc-paper.doc-fmt-thermal .doc-title-col,
+.doc-paper.doc-fmt-thermal .doc-dates-card { max-width: 100%; width: 100%; min-width: 0; text-align: center; }
+.doc-paper.doc-fmt-thermal .doc-dates-card { background: transparent; border: none; border-top: 1px dashed #000; border-bottom: 1px dashed #000; border-radius: 0; padding: 6px 0; }
+.doc-paper.doc-fmt-thermal .doc-table-wrap { overflow-x: visible; }
+.doc-paper.doc-fmt-thermal .doc-table thead th,
+.doc-paper.doc-fmt-thermal .doc-table tbody td {
+  background: transparent !important;
+  color: #000 !important;
+  border-color: #94a3b8 !important;
+  font-size: 9.5px;
+  padding: 4px 2px;
+}
+.doc-paper.doc-fmt-thermal .doc-td-hsn,
+.doc-paper.doc-fmt-thermal .doc-th-hsn { display: none; }
+.doc-paper.doc-fmt-thermal .doc-totals-col { width: 100%; }
+.doc-paper.doc-fmt-thermal .doc-tot-grand { border-top: 1px dashed #000; font-size: 13px; color: #000; }
+.doc-paper.doc-fmt-thermal .doc-pay-grid { background: transparent; border: none; border-top: 1px dashed #000; padding: 8px 0 0; }
+.doc-paper.doc-fmt-thermal .doc-sig-box { display: none; }
+
+/* Public Stateless "?pay=" View & Pay Page */
+.bc-pay-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: linear-gradient(160deg, var(--bc-bg) 0%, var(--bc-accent-soft) 100%);
+}
+.bc-pay-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--bc-surface);
+  border: 1px solid var(--bc-border);
+  border-radius: 18px;
+  padding: 28px 24px;
+  box-shadow: var(--bc-shadow-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.bc-pay-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; font-size: 16px; color: var(--bc-text); }
+.bc-pay-kicker { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; color: var(--bc-accent); }
+.bc-pay-biz { margin: 0; font-size: 22px; line-height: 1.2; }
+.bc-pay-amount-box {
+  width: 100%;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bc-bg);
+  border: 1px solid var(--bc-border);
+}
+.bc-pay-amount { font-size: 32px; font-weight: 800; font-variant-numeric: tabular-nums; margin: 4px 0 8px; color: var(--bc-text); }
+.bc-pay-meta { display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--bc-text-muted); }
+.bc-pay-qr-wrap {
+  padding: 14px;
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.bc-pay-privacy { margin: 6px 0 0; font-size: 11.5px; color: var(--bc-text-soft); line-height: 1.5; text-align: center; }
+.bc-pay-privacy svg { vertical-align: -2px; margin-right: 4px; }
+
+/* AI Assistant */
+.bc-ai-card { display: flex; flex-direction: column; gap: 14px; }
+.bc-ai-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.bc-ai-log {
+  min-height: 220px;
+  max-height: 460px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 4px;
+}
+.bc-ai-msg { display: flex; gap: 10px; align-items: flex-start; }
+.bc-ai-user { justify-content: flex-end; }
+.bc-ai-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--bc-accent-soft);
+  color: var(--bc-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.bc-ai-bubble {
+  max-width: 82%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bc-bg);
+  border: 1px solid var(--bc-border);
+  font-size: 13.5px;
+}
+.bc-ai-user .bc-ai-bubble { background: var(--bc-accent); color: #fff; border-color: var(--bc-accent); }
+.bc-ai-title { font-weight: 700; margin-bottom: 5px; }
+.bc-ai-text { white-space: pre-wrap; color: var(--bc-text); line-height: 1.5; }
+.bc-ai-meta { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--bc-border); font-size: 11.5px; color: var(--bc-text-muted); }
+.bc-ai-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.bc-ai-form { display: flex; gap: 8px; }
+.bc-ai-form .bc-input { flex: 1; }
+
+/* Automation Toggle Switch */
+.bc-auto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.bc-auto-card { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
+.bc-auto-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.bc-auto-foot { display: flex; justify-content: space-between; align-items: center; }
+.bc-switch { position: relative; display: inline-block; width: 42px; height: 24px; flex-shrink: 0; }
+.bc-switch input { opacity: 0; width: 0; height: 0; }
+.bc-switch-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: var(--bc-border-strong);
+  border-radius: 999px;
+  transition: background 0.18s ease;
+}
+.bc-switch-slider::before {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 3px;
+  bottom: 3px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.18s ease;
+}
+.bc-switch input:checked + .bc-switch-slider { background: var(--bc-accent); }
+.bc-switch input:checked + .bc-switch-slider::before { transform: translateX(18px); }
+
+/* Help list */
+.bc-help-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; color: var(--bc-text-muted); line-height: 1.5; }
+
+@media (max-width: 1120px) {
+  .bc-preview-sticky-wrap { position: static; }
+}
+
+/* Multi-Format Print Output */
+@media print {
+  body[data-print-format="a5"] .doc-paper { max-width: 148mm !important; margin: 0 auto !important; border: none !important; box-shadow: none !important; }
+  body[data-print-format="thermal"] .doc-paper { max-width: 78mm !important; margin: 0 auto !important; border: none !important; box-shadow: none !important; }
+}
+
 </style>
   </head>
   <body>

@@ -1,11 +1,22 @@
 import { APP_CONFIG } from '../config/pricing.js';
 import { getCurrentUser, isEmailJsConfigured, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, sendWelcomeEmail, signOut, updateCurrentUserProfile } from '../lib/auth.js';
 import { downloadFile } from '../lib/exports.js';
-import { esc, safeUrl } from '../lib/format.js';
+import { esc, formatDate, safeUrl } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, validateGstin } from '../lib/india.js';
-import { clearAllData, exportJsonBackup, importJsonBackup, loadSampleData } from '../lib/store.js';
-import { INVOICE_TEMPLATES } from '../lib/templates.js';
+import {
+  clearAllData,
+  createBusinessWorkspace,
+  exportJsonBackup,
+  getActiveBusinessId,
+  importJsonBackup,
+  listBusinesses,
+  loadSampleData,
+  logAudit,
+  parseBackupJson,
+  switchBusinessWorkspace,
+} from '../lib/store.js';
+import { INVOICE_TEMPLATES, PRINT_FORMATS } from '../lib/templates.js';
 import { resetWizard } from './wizard.js';
 
 export function renderSettingsView(state) {
@@ -14,13 +25,16 @@ export function renderSettingsView(state) {
   const logoSrc = safeUrl(b.logoDataUrl, true);
   const sigSrc = safeUrl(b.signatureDataUrl, true);
   const gstCheck = validateGstin(b.taxId);
+  const businesses = listBusinesses();
+  const activeBizId = getActiveBusinessId();
+  const recentAudit = (state.auditLog || []).slice(0, 15);
 
   return `
     <div class="bc-page">
       <div class="bc-page-head">
         <div>
           <h1 class="bc-page-title">Settings</h1>
-          <p class="bc-page-sub">Manage your company details, GSTIN, UPI QR defaults, signature, backups, and account.</p>
+          <p class="bc-page-sub">Manage company profile, GSTIN, FY numbering series, multi-business workspaces, v2.0 backups, and audit history.</p>
         </div>
         <div class="bc-head-actions">
           <button type="button" class="bc-btn bc-btn-secondary" data-action="rerun-wizard">${icon('wand', 15)} Open Setup Wizard</button>
@@ -34,7 +48,7 @@ export function renderSettingsView(state) {
             <div class="bc-logo-preview">${logoSrc ? `<img src="${logoSrc}" alt="Logo preview">` : icon('logo', 40)}</div>
             <div>
               <strong>Company Logo</strong>
-              <p class="bc-text-xs bc-text-muted">PNG/JPG/WEBP under 300 KB. Free on all A4 PDFs.</p>
+              <p class="bc-text-xs bc-text-muted">PNG/JPG/WEBP under 300 KB. Free on all A4/A5 PDFs.</p>
               <div class="bc-inline-group">
                 <label class="bc-btn bc-btn-secondary bc-btn-sm">${icon('upload', 13)} Upload Logo<input type="file" id="logo-file-input" accept="image/png,image/jpeg,image/webp" hidden /></label>
                 ${logoSrc ? `<button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" data-action="remove-logo">Remove</button>` : ''}
@@ -86,6 +100,30 @@ export function renderSettingsView(state) {
           </div>
 
           <hr class="bc-hr" />
+          <h3>Document Numbering Series (FY / Year)</h3>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Numbering Format</span>
+              <select name="numberingStyle" class="bc-input">
+                <option value="fy" ${(b.numberingStyle || 'fy') === 'fy' ? 'selected' : ''}>Indian FY (e.g. INV/26-27/001)</option>
+                <option value="year" ${b.numberingStyle === 'year' ? 'selected' : ''}>Calendar Year (e.g. INV-2026-001)</option>
+              </select>
+            </label>
+            <label class="bc-field"><span>Invoice Prefix / Next #</span>
+              <div class="bc-inline-group">
+                <input type="text" name="invoicePrefix" class="bc-input" value="${esc(b.invoicePrefix)}" />
+                <input type="number" min="1" name="nextInvoiceSeq" class="bc-input" style="max-width:86px;" value="${esc(b.nextInvoiceSeq)}" />
+              </div>
+            </label>
+            <label class="bc-field"><span>Proforma Prefix</span><input type="text" name="proformaPrefix" class="bc-input" value="${esc(b.proformaPrefix || 'PI')}" /></label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Quote Prefix</span><input type="text" name="quotePrefix" class="bc-input" value="${esc(b.quotePrefix || 'QT')}" /></label>
+            <label class="bc-field"><span>Credit Note Prefix</span><input type="text" name="creditNotePrefix" class="bc-input" value="${esc(b.creditNotePrefix || 'CN')}" /></label>
+            <label class="bc-field"><span>Debit Note Prefix</span><input type="text" name="debitNotePrefix" class="bc-input" value="${esc(b.debitNotePrefix || 'DN')}" /></label>
+            <label class="bc-field"><span>Challan Prefix</span><input type="text" name="challanPrefix" class="bc-input" value="${esc(b.challanPrefix || 'DC')}" /></label>
+          </div>
+
+          <hr class="bc-hr" />
           <h3>Invoice, GST & Signature Defaults</h3>
           <div class="bc-field-row">
             <label class="bc-field"><span>Primary Currency</span>
@@ -104,17 +142,16 @@ export function renderSettingsView(state) {
             </label>
           </div>
           <div class="bc-field-row">
-            <label class="bc-field"><span>Invoice Prefix</span><input type="text" name="invoicePrefix" class="bc-input" value="${esc(b.invoicePrefix)}" /></label>
-            <label class="bc-field"><span>Next #</span><input type="number" min="1" name="nextInvoiceSeq" class="bc-input" value="${esc(b.nextInvoiceSeq)}" /></label>
             <label class="bc-field"><span>Default SAC/HSN</span>
               <input type="text" list="set-sac-list" name="defaultHsn" class="bc-input" value="${esc(b.defaultHsn || '998314')}" />
               <datalist id="set-sac-list">${COMMON_SAC_CODES.map((c) => `<option value="${c.code}">${esc(c.label)}</option>`).join('')}</datalist>
             </label>
             <label class="bc-field"><span>Due Days</span><input type="number" min="0" name="defaultTermsDays" class="bc-input" value="${esc(b.defaultTermsDays)}" /></label>
-          </div>
-          <div class="bc-field-row">
             <label class="bc-field"><span>Default Invoice Style</span>
               <select name="template" class="bc-input">${INVOICE_TEMPLATES.map((tpl) => `<option value="${tpl.id}" ${(b.template || 'studio') === tpl.id ? 'selected' : ''}>${esc(tpl.name)}</option>`).join('')}</select>
+            </label>
+            <label class="bc-field"><span>Print Format</span>
+              <select name="printFormat" class="bc-input">${PRINT_FORMATS.map((pf) => `<option value="${pf.id}" ${(b.printFormat || 'a4') === pf.id ? 'selected' : ''}>${esc(pf.name)}</option>`).join('')}</select>
             </label>
           </div>
           <div class="bc-field-row">
@@ -134,6 +171,25 @@ export function renderSettingsView(state) {
         </form>
 
         <div class="bc-settings-side">
+          <div class="bc-card bc-form-stack">
+            <h3>${icon('building', 17)} Multi-Business Workspaces</h3>
+            <p class="bc-text-xs bc-text-muted" style="margin:0;">Run separate brands/entities with completely isolated clients, GSTINs, invoices & reports.</p>
+            <div class="bc-biz-list">
+              ${businesses
+                .map(
+                  (biz) => `<button type="button" class="bc-biz-row ${biz.id === activeBizId ? 'active' : ''}" data-switch-biz="${esc(biz.id)}">
+                    <span><strong>${esc(biz.name)}</strong></span>
+                    <span class="bc-badge ${biz.id === activeBizId ? 'bc-badge-paid' : 'bc-badge-neutral'}">${biz.id === activeBizId ? 'Active' : 'Switch'}</span>
+                  </button>`,
+                )
+                .join('')}
+            </div>
+            <form id="new-biz-form" class="bc-inline-group">
+              <input type="text" name="bizName" class="bc-input" placeholder="New business name..." required />
+              <button type="submit" class="bc-btn bc-btn-secondary bc-btn-sm">${icon('plus', 13)} Create</button>
+            </form>
+          </div>
+
           <div class="bc-card bc-form-stack">
             <h3>${icon('user', 17)} Account & Profile</h3>
             <div class="bc-acct-box">
@@ -185,19 +241,82 @@ export function renderSettingsView(state) {
           </div>
 
           <div class="bc-card bc-form-stack">
-            <h3>${icon('shield', 17)} Data Backup & Privacy</h3>
-            <p class="bc-text-sm bc-text-muted">All invoices, GSTINs, catalog items, and reports live privately in your profile's browser storage. Export backups regularly.</p>
+            <h3>${icon('shield', 17)} Backup & Restore (Schema v2.0)</h3>
+            <p class="bc-text-xs bc-text-muted" style="margin:0;">Last backup: <strong>${state.lastBackupAt ? esc(formatDate(state.lastBackupAt.slice(0, 10))) : 'Never'}</strong>. Export includes all docs, clients, suppliers, inventory, expenses, purchases & settings.</p>
             <div class="bc-btn-stack">
-              <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Download JSON Backup</button>
-              <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Restore JSON Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
+              <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Export Full Backup (.json)</button>
+              <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Import / Restore Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
               <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-action="load-demo">Load Sample Indian GST Data</button>
               <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" data-action="clear-all">${icon('trash', 15)} Clear Profile Data</button>
             </div>
+          </div>
+
+          <div class="bc-card bc-form-stack">
+            <h3>${icon('history', 17)} Recent Audit Log</h3>
+            ${
+              recentAudit.length
+                ? `<div class="bc-audit-list">
+                    ${recentAudit
+                      .map(
+                        (a) => `<div class="bc-audit-row">
+                          <strong>${esc(a.action)}</strong>
+                          <span class="bc-text-xs bc-text-muted">${esc(a.detail)} · ${esc(String(a.at || '').slice(0, 10))}</span>
+                        </div>`,
+                      )
+                      .join('')}
+                  </div>`
+                : `<p class="bc-text-xs bc-text-muted" style="margin:0;">Actions you take (create invoice, record payment, export backup) appear here.</p>`
+            }
           </div>
         </div>
       </div>
     </div>
   `;
+}
+
+function openRestoreChoiceModal(jsonText, parsed, ctx) {
+  const host = document.getElementById('modal-host');
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Restore Backup">
+        <div class="bc-modal-head">
+          <h2 class="bc-modal-title">Restore Backup (v${esc(parsed.version)})</h2>
+          <button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body bc-form-stack">
+          <p class="bc-text-sm bc-text-muted" style="margin:0;">
+            Found <strong>${parsed.data.documents.length}</strong> documents, <strong>${parsed.data.clients.length}</strong> clients, <strong>${parsed.data.catalog.length}</strong> catalog items, <strong>${parsed.data.expenses.length}</strong> expenses.
+            ${parsed.exportedAt ? `<br>Exported: ${esc(parsed.exportedAt.slice(0, 10))}` : ''}
+          </p>
+          <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="restore-merge-btn">${icon('layers', 15)} Merge with Existing Data (Safe)</button>
+          <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" id="restore-overwrite-btn">${icon('upload', 15)} Overwrite Workspace</button>
+          <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-modal-close>Cancel</button>
+        </div>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelector('#restore-merge-btn')?.addEventListener('click', () => {
+    try {
+      const msg = importJsonBackup(jsonText, 'merge');
+      host.innerHTML = '';
+      ctx.toast(msg, 'success');
+    } catch (err) {
+      ctx.toast(err.message || 'Merge failed.', 'warning');
+    }
+  });
+  host.querySelector('#restore-overwrite-btn')?.addEventListener('click', () => {
+    try {
+      const msg = importJsonBackup(jsonText, 'overwrite');
+      host.innerHTML = '';
+      ctx.toast(msg, 'success');
+    } catch (err) {
+      ctx.toast(err.message || 'Restore failed.', 'warning');
+    }
+  });
 }
 
 export function bindSettingsEvents(root, ctx) {
@@ -242,17 +361,41 @@ export function bindSettingsEvents(root, ctx) {
       s.business.defaultCurrency = f.defaultCurrency.value;
       s.business.defaultTaxMode = f.defaultTaxMode.value;
       s.business.defaultTaxRate = Number(f.defaultTaxRate.value) || 0;
+      s.business.numberingStyle = f.numberingStyle?.value === 'year' ? 'year' : 'fy';
       s.business.invoicePrefix = f.invoicePrefix.value.trim() || 'INV';
+      s.business.proformaPrefix = f.proformaPrefix?.value.trim() || 'PI';
+      s.business.quotePrefix = f.quotePrefix?.value.trim() || 'QT';
+      s.business.creditNotePrefix = f.creditNotePrefix?.value.trim() || 'CN';
+      s.business.debitNotePrefix = f.debitNotePrefix?.value.trim() || 'DN';
+      s.business.challanPrefix = f.challanPrefix?.value.trim() || 'DC';
       s.business.nextInvoiceSeq = Math.max(1, Number(f.nextInvoiceSeq.value) || 1);
       s.business.defaultHsn = f.defaultHsn.value.trim();
       s.business.defaultTermsDays = Math.max(0, Number(f.defaultTermsDays.value) || 14);
       if (f.template?.value) s.business.template = f.template.value;
+      if (f.printFormat?.value) s.business.printFormat = f.printFormat.value;
       s.business.signatureText = f.signatureText.value.trim();
       s.business.showHsn = f.showHsn.checked;
       s.onboardingComplete = true;
       s.isDemoData = false;
+      logAudit('Updated Settings', s.business.name || 'Business profile');
     });
     ctx.toast('Business & GST settings saved!', 'success');
+  });
+
+  root.querySelectorAll('[data-switch-biz]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.switchBiz === getActiveBusinessId()) return;
+      switchBusinessWorkspace(btn.dataset.switchBiz);
+      ctx.toast('Switched business workspace.', 'success');
+    });
+  });
+
+  root.querySelector('#new-biz-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = e.target.bizName.value.trim();
+    if (!name) return;
+    createBusinessWorkspace(name);
+    ctx.toast(`Created workspace "${name}".`, 'success');
   });
 
   const handleUpload = (id, key, label) => {
@@ -331,18 +474,21 @@ export function bindSettingsEvents(root, ctx) {
   });
 
   root.querySelector('[data-action="backup-json"]')?.addEventListener('click', () => {
-    downloadFile(`billcraft-backup-${new Date().toISOString().slice(0, 10)}.json`, exportJsonBackup(), 'application/json');
-    ctx.toast('Backup JSON downloaded.', 'success');
+    downloadFile(`billcraft-backup-v2-${new Date().toISOString().slice(0, 10)}.json`, exportJsonBackup(), 'application/json');
+    ctx.toast('Full v2.0 backup JSON downloaded.', 'success');
   });
 
   root.querySelector('#restore-file-input')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      importJsonBackup(await file.text());
-      ctx.toast('Backup restored!', 'success');
+      const text = await file.text();
+      const parsed = parseBackupJson(text);
+      openRestoreChoiceModal(text, parsed, ctx);
     } catch (err) {
-      ctx.toast(err.message || 'Could not restore backup.', 'warning');
+      ctx.toast(err.message || 'Invalid backup JSON file.', 'warning');
+    } finally {
+      e.target.value = '';
     }
   });
 
