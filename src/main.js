@@ -1,5 +1,5 @@
 import { APP_CONFIG } from './config/pricing.js';
-import { getCurrentUser, isAuthenticated, signOut, subscribeAuth } from './lib/auth.js';
+import { getCurrentUser, isAuthenticated, refreshEmailVerification, sendVerificationEmail, signOut, subscribeAuth } from './lib/auth.js';
 import { esc, getEffectiveStatus } from './lib/format.js';
 import { icon } from './lib/icons.js';
 import { buildReminderTemplates, mailtoUrl, whatsappUrl } from './lib/reminders.js';
@@ -18,6 +18,7 @@ import { bindSettingsEvents, renderSettingsView } from './views/settings.js';
 import { bindWizardEvents, renderWizardView, resetWizard } from './views/wizard.js';
 
 let mobileNavOpen = false;
+let verifyBannerDismissed = false;
 
 // Bind active storage workspace to currently signed-in user on boot
 setActiveUser(getCurrentUser());
@@ -157,6 +158,7 @@ const ctx = {
   openClientModal: (id, cb) => openClientModal(id, ctx, cb),
   rerender: () => render(),
   onAuthSuccess: (user, isNew, next = '/setup') => {
+    verifyBannerDismissed = false;
     setActiveUser(user);
     resetWizard();
     const st = getState();
@@ -238,7 +240,24 @@ function renderShell(activePath, contentHtml) {
       </aside>
 
       <div class="bc-sidebar-backdrop bc-no-print" id="sidebar-backdrop"></div>
-      <main class="bc-main">${contentHtml}</main>
+      <main class="bc-main">
+        ${
+          user?.provider === 'firebase_email' && user?.emailVerified === false && !verifyBannerDismissed
+            ? `<div class="bc-verify-banner bc-no-print" role="status">
+                <div class="bc-verify-banner-text">
+                  ${icon('mail', 16)}
+                  <span>Welcome! Please verify <strong>${esc(user.email)}</strong> — we sent a link to your inbox (check spam too).</span>
+                </div>
+                <div class="bc-verify-banner-actions">
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="verify-resend-btn">Resend email</button>
+                  <button type="button" class="bc-btn bc-btn-primary bc-btn-sm" id="verify-refresh-btn">I've verified</button>
+                  <button type="button" class="bc-icon-btn" id="verify-dismiss-btn" aria-label="Dismiss verification notice">${icon('x', 15)}</button>
+                </div>
+              </div>`
+            : ''
+        }
+        ${contentHtml}
+      </main>
     </div>
   `;
 }
@@ -331,7 +350,28 @@ function render() {
   root.querySelector('#mobile-close-btn')?.addEventListener('click', closeNav);
   root.querySelector('#sidebar-backdrop')?.addEventListener('click', closeNav);
   root.querySelectorAll('.bc-nav-item').forEach((el) => el.addEventListener('click', closeNav));
+  root.querySelector('#verify-resend-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await sendVerificationEmail();
+    btn.disabled = false;
+    showToast(res.message || 'Could not send verification email.', res.ok ? 'success' : 'error');
+    if (res.alreadyVerified) render();
+  });
+  root.querySelector('#verify-refresh-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await refreshEmailVerification();
+    btn.disabled = false;
+    showToast(res.message || 'Could not refresh status.', res.ok && res.emailVerified ? 'success' : 'info');
+    if (res.ok && res.emailVerified) render();
+  });
+  root.querySelector('#verify-dismiss-btn')?.addEventListener('click', () => {
+    verifyBannerDismissed = true;
+    render();
+  });
   root.querySelector('#side-signout-btn')?.addEventListener('click', async () => {
+    verifyBannerDismissed = false;
     await signOut();
     showToast('Signed out.', 'info');
     window.location.hash = '#/auth?next=/dashboard';

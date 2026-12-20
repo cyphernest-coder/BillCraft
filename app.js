@@ -10,7 +10,7 @@
   }
   __mods["src/main.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { getCurrentUser, isAuthenticated, signOut, subscribeAuth } = __req("src/lib/auth.js");
+const { getCurrentUser, isAuthenticated, refreshEmailVerification, sendVerificationEmail, signOut, subscribeAuth } = __req("src/lib/auth.js");
 const { esc, getEffectiveStatus } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { buildReminderTemplates, mailtoUrl, whatsappUrl } = __req("src/lib/reminders.js");
@@ -28,6 +28,7 @@ const { bindRecurringEvents, renderRecurringView } = __req("src/views/recurring.
 const { bindSettingsEvents, renderSettingsView } = __req("src/views/settings.js");
 const { bindWizardEvents, renderWizardView, resetWizard } = __req("src/views/wizard.js");
 let mobileNavOpen = false;
+let verifyBannerDismissed = false;
 
 // Bind active storage workspace to currently signed-in user on boot
 setActiveUser(getCurrentUser());
@@ -167,6 +168,7 @@ const ctx = {
   openClientModal: (id, cb) => openClientModal(id, ctx, cb),
   rerender: () => render(),
   onAuthSuccess: (user, isNew, next = '/setup') => {
+    verifyBannerDismissed = false;
     setActiveUser(user);
     resetWizard();
     const st = getState();
@@ -248,7 +250,24 @@ function renderShell(activePath, contentHtml) {
       </aside>
 
       <div class="bc-sidebar-backdrop bc-no-print" id="sidebar-backdrop"></div>
-      <main class="bc-main">${contentHtml}</main>
+      <main class="bc-main">
+        ${
+          user?.provider === 'firebase_email' && user?.emailVerified === false && !verifyBannerDismissed
+            ? `<div class="bc-verify-banner bc-no-print" role="status">
+                <div class="bc-verify-banner-text">
+                  ${icon('mail', 16)}
+                  <span>Welcome! Please verify <strong>${esc(user.email)}</strong> — we sent a link to your inbox (check spam too).</span>
+                </div>
+                <div class="bc-verify-banner-actions">
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="verify-resend-btn">Resend email</button>
+                  <button type="button" class="bc-btn bc-btn-primary bc-btn-sm" id="verify-refresh-btn">I've verified</button>
+                  <button type="button" class="bc-icon-btn" id="verify-dismiss-btn" aria-label="Dismiss verification notice">${icon('x', 15)}</button>
+                </div>
+              </div>`
+            : ''
+        }
+        ${contentHtml}
+      </main>
     </div>
   `;
 }
@@ -341,7 +360,28 @@ function render() {
   root.querySelector('#mobile-close-btn')?.addEventListener('click', closeNav);
   root.querySelector('#sidebar-backdrop')?.addEventListener('click', closeNav);
   root.querySelectorAll('.bc-nav-item').forEach((el) => el.addEventListener('click', closeNav));
+  root.querySelector('#verify-resend-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await sendVerificationEmail();
+    btn.disabled = false;
+    showToast(res.message || 'Could not send verification email.', res.ok ? 'success' : 'error');
+    if (res.alreadyVerified) render();
+  });
+  root.querySelector('#verify-refresh-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await refreshEmailVerification();
+    btn.disabled = false;
+    showToast(res.message || 'Could not refresh status.', res.ok && res.emailVerified ? 'success' : 'info');
+    if (res.ok && res.emailVerified) render();
+  });
+  root.querySelector('#verify-dismiss-btn')?.addEventListener('click', () => {
+    verifyBannerDismissed = true;
+    render();
+  });
   root.querySelector('#side-signout-btn')?.addEventListener('click', async () => {
+    verifyBannerDismissed = false;
     await signOut();
     showToast('Signed out.', 'info');
     window.location.hash = '#/auth?next=/dashboard';
@@ -632,6 +672,32 @@ function makeUid(seed) {
   return `u_${String(seed).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`;
 }
 
+function getActionCodeSettings() {
+  const fallback = APP_CONFIG.websiteUrl || 'https://cyphernest-coder.github.io/BillCraft/';
+  let url = fallback;
+  if (typeof window !== 'undefined' && /^https?:\/\//.test(window.location.origin)) {
+    url = `${window.location.origin}${window.location.pathname}`;
+  }
+  return { url, handleCodeInApp: false };
+}
+
+async function waitForFirebaseUser(auth, fb) {
+  if (auth.currentUser) return auth.currentUser;
+  if (typeof fb.onAuthStateChanged !== 'function') return null;
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (u) => {
+      if (settled) return;
+      settled = true;
+      if (typeof unsub === 'function') unsub();
+      clearTimeout(timer);
+      resolve(u || null);
+    };
+    const timer = setTimeout(() => finish(auth.currentUser), 2000);
+    const unsub = fb.onAuthStateChanged(auth, (u) => finish(u), () => finish(null));
+  });
+}
+
 async function ensureFirebase() {
   if (firebaseAuthInstance && firebaseModule) return { auth: firebaseAuthInstance, fb: firebaseModule };
   const dynamicImport = new Function('u', 'return import(u)');
@@ -664,17 +730,26 @@ async function signUpWithEmail({ name, email, password }) {
       const { auth, fb } = await ensureFirebase();
       const cred = await fb.createUserWithEmailAndPassword(auth, cleanEmail, password);
       await fb.updateProfile(cred.user, { displayName: cleanName });
+      let verificationSent = false;
+      let verificationError = '';
+      try {
+        await fb.sendEmailVerification(cred.user, getActionCodeSettings());
+        verificationSent = true;
+      } catch (verifyErr) {
+        verificationError = friendlyFirebaseError(verifyErr);
+      }
       currentUser = {
         uid: cred.user.uid,
         name: cleanName,
         email: cred.user.email || cleanEmail,
+        emailVerified: Boolean(cred.user.emailVerified),
         photoUrl: cred.user.photoURL || '',
         provider: 'firebase_email',
         createdAt: new Date().toISOString(),
       };
       writeSession(currentUser);
       notifyAuth();
-      return { ok: true, user: currentUser, isNew: true };
+      return { ok: true, user: currentUser, isNew: true, verificationSent, verificationError };
     } catch (err) {
       return { ok: false, message: friendlyFirebaseError(err) };
     }
@@ -724,6 +799,7 @@ async function signInWithEmail({ email, password }) {
         uid: cred.user.uid,
         name: cred.user.displayName || cleanEmail.split('@')[0],
         email: cred.user.email || cleanEmail,
+        emailVerified: Boolean(cred.user.emailVerified),
         photoUrl: cred.user.photoURL || '',
         provider: 'firebase_email',
         createdAt: new Date().toISOString(),
@@ -783,6 +859,7 @@ async function signInWithGoogle() {
       uid: cred.user.uid,
       name: cred.user.displayName || (cred.user.email || '').split('@')[0],
       email: cred.user.email || '',
+      emailVerified: Boolean(cred.user.emailVerified),
       photoUrl: cred.user.photoURL || '',
       provider: 'firebase_google',
       createdAt: new Date().toISOString(),
@@ -858,10 +935,64 @@ async function sendPasswordReset(email) {
   }
   try {
     const { auth, fb } = await ensureFirebase();
-    await fb.sendPasswordResetEmail(auth, cleanEmail);
+    await fb.sendPasswordResetEmail(auth, cleanEmail, getActionCodeSettings());
     return { ok: true, message: 'Password reset link sent to your email.' };
   } catch (err) {
     return { ok: false, message: friendlyFirebaseError(err) };
+  }
+}
+
+async function sendVerificationEmail() {
+  if (!isFirebaseConfigured()) {
+    return { ok: false, message: 'Email verification requires Firebase Auth (see AUTH_SETUP.md).' };
+  }
+  if (!currentUser || currentUser.provider !== 'firebase_email') {
+    return { ok: false, message: 'Verification emails apply only to cloud Email/Password accounts.' };
+  }
+  try {
+    const { auth, fb } = await ensureFirebase();
+    const fbUser = await waitForFirebaseUser(auth, fb);
+    if (!fbUser) {
+      return { ok: false, message: 'Session expired. Please sign out and sign in again to resend the verification email.' };
+    }
+    if (fbUser.emailVerified) {
+      currentUser = { ...currentUser, emailVerified: true };
+      writeSession(currentUser);
+      notifyAuth();
+      return { ok: true, alreadyVerified: true, message: 'Your email is already verified!' };
+    }
+    await fb.sendEmailVerification(fbUser, getActionCodeSettings());
+    return { ok: true, message: `Verification email sent to ${fbUser.email || currentUser.email}. Check your inbox and spam folder.` };
+  } catch (err) {
+    return { ok: false, message: friendlyFirebaseError(err) };
+  }
+}
+
+async function refreshEmailVerification() {
+  if (!isFirebaseConfigured()) {
+    return { ok: false, emailVerified: false, message: 'Email verification requires Firebase Auth.' };
+  }
+  if (!currentUser || currentUser.provider !== 'firebase_email') {
+    return { ok: true, emailVerified: Boolean(currentUser?.emailVerified) };
+  }
+  try {
+    const { auth, fb } = await ensureFirebase();
+    const fbUser = await waitForFirebaseUser(auth, fb);
+    if (!fbUser) {
+      return { ok: false, emailVerified: false, message: 'Please sign out and sign in again to refresh verification status.' };
+    }
+    await fb.reload(fbUser);
+    const verified = Boolean(auth.currentUser?.emailVerified ?? fbUser.emailVerified);
+    currentUser = { ...currentUser, emailVerified: verified };
+    writeSession(currentUser);
+    notifyAuth();
+    return {
+      ok: true,
+      emailVerified: verified,
+      message: verified ? 'Email verified! Thank you.' : 'Not verified yet — click the link in your inbox (or spam folder) and try again.',
+    };
+  } catch (err) {
+    return { ok: false, emailVerified: Boolean(currentUser.emailVerified), message: friendlyFirebaseError(err) };
   }
 }
 
@@ -906,6 +1037,8 @@ function friendlyFirebaseError(err) {
     'auth/user-not-found': 'No account found with that email.',
     'auth/weak-password': 'Password should be at least 6 characters.',
     'auth/popup-closed-by-user': 'Google sign-in popup was closed.',
+    'auth/popup-blocked': 'Browser blocked the Google sign-in popup. Please allow popups and try again.',
+    'auth/too-many-requests': 'Too many attempts. Please wait a minute before trying again.',
     'auth/unauthorized-domain': 'This domain is not authorized in your Firebase Auth settings.',
   };
   return map[code] || err?.message || 'Authentication failed. Please try again.';
@@ -922,6 +1055,8 @@ Object.defineProperty(__exp, "signInWithEmail", { get: () => signInWithEmail, en
 Object.defineProperty(__exp, "signInWithGoogle", { get: () => signInWithGoogle, enumerable: true });
 Object.defineProperty(__exp, "createOrOpenLocalProfile", { get: () => createOrOpenLocalProfile, enumerable: true });
 Object.defineProperty(__exp, "sendPasswordReset", { get: () => sendPasswordReset, enumerable: true });
+Object.defineProperty(__exp, "sendVerificationEmail", { get: () => sendVerificationEmail, enumerable: true });
+Object.defineProperty(__exp, "refreshEmailVerification", { get: () => refreshEmailVerification, enumerable: true });
 Object.defineProperty(__exp, "listLocalAccounts", { get: () => listLocalAccounts, enumerable: true });
 Object.defineProperty(__exp, "signOut", { get: () => signOut, enumerable: true });
 Object.defineProperty(__exp, "updateCurrentUserProfile", { get: () => updateCurrentUserProfile, enumerable: true });
@@ -2197,6 +2332,10 @@ function bindAuthEvents(root, ctx, params) {
     infoMsg = '';
     const res = await signInWithGoogle();
     if (res.ok) {
+      ctx.toast(
+        res.isNew ? `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!` : `Welcome back, ${res.user.name}!`,
+        'success',
+      );
       ctx.onAuthSuccess(res.user, res.isNew, next);
       return;
     }
@@ -2240,7 +2379,21 @@ function bindAuthEvents(root, ctx, params) {
       ctx.rerender();
       return;
     }
-    ctx.toast(authTab === 'signup' ? `Account created! Let's set up your business.` : `Welcome back, ${res.user.name}!`, 'success');
+    if (authTab === 'signup') {
+      if (res.user.provider === 'firebase_email') {
+        if (res.verificationSent) {
+          ctx.toast(`Welcome, ${res.user.name}! Verification email sent to ${res.user.email}.`, 'success');
+        } else {
+          ctx.toast(`Welcome, ${res.user.name}! Account created — resend the verification email from Settings or the banner.`, 'warning');
+        }
+      } else {
+        ctx.toast(`Account created! Let's set up your business.`, 'success');
+      }
+    } else if (res.user.provider === 'firebase_email' && res.user.emailVerified === false) {
+      ctx.toast(`Welcome back, ${res.user.name}! Please verify your email from the top banner.`, 'info');
+    } else {
+      ctx.toast(`Welcome back, ${res.user.name}!`, 'success');
+    }
     ctx.onAuthSuccess(res.user, res.isNew, next);
   });
 
@@ -6182,7 +6335,7 @@ Object.defineProperty(__exp, "bindRecurringEvents", { get: () => bindRecurringEv
   };
   __mods["src/views/settings.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { getCurrentUser, isFirebaseConfigured, signOut, updateCurrentUserProfile } = __req("src/lib/auth.js");
+const { getCurrentUser, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, signOut, updateCurrentUserProfile } = __req("src/lib/auth.js");
 const { downloadFile } = __req("src/lib/exports.js");
 const { esc, safeUrl } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
@@ -6323,6 +6476,22 @@ function renderSettingsView(state) {
               <span>Login Type:</span>
               <span class="bc-badge bc-badge-sent">${user?.provider === 'firebase_google' ? 'Google (Verified)' : user?.provider === 'firebase_email' ? 'Cloud Email' : user?.provider === 'local_email' ? 'Local Email' : 'Local Profile'}</span>
             </div>
+            ${
+              user?.provider === 'firebase_email' || user?.provider === 'firebase_google'
+                ? `<div class="bc-plan-pill-box">
+                    <span>Email Status:</span>
+                    <span class="bc-badge ${user?.emailVerified === false ? 'bc-badge-partial' : 'bc-badge-paid'}">${user?.emailVerified === false ? 'Pending Verification' : 'Verified'}</span>
+                  </div>`
+                : ''
+            }
+            ${
+              user?.provider === 'firebase_email' && user?.emailVerified === false
+                ? `<div class="bc-btn-stack">
+                    <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm bc-btn-block" id="settings-verify-resend-btn">${icon('mail', 14)} Resend Verification Email</button>
+                    <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm bc-btn-block" id="settings-verify-refresh-btn">${icon('checkCircle', 14)} I've Verified — Refresh Status</button>
+                  </div>`
+                : ''
+            }
             <div class="bc-plan-pill-box">
               <span>Plan:</span>
               <span class="bc-badge bc-badge-paid">${APP_CONFIG.freeForNow ? 'Free (All Unlocked)' : 'Active'}</span>
@@ -6449,6 +6618,24 @@ function bindSettingsEvents(root, ctx) {
     updateCurrentUserProfile({ name: e.target.displayName.value });
     ctx.toast('Profile name updated.', 'success');
     ctx.rerender();
+  });
+
+  root.querySelector('#settings-verify-resend-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await sendVerificationEmail();
+    btn.disabled = false;
+    ctx.toast(res.message || 'Could not send verification email.', res.ok ? 'success' : 'error');
+    if (res.alreadyVerified) ctx.rerender();
+  });
+
+  root.querySelector('#settings-verify-refresh-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await refreshEmailVerification();
+    btn.disabled = false;
+    ctx.toast(res.message || 'Could not refresh status.', res.ok && res.emailVerified ? 'success' : 'info');
+    if (res.ok && res.emailVerified) ctx.rerender();
   });
 
   root.querySelector('#settings-signout-btn')?.addEventListener('click', async () => {

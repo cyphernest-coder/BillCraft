@@ -1721,6 +1721,33 @@ code {
 }
 .doc-stamp-void { color: #64748b; border-color: #64748b; background: #f1f5f9; }
 .bc-badge-void { background: var(--bc-surface-2); color: var(--bc-text-soft); text-decoration: line-through; }
+
+/* Email verification banner */
+.bc-verify-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  background: var(--bc-warn-soft);
+  border-bottom: 1px solid var(--bc-border);
+  color: var(--bc-text);
+  font-size: 13px;
+}
+.bc-verify-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.bc-verify-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .doc-is-void { opacity: 0.82; }
 
 @media (max-width: 960px) {

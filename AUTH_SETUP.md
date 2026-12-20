@@ -35,6 +35,20 @@ auth: {
 ```bash
 node build.mjs
 ```
-Re-upload `dist/` to Netlify Drop, Cloudflare Pages, or Vercel. Real **Create Profile / Sign in with Google** and **Email/Password** (including password reset emails!) will now work immediately.
+Re-upload `dist/` (or push root `index.html`, `app.js`, and `styles.css` to GitHub Pages). Real **Create Profile / Sign in with Google** and **Email/Password** (including automatic verification emails on signup and password reset emails!) will now work immediately.
 
-> **Note:** Firebase Auth handles user identity & login securely. Invoice data itself remains privacy-first inside each user's browser (keyed by their unique Firebase `uid`) unless you also add Firestore/Supabase cloud sync later.
+## Step 5: Customize Your Automatic Welcome / Verification Email (Optional, Recommended)
+BillCraft automatically sends a Firebase **Email Address Verification** email every time a new user signs up with Email/Password (and includes a **Resend email** / **I've verified** banner + Settings status).
+
+To make that email feel like a warm **Welcome to BillCraft** email (still $0/month):
+1. In Firebase Console, open **Build → Authentication → Templates**.
+2. Select **Email address verification** and click the pencil (Edit) icon:
+   - **Sender name:** `BillCraft`
+   - **Subject:** `Welcome to BillCraft — verify your email`
+   - **Message:** customize if editable in your project (some projects lock the default body text unless you configure a custom SMTP server) — keep `%LINK%` intact.
+   - Save.
+3. (Optional) Repeat for **Password reset** to set **Sender name:** `BillCraft`.
+
+> **Good to know:**
+> - **Google Sign-In** accounts are already verified by Google, so Firebase does not send a separate verification email for Google logins (BillCraft greets them with an in-app welcome toast instead). To send a custom welcome email to Google Sign-In users too, connect a free email API like **EmailJS** (~200 emails/mo free) or a backend trigger (e.g., Firebase Functions / Resend).
+> - Firebase Auth handles user identity & login securely. Invoice data itself remains privacy-first inside each user's browser (keyed by their unique Firebase `uid`) unless you also add Firestore/Supabase cloud sync later.

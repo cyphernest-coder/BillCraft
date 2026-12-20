@@ -33,6 +33,8 @@ import {
   getCurrentUser,
   isAuthenticated,
   isFirebaseConfigured,
+  refreshEmailVerification,
+  sendVerificationEmail,
   signInWithEmail,
   signInWithGoogle,
   signOut,
@@ -218,6 +220,12 @@ await testAsync('Firebase auth is configured and local PBKDF2 fallback hashes sa
     const gRes = await signInWithGoogle();
     assert.equal(gRes.ok, false);
     assert.equal(gRes.needsConfig, true);
+
+    // Verification helpers must fail safely in local mode
+    const vRes = await sendVerificationEmail();
+    assert.equal(vRes.ok, false);
+    const rRes = await refreshEmailVerification();
+    assert.equal(rRes.ok, false);
 
     // Sign up user A
     const s1 = await signUpWithEmail({ name: 'Aarav', email: 'aarav@example.in', password: 'secretPassword1' });

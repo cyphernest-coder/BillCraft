@@ -129,6 +129,32 @@ function makeUid(seed) {
   return `u_${String(seed).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`;
 }
 
+function getActionCodeSettings() {
+  const fallback = APP_CONFIG.websiteUrl || 'https://cyphernest-coder.github.io/BillCraft/';
+  let url = fallback;
+  if (typeof window !== 'undefined' && /^https?:\/\//.test(window.location.origin)) {
+    url = `${window.location.origin}${window.location.pathname}`;
+  }
+  return { url, handleCodeInApp: false };
+}
+
+async function waitForFirebaseUser(auth, fb) {
+  if (auth.currentUser) return auth.currentUser;
+  if (typeof fb.onAuthStateChanged !== 'function') return null;
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = (u) => {
+      if (settled) return;
+      settled = true;
+      if (typeof unsub === 'function') unsub();
+      clearTimeout(timer);
+      resolve(u || null);
+    };
+    const timer = setTimeout(() => finish(auth.currentUser), 2000);
+    const unsub = fb.onAuthStateChanged(auth, (u) => finish(u), () => finish(null));
+  });
+}
+
 async function ensureFirebase() {
   if (firebaseAuthInstance && firebaseModule) return { auth: firebaseAuthInstance, fb: firebaseModule };
   const dynamicImport = new Function('u', 'return import(u)');
@@ -161,17 +187,26 @@ export async function signUpWithEmail({ name, email, password }) {
       const { auth, fb } = await ensureFirebase();
       const cred = await fb.createUserWithEmailAndPassword(auth, cleanEmail, password);
       await fb.updateProfile(cred.user, { displayName: cleanName });
+      let verificationSent = false;
+      let verificationError = '';
+      try {
+        await fb.sendEmailVerification(cred.user, getActionCodeSettings());
+        verificationSent = true;
+      } catch (verifyErr) {
+        verificationError = friendlyFirebaseError(verifyErr);
+      }
       currentUser = {
         uid: cred.user.uid,
         name: cleanName,
         email: cred.user.email || cleanEmail,
+        emailVerified: Boolean(cred.user.emailVerified),
         photoUrl: cred.user.photoURL || '',
         provider: 'firebase_email',
         createdAt: new Date().toISOString(),
       };
       writeSession(currentUser);
       notifyAuth();
-      return { ok: true, user: currentUser, isNew: true };
+      return { ok: true, user: currentUser, isNew: true, verificationSent, verificationError };
     } catch (err) {
       return { ok: false, message: friendlyFirebaseError(err) };
     }
@@ -221,6 +256,7 @@ export async function signInWithEmail({ email, password }) {
         uid: cred.user.uid,
         name: cred.user.displayName || cleanEmail.split('@')[0],
         email: cred.user.email || cleanEmail,
+        emailVerified: Boolean(cred.user.emailVerified),
         photoUrl: cred.user.photoURL || '',
         provider: 'firebase_email',
         createdAt: new Date().toISOString(),
@@ -280,6 +316,7 @@ export async function signInWithGoogle() {
       uid: cred.user.uid,
       name: cred.user.displayName || (cred.user.email || '').split('@')[0],
       email: cred.user.email || '',
+      emailVerified: Boolean(cred.user.emailVerified),
       photoUrl: cred.user.photoURL || '',
       provider: 'firebase_google',
       createdAt: new Date().toISOString(),
@@ -355,10 +392,64 @@ export async function sendPasswordReset(email) {
   }
   try {
     const { auth, fb } = await ensureFirebase();
-    await fb.sendPasswordResetEmail(auth, cleanEmail);
+    await fb.sendPasswordResetEmail(auth, cleanEmail, getActionCodeSettings());
     return { ok: true, message: 'Password reset link sent to your email.' };
   } catch (err) {
     return { ok: false, message: friendlyFirebaseError(err) };
+  }
+}
+
+export async function sendVerificationEmail() {
+  if (!isFirebaseConfigured()) {
+    return { ok: false, message: 'Email verification requires Firebase Auth (see AUTH_SETUP.md).' };
+  }
+  if (!currentUser || currentUser.provider !== 'firebase_email') {
+    return { ok: false, message: 'Verification emails apply only to cloud Email/Password accounts.' };
+  }
+  try {
+    const { auth, fb } = await ensureFirebase();
+    const fbUser = await waitForFirebaseUser(auth, fb);
+    if (!fbUser) {
+      return { ok: false, message: 'Session expired. Please sign out and sign in again to resend the verification email.' };
+    }
+    if (fbUser.emailVerified) {
+      currentUser = { ...currentUser, emailVerified: true };
+      writeSession(currentUser);
+      notifyAuth();
+      return { ok: true, alreadyVerified: true, message: 'Your email is already verified!' };
+    }
+    await fb.sendEmailVerification(fbUser, getActionCodeSettings());
+    return { ok: true, message: `Verification email sent to ${fbUser.email || currentUser.email}. Check your inbox and spam folder.` };
+  } catch (err) {
+    return { ok: false, message: friendlyFirebaseError(err) };
+  }
+}
+
+export async function refreshEmailVerification() {
+  if (!isFirebaseConfigured()) {
+    return { ok: false, emailVerified: false, message: 'Email verification requires Firebase Auth.' };
+  }
+  if (!currentUser || currentUser.provider !== 'firebase_email') {
+    return { ok: true, emailVerified: Boolean(currentUser?.emailVerified) };
+  }
+  try {
+    const { auth, fb } = await ensureFirebase();
+    const fbUser = await waitForFirebaseUser(auth, fb);
+    if (!fbUser) {
+      return { ok: false, emailVerified: false, message: 'Please sign out and sign in again to refresh verification status.' };
+    }
+    await fb.reload(fbUser);
+    const verified = Boolean(auth.currentUser?.emailVerified ?? fbUser.emailVerified);
+    currentUser = { ...currentUser, emailVerified: verified };
+    writeSession(currentUser);
+    notifyAuth();
+    return {
+      ok: true,
+      emailVerified: verified,
+      message: verified ? 'Email verified! Thank you.' : 'Not verified yet — click the link in your inbox (or spam folder) and try again.',
+    };
+  } catch (err) {
+    return { ok: false, emailVerified: Boolean(currentUser.emailVerified), message: friendlyFirebaseError(err) };
   }
 }
 
@@ -403,6 +494,8 @@ function friendlyFirebaseError(err) {
     'auth/user-not-found': 'No account found with that email.',
     'auth/weak-password': 'Password should be at least 6 characters.',
     'auth/popup-closed-by-user': 'Google sign-in popup was closed.',
+    'auth/popup-blocked': 'Browser blocked the Google sign-in popup. Please allow popups and try again.',
+    'auth/too-many-requests': 'Too many attempts. Please wait a minute before trying again.',
     'auth/unauthorized-domain': 'This domain is not authorized in your Firebase Auth settings.',
   };
   return map[code] || err?.message || 'Authentication failed. Please try again.';

@@ -1,5 +1,5 @@
 import { APP_CONFIG } from '../config/pricing.js';
-import { getCurrentUser, isFirebaseConfigured, signOut, updateCurrentUserProfile } from '../lib/auth.js';
+import { getCurrentUser, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, signOut, updateCurrentUserProfile } from '../lib/auth.js';
 import { downloadFile } from '../lib/exports.js';
 import { esc, safeUrl } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
@@ -141,6 +141,22 @@ export function renderSettingsView(state) {
               <span>Login Type:</span>
               <span class="bc-badge bc-badge-sent">${user?.provider === 'firebase_google' ? 'Google (Verified)' : user?.provider === 'firebase_email' ? 'Cloud Email' : user?.provider === 'local_email' ? 'Local Email' : 'Local Profile'}</span>
             </div>
+            ${
+              user?.provider === 'firebase_email' || user?.provider === 'firebase_google'
+                ? `<div class="bc-plan-pill-box">
+                    <span>Email Status:</span>
+                    <span class="bc-badge ${user?.emailVerified === false ? 'bc-badge-partial' : 'bc-badge-paid'}">${user?.emailVerified === false ? 'Pending Verification' : 'Verified'}</span>
+                  </div>`
+                : ''
+            }
+            ${
+              user?.provider === 'firebase_email' && user?.emailVerified === false
+                ? `<div class="bc-btn-stack">
+                    <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm bc-btn-block" id="settings-verify-resend-btn">${icon('mail', 14)} Resend Verification Email</button>
+                    <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm bc-btn-block" id="settings-verify-refresh-btn">${icon('checkCircle', 14)} I've Verified — Refresh Status</button>
+                  </div>`
+                : ''
+            }
             <div class="bc-plan-pill-box">
               <span>Plan:</span>
               <span class="bc-badge bc-badge-paid">${APP_CONFIG.freeForNow ? 'Free (All Unlocked)' : 'Active'}</span>
@@ -267,6 +283,24 @@ export function bindSettingsEvents(root, ctx) {
     updateCurrentUserProfile({ name: e.target.displayName.value });
     ctx.toast('Profile name updated.', 'success');
     ctx.rerender();
+  });
+
+  root.querySelector('#settings-verify-resend-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await sendVerificationEmail();
+    btn.disabled = false;
+    ctx.toast(res.message || 'Could not send verification email.', res.ok ? 'success' : 'error');
+    if (res.alreadyVerified) ctx.rerender();
+  });
+
+  root.querySelector('#settings-verify-refresh-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const res = await refreshEmailVerification();
+    btn.disabled = false;
+    ctx.toast(res.message || 'Could not refresh status.', res.ok && res.emailVerified ? 'success' : 'info');
+    if (res.ok && res.emailVerified) ctx.rerender();
   });
 
   root.querySelector('#settings-signout-btn')?.addEventListener('click', async () => {
