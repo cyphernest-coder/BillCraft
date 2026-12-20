@@ -228,6 +228,12 @@ const jsonLdString = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
 const htmlOut = `<!doctype html>
 <html lang="en-IN">
   <head>
+    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-PVPF2HDN"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${pageTitle}</title>
