@@ -5,6 +5,7 @@ import { esc, safeUrl } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, validateGstin } from '../lib/india.js';
 import { clearAllData, exportJsonBackup, importJsonBackup, loadSampleData } from '../lib/store.js';
+import { INVOICE_TEMPLATES } from '../lib/templates.js';
 import { resetWizard } from './wizard.js';
 
 export function renderSettingsView(state) {
@@ -110,6 +111,11 @@ export function renderSettingsView(state) {
               <datalist id="set-sac-list">${COMMON_SAC_CODES.map((c) => `<option value="${c.code}">${esc(c.label)}</option>`).join('')}</datalist>
             </label>
             <label class="bc-field"><span>Due Days</span><input type="number" min="0" name="defaultTermsDays" class="bc-input" value="${esc(b.defaultTermsDays)}" /></label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Default Invoice Style</span>
+              <select name="template" class="bc-input">${INVOICE_TEMPLATES.map((tpl) => `<option value="${tpl.id}" ${(b.template || 'studio') === tpl.id ? 'selected' : ''}>${esc(tpl.name)}</option>`).join('')}</select>
+            </label>
           </div>
           <div class="bc-field-row">
             <label class="bc-field"><span>Typed Signature</span><input type="text" name="signatureText" class="bc-input" value="${esc(b.signatureText || '')}" placeholder="Shown in script style on PDFs" /></label>
@@ -240,6 +246,7 @@ export function bindSettingsEvents(root, ctx) {
       s.business.nextInvoiceSeq = Math.max(1, Number(f.nextInvoiceSeq.value) || 1);
       s.business.defaultHsn = f.defaultHsn.value.trim();
       s.business.defaultTermsDays = Math.max(0, Number(f.defaultTermsDays.value) || 14);
+      if (f.template?.value) s.business.template = f.template.value;
       s.business.signatureText = f.signatureText.value.trim();
       s.business.showHsn = f.showHsn.checked;
       s.onboardingComplete = true;

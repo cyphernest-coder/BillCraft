@@ -14,8 +14,22 @@ import { isPro } from './license.js';
 import { qrSvg } from './qr.js';
 
 /**
- * Renders a print-ready A4 Invoice or Quote document in 3 designer templates:
- * - 'studio', 'modern', 'classic'
+ * Single source of truth for BillCraft A4 invoice & quote styles.
+ */
+export const INVOICE_TEMPLATES = [
+  { id: 'studio', name: 'Clean Studio', desc: 'Accent top bar & balanced grid' },
+  { id: 'modern', name: 'Modern Accent', desc: 'Bold full-width colored header' },
+  { id: 'classic', name: 'Classic Ledger', desc: 'Timeless serif editorial layout' },
+  { id: 'executive', name: 'Executive Slate', desc: 'Deep slate card with accent trim' },
+  { id: 'minimal', name: 'Minimal Swiss', desc: 'Ultra-clean typographic whitespace' },
+  { id: 'gst_boxed', name: 'GST Boxed (CA)', desc: 'Classic Indian bordered tax invoice' },
+];
+
+const TEMPLATE_IDS = INVOICE_TEMPLATES.map((t) => t.id);
+
+/**
+ * Renders a print-ready A4 Invoice or Quote document in 6 designer templates:
+ * - 'studio', 'modern', 'classic', 'executive', 'minimal', 'gst_boxed'
  * Includes India GSTIN/PAN, Place of Supply, HSN/SAC, mixed GST rates, UPI QR, and Signature.
  */
 export function renderDocumentHtml(doc, client, business, opts = {}) {
@@ -23,7 +37,7 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
   const effectiveStatus = getEffectiveStatus(doc);
   const currency = doc.currency || business.defaultCurrency || 'INR';
   const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : business.accentColor || '#059669';
-  const template = ['studio', 'modern', 'classic'].includes(doc.template) ? doc.template : business.template || 'studio';
+  const template = TEMPLATE_IDS.includes(doc.template) ? doc.template : TEMPLATE_IDS.includes(business.template) ? business.template : 'studio';
   const isQuote = doc.type === 'quote';
   const isGstDoc = doc.taxMode === 'gst_intra' || doc.taxMode === 'gst_inter';
   const titleLabel = isQuote ? 'QUOTE / ESTIMATE' : isGstDoc ? 'TAX INVOICE' : 'INVOICE';
@@ -63,13 +77,13 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
     .map(
       (it) => `
       <tr>
-        <td class="doc-td-desc">${esc(it.description || 'Service / product item')}</td>
-        ${showHsn ? `<td class="doc-td-hsn">${esc(it.hsn || '—')}</td>` : ''}
-        <td class="doc-td-num">${esc(it.qty)}</td>
-        <td class="doc-td-num">${esc(formatMoney(it.rate, currency))}</td>
-        ${showItemDiscount ? `<td class="doc-td-num">${it.discountPct > 0 ? esc(it.discountPct) + '%' : '—'}</td>` : ''}
-        ${showItemTax ? `<td class="doc-td-num">${esc(it.effectiveTaxRate ?? 0)}%</td>` : ''}
-        <td class="doc-td-num doc-td-amt">${esc(formatMoney(it.net, currency))}</td>
+        <td class="doc-td-desc" data-label="Description">${esc(it.description || 'Service / product item')}</td>
+        ${showHsn ? `<td class="doc-td-hsn" data-label="HSN/SAC">${esc(it.hsn || '—')}</td>` : ''}
+        <td class="doc-td-num" data-label="Qty">${esc(it.qty)}</td>
+        <td class="doc-td-num" data-label="Rate">${esc(formatMoney(it.rate, currency))}</td>
+        ${showItemDiscount ? `<td class="doc-td-num" data-label="Disc.">${it.discountPct > 0 ? esc(it.discountPct) + '%' : '—'}</td>` : ''}
+        ${showItemTax ? `<td class="doc-td-num" data-label="GST %">${esc(it.effectiveTaxRate ?? 0)}%</td>` : ''}
+        <td class="doc-td-num doc-td-amt" data-label="Amount">${esc(formatMoney(it.net, currency))}</td>
       </tr>`,
     )
     .join('');
@@ -115,10 +129,49 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
           ${statusBadge}
         </div>
       </div>`
-      : `
-      <div class="doc-header">
+      : template === 'executive'
+        ? `
+      <div class="doc-exec-band">
+        <div class="doc-exec-accent" style="background:${accent}"></div>
         <div class="doc-brand-col">
           ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((business.name || 'B').slice(0, 1).toUpperCase())}</div>`}
+          <div class="doc-brand-name-inv">${esc(business.name || 'Your Business')}</div>
+          ${businessAddress ? `<div class="doc-meta-inv">${esc(businessAddress)}</div>` : ''}
+          ${business.email ? `<div class="doc-meta-inv">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${sellerTaxMeta ? `<div class="doc-meta-inv">${sellerTaxMeta}</div>` : ''}
+        </div>
+        <div class="doc-title-col">
+          <div class="doc-exec-pill" style="background:${accent}">${esc(titleLabel)}</div>
+          <div class="doc-number-inv">${esc(doc.number || 'DRAFT')}</div>
+          ${statusBadge}
+        </div>
+      </div>`
+        : template === 'gst_boxed'
+          ? `
+      <div class="doc-gst-title-bar" style="background:${accent}14;border-bottom-color:${accent}">
+        <span class="doc-gst-title-text" style="color:${accent}">${esc(titleLabel)}</span>
+        <span class="doc-gst-num-text">No: <strong>${esc(doc.number || 'DRAFT')}</strong> ${statusBadge}</span>
+      </div>
+      <div class="doc-header doc-header-gst">
+        <div class="doc-brand-col">
+          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : ''}
+          <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
+          ${business.ownerName ? `<div class="doc-meta">${esc(business.ownerName)}</div>` : ''}
+          ${businessAddress ? `<div class="doc-meta">${esc(businessAddress)}</div>` : ''}
+          ${business.email ? `<div class="doc-meta">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${sellerTaxMeta ? `<div class="doc-meta"><strong>${sellerTaxMeta}</strong></div>` : ''}
+        </div>
+        <div class="doc-title-col doc-gst-meta-box">
+          <div class="doc-kv"><span>Invoice Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
+          <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
+          ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
+          ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
+        </div>
+      </div>`
+          : `
+      <div class="doc-header">
+        <div class="doc-brand-col">
+          ${template === 'minimal' ? (logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : '') : logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((business.name || 'B').slice(0, 1).toUpperCase())}</div>`}
           <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
           ${business.ownerName ? `<div class="doc-meta">${esc(business.ownerName)}</div>` : ''}
           ${businessAddress ? `<div class="doc-meta">${esc(businessAddress)}</div>` : ''}
@@ -202,32 +255,41 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
         ${client?.taxId ? `<div class="doc-meta">${isGstDoc ? 'GSTIN' : 'Tax ID'}: ${esc(client.taxId)}</div>` : ''}
         ${client?.shippingAddress ? `<div class="doc-meta doc-ship-meta"><strong>Ship To:</strong> ${esc(client.shippingAddress)}</div>` : ''}
       </div>
-      <div class="doc-dates-card">
-        <div class="doc-kv"><span>Issue Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
-        <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
-        ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
-        ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
-        <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
-        ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : ''}
-      </div>
+      ${
+        template === 'gst_boxed'
+          ? `<div class="doc-dates-card doc-gst-bal-box">
+              <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
+              ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : `<div class="doc-kv"><span>Total Value</span><strong style="color:${accent}">${esc(formatMoney(totals.total, currency))}</strong></div>`}
+            </div>`
+          : `<div class="doc-dates-card">
+              <div class="doc-kv"><span>Issue Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
+              <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
+              ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
+              ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
+              <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
+              ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : ''}
+            </div>`
+      }
     </div>
 
-    <table class="doc-table">
-      <thead>
-        <tr>
-          <th class="doc-th-desc">Description</th>
-          ${showHsn ? '<th class="doc-th-hsn">HSN/SAC</th>' : ''}
-          <th class="doc-th-num">Qty</th>
-          <th class="doc-th-num">Rate</th>
-          ${showItemDiscount ? '<th class="doc-th-num">Disc.</th>' : ''}
-          ${showItemTax ? '<th class="doc-th-num">GST %</th>' : ''}
-          <th class="doc-th-num">Amount</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsRows || '<tr><td colspan="7" class="doc-empty-row">No line items added yet.</td></tr>'}
-      </tbody>
-    </table>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead>
+          <tr>
+            <th class="doc-th-desc">Description</th>
+            ${showHsn ? '<th class="doc-th-hsn">HSN/SAC</th>' : ''}
+            <th class="doc-th-num">Qty</th>
+            <th class="doc-th-num">Rate</th>
+            ${showItemDiscount ? '<th class="doc-th-num">Disc.</th>' : ''}
+            ${showItemTax ? '<th class="doc-th-num">GST %</th>' : ''}
+            <th class="doc-th-num">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${itemsRows || '<tr><td colspan="7" class="doc-empty-row">No line items added yet.</td></tr>'}
+        </tbody>
+      </table>
+    </div>
 
     <div class="doc-summary-wrap">
       <div class="doc-words-col">
@@ -313,12 +375,14 @@ export function renderClientStatementHtml(client, invoices, business) {
           <div class="doc-number">${esc(client?.name || '')}</div>
         </div>
       </div>
-      <table class="doc-table">
-        <thead>
-          <tr><th>Date</th><th>Invoice #</th><th>Status</th><th class="doc-th-num">Billed</th><th class="doc-th-num">Paid</th><th class="doc-th-num">Balance</th></tr>
-        </thead>
-        <tbody>${rows || '<tr><td colspan="6" class="doc-empty-row">No invoices for this client.</td></tr>'}</tbody>
-      </table>
+      <div class="doc-table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr><th>Date</th><th>Invoice #</th><th>Status</th><th class="doc-th-num">Billed</th><th class="doc-th-num">Paid</th><th class="doc-th-num">Balance</th></tr>
+          </thead>
+          <tbody>${rows || '<tr><td colspan="6" class="doc-empty-row">No invoices for this client.</td></tr>'}</tbody>
+        </table>
+      </div>
       <div class="doc-totals-col" style="max-width:300px;margin-left:auto;">
         <div class="doc-tot-row"><span>Total Billed</span><strong>${esc(formatMoney(billed, cur))}</strong></div>
         <div class="doc-tot-row doc-tot-paid"><span>Total Received</span><strong>${esc(formatMoney(paid, cur))}</strong></div>

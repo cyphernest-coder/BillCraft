@@ -3,7 +3,7 @@ import { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, todayI
 import { icon } from '../lib/icons.js';
 import { COMMON_SAC_CODES, INDIAN_STATES, resolveGstMode } from '../lib/india.js';
 import { generateNextNumber, getClientById, getDocumentById, saveDocument } from '../lib/store.js';
-import { renderDocumentHtml } from '../lib/templates.js';
+import { INVOICE_TEMPLATES, renderDocumentHtml } from '../lib/templates.js';
 
 let draft = null;
 let draftIsNew = true;
@@ -115,39 +115,42 @@ export function renderBuilderView(state, queryParams) {
             </div>
 
             <div class="bc-field-row">
-              <label class="bc-field bc-field-grow">
+              <label class="bc-field bc-field-full">
                 <span>Client</span>
                 <div class="bc-inline-group">
                   <select class="bc-input" data-bind="clientId">
                     <option value="">— Select client —</option>
                     ${state.clients.map((c) => `<option value="${esc(c.id)}" ${draft.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
                   </select>
-                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="quick-add-client" title="Add client">${icon('plus', 14)}</button>
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm bc-shrink-0" data-action="quick-add-client" title="Add client">${icon('plus', 14)}</button>
                 </div>
               </label>
+            </div>
+
+            <div class="bc-field-row">
               <label class="bc-field">
                 <span>Currency</span>
                 <select class="bc-input" data-bind="currency">
                   ${Object.values(APP_CONFIG.currencies).map((c) => `<option value="${c.code}" ${draft.currency === c.code ? 'selected' : ''}>${c.code} (${c.symbol})</option>`).join('')}
                 </select>
               </label>
-            </div>
-
-            <div class="bc-field-row">
               <label class="bc-field"><span>Issue Date</span><input type="date" class="bc-input" data-bind="issueDate" value="${esc(draft.issueDate)}" /></label>
               <label class="bc-field"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><input type="date" class="bc-input" data-bind="dueDate" value="${esc(draft.dueDate)}" /></label>
-              ${
-                isGst
-                  ? `<label class="bc-field">
+            </div>
+
+            ${
+              isGst
+                ? `<div class="bc-field-row">
+                    <label class="bc-field">
                       <span>Place of Supply</span>
                       <select class="bc-input" data-bind="placeOfSupply">
                         <option value="">— Auto —</option>
                         ${INDIAN_STATES.map((s) => `<option value="${s.code}" ${draft.placeOfSupply === s.code ? 'selected' : ''}>${esc(s.name)} (${s.code})</option>`).join('')}
                       </select>
-                    </label>`
-                  : ''
-              }
-            </div>
+                    </label>
+                  </div>`
+                : ''
+            }
           </div>
 
           <div class="bc-card bc-form-card">
@@ -160,19 +163,24 @@ export function renderBuilderView(state, queryParams) {
             </div>
             <div class="bc-items-editor">
               ${draft.items
-                .map(
-                  (it, idx) => `
+                .map((it, idx) => {
+                  const computed = totals.items[idx];
+                  return `
                   <div class="bc-item-row" data-idx="${idx}">
-                    <input type="text" class="bc-input bc-item-desc" placeholder="Service or product description" data-item-field="description" data-idx="${idx}" value="${esc(it.description)}" />
-                    <div class="bc-item-nums bc-item-nums-wrap">
+                    <div class="bc-item-head">
+                      <input type="text" class="bc-input bc-item-desc" placeholder="Service or product description" data-item-field="description" data-idx="${idx}" value="${esc(it.description)}" />
+                      <span class="bc-item-total-pill" data-item-total="${idx}" title="Line amount">${esc(formatMoney(computed?.net ?? 0, draft.currency))}</span>
+                      <button type="button" class="bc-icon-btn bc-danger-icon bc-shrink-0" data-action="remove-item" data-idx="${idx}" title="Remove item">${icon('trash', 14)}</button>
+                    </div>
+                    <div class="bc-item-grid">
+                      <label class="bc-mini-field bc-mini-rate"><span>Rate (${esc(draft.currency)})</span><input type="number" step="0.01" min="0" class="bc-input bc-num-input" data-item-field="rate" data-idx="${idx}" value="${esc(it.rate)}" /></label>
+                      <label class="bc-mini-field"><span>Qty</span><input type="number" step="0.01" min="0" class="bc-input bc-num-input" data-item-field="qty" data-idx="${idx}" value="${esc(it.qty)}" /></label>
                       ${
                         state.business.showHsn !== false
-                          ? `<label class="bc-mini-field"><span>HSN/SAC</span><input type="text" list="b-sac-list" class="bc-input" data-item-field="hsn" data-idx="${idx}" value="${esc(it.hsn || '')}" placeholder="998314" /></label>`
+                          ? `<label class="bc-mini-field"><span>HSN / SAC</span><input type="text" list="b-sac-list" class="bc-input" data-item-field="hsn" data-idx="${idx}" value="${esc(it.hsn || '')}" placeholder="998314" /></label>`
                           : ''
                       }
-                      <label class="bc-mini-field"><span>Qty</span><input type="number" step="0.01" min="0" class="bc-input" data-item-field="qty" data-idx="${idx}" value="${esc(it.qty)}" /></label>
-                      <label class="bc-mini-field"><span>Rate</span><input type="number" step="0.01" min="0" class="bc-input" data-item-field="rate" data-idx="${idx}" value="${esc(it.rate)}" /></label>
-                      <label class="bc-mini-field"><span>Disc %</span><input type="number" step="0.1" min="0" max="100" class="bc-input" data-item-field="discountPct" data-idx="${idx}" value="${esc(it.discountPct || 0)}" /></label>
+                      <label class="bc-mini-field"><span>Disc %</span><input type="number" step="0.1" min="0" max="100" class="bc-input bc-num-input" data-item-field="discountPct" data-idx="${idx}" value="${esc(it.discountPct || 0)}" /></label>
                       ${
                         draft.taxMode !== 'none'
                           ? `<label class="bc-mini-field"><span>GST %</span>
@@ -183,10 +191,9 @@ export function renderBuilderView(state, queryParams) {
                             </label>`
                           : ''
                       }
-                      <button type="button" class="bc-icon-btn bc-danger-icon" data-action="remove-item" data-idx="${idx}" title="Remove">${icon('trash', 14)}</button>
                     </div>
-                  </div>`,
-                )
+                  </div>`;
+                })
                 .join('')}
             </div>
             <datalist id="b-sac-list">${COMMON_SAC_CODES.map((c) => `<option value="${c.code}">${esc(c.label)}</option>`).join('')}</datalist>
@@ -195,7 +202,7 @@ export function renderBuilderView(state, queryParams) {
           <div class="bc-card bc-form-card">
             <h3>Taxes, Discount & Payment QR</h3>
             <div class="bc-field-row">
-              <label class="bc-field">
+              <label class="bc-field bc-field-grow">
                 <span>Tax Mode</span>
                 <select class="bc-input" data-bind="taxMode">
                   <option value="gst_intra" ${draft.taxMode === 'gst_intra' ? 'selected' : ''}>India GST (CGST + SGST)</option>
@@ -254,20 +261,21 @@ export function renderBuilderView(state, queryParams) {
 
           <div class="bc-card bc-form-card">
             <h3>Design & Notes</h3>
-            <div class="bc-field-row">
-              <label class="bc-field">
-                <span>Template</span>
-                <select class="bc-input" data-bind="template">
-                  <option value="studio" ${draft.template === 'studio' ? 'selected' : ''}>Clean Studio</option>
-                  <option value="modern" ${draft.template === 'modern' ? 'selected' : ''}>Modern Accent</option>
-                  <option value="classic" ${draft.template === 'classic' ? 'selected' : ''}>Classic Ledger</option>
-                </select>
-              </label>
-              <div class="bc-field">
-                <span>Accent Color</span>
-                <div class="bc-swatches">
-                  ${APP_CONFIG.accentColors.map((c) => `<button type="button" class="bc-swatch ${draft.accentColor === c.value ? 'active' : ''}" style="background:${c.value}" title="${esc(c.name)}" data-action="set-accent" data-value="${c.value}"></button>`).join('')}
-                </div>
+            <div class="bc-field">
+              <span>Invoice Style (${INVOICE_TEMPLATES.length} templates)</span>
+              <div class="bc-tpl-grid">
+                ${INVOICE_TEMPLATES.map(
+                  (tpl) => `<button type="button" class="bc-tpl-card ${draft.template === tpl.id ? 'active' : ''}" data-action="set-template" data-value="${tpl.id}">
+                    <span class="bc-tpl-mini bc-tpl-mini-${tpl.id}" style="--t-accent:${esc(draft.accentColor)}"><i></i><b></b></span>
+                    <span class="bc-tpl-name">${esc(tpl.name)}</span>
+                  </button>`,
+                ).join('')}
+              </div>
+            </div>
+            <div class="bc-field">
+              <span>Accent Color</span>
+              <div class="bc-swatches">
+                ${APP_CONFIG.accentColors.map((c) => `<button type="button" class="bc-swatch ${draft.accentColor === c.value ? 'active' : ''}" style="background:${c.value}" title="${esc(c.name)}" data-action="set-accent" data-value="${c.value}"></button>`).join('')}
               </div>
             </div>
             <label class="bc-field"><span>Notes</span><textarea rows="2" class="bc-input" data-bind="notes">${esc(draft.notes || '')}</textarea></label>
@@ -290,6 +298,11 @@ function refreshPreview(state) {
   if (!el || !draft) return;
   const client = getClientById(draft.clientId);
   el.innerHTML = renderDocumentHtml(draft, client, state.business);
+  const totals = computeDocumentTotals(draft);
+  totals.items.forEach((computed, idx) => {
+    const pill = document.querySelector(`[data-item-total="${idx}"]`);
+    if (pill) pill.textContent = formatMoney(computed?.net ?? 0, draft.currency);
+  });
 }
 
 function printWithFilename(client) {
@@ -447,6 +460,13 @@ export function bindBuilderEvents(root, ctx) {
       if (draft.type === btn.dataset.value) return;
       draft.type = btn.dataset.value;
       if (draftIsNew) draft.number = generateNextNumber(draft.type);
+      ctx.rerender();
+    });
+  });
+
+  root.querySelectorAll('[data-action="set-template"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.template = btn.dataset.value;
       ctx.rerender();
     });
   });

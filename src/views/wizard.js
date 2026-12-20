@@ -5,6 +5,7 @@ import { icon } from '../lib/icons.js';
 import { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, resolveGstMode, validateGstin } from '../lib/india.js';
 import { qrSvg } from '../lib/qr.js';
 import { loadSampleData } from '../lib/store.js';
+import { INVOICE_TEMPLATES } from '../lib/templates.js';
 
 let step = 1;
 let draftBiz = null;
@@ -59,15 +60,16 @@ function renderMiniPreview() {
       <div class="bc-text-xs bc-text-muted" style="margin-bottom:8px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Live Invoice Preview</div>
       <div class="doc-paper doc-tpl-${esc(b.template || 'studio')}" style="--doc-accent:${esc(accent)};padding:20px 22px;font-size:11px;">
         ${b.template === 'studio' ? `<div class="doc-top-bar" style="background:${esc(accent)}"></div>` : ''}
-        <div class="${b.template === 'modern' ? 'doc-modern-band' : 'doc-header'}" style="${b.template === 'modern' ? `background:${esc(accent)};padding:14px 16px;margin:-20px -22px 14px;` : 'padding-bottom:12px;margin-bottom:12px;'}">
+        <div class="${b.template === 'modern' ? 'doc-modern-band' : b.template === 'executive' ? 'doc-exec-band' : 'doc-header'}" style="${b.template === 'modern' ? `background:${esc(accent)};padding:14px 16px;margin:-20px -22px 14px;` : b.template === 'executive' ? 'padding:14px 16px;margin:-20px -22px 14px;' : 'padding-bottom:12px;margin-bottom:12px;'}">
+          ${b.template === 'executive' ? `<div class="doc-exec-accent" style="background:${esc(accent)}"></div>` : ''}
           <div>
-            ${logoSrc ? `<img class="doc-logo" style="max-height:32px;" src="${logoSrc}" alt="Logo">` : `<div class="${b.template === 'modern' ? 'doc-brand-name-inv' : 'doc-brand-name'}" style="font-size:14px;">${esc(b.name || 'Your Company Name')}</div>`}
-            <div class="${b.template === 'modern' ? 'doc-meta-inv' : 'doc-meta'}">${esc([b.city, b.state].filter(Boolean).join(', ') || 'City, State')}</div>
-            ${b.taxId ? `<div class="${b.template === 'modern' ? 'doc-meta-inv' : 'doc-meta'}">GSTIN: ${esc(b.taxId)}</div>` : ''}
+            ${logoSrc ? `<img class="doc-logo" style="max-height:32px;" src="${logoSrc}" alt="Logo">` : `<div class="${b.template === 'modern' || b.template === 'executive' ? 'doc-brand-name-inv' : 'doc-brand-name'}" style="font-size:14px;">${esc(b.name || 'Your Company Name')}</div>`}
+            <div class="${b.template === 'modern' || b.template === 'executive' ? 'doc-meta-inv' : 'doc-meta'}">${esc([b.city, b.state].filter(Boolean).join(', ') || 'City, State')}</div>
+            ${b.taxId ? `<div class="${b.template === 'modern' || b.template === 'executive' ? 'doc-meta-inv' : 'doc-meta'}">GSTIN: ${esc(b.taxId)}</div>` : ''}
           </div>
           <div style="text-align:right;">
-            <div class="${b.template === 'modern' ? 'doc-kicker-inv' : 'doc-kicker'}" style="${b.template !== 'modern' ? `color:${esc(accent)}` : ''}">${isGst ? 'TAX INVOICE' : 'INVOICE'}</div>
-            <div style="font-weight:800;font-size:13px;">${esc(b.invoicePrefix || 'INV')}-${new Date().getFullYear()}-${String(b.nextInvoiceSeq || 1).padStart(3, '0')}</div>
+            <div class="${b.template === 'modern' ? 'doc-kicker-inv' : b.template === 'executive' ? 'doc-exec-pill' : 'doc-kicker'}" style="${b.template === 'executive' ? `background:${esc(accent)}` : b.template !== 'modern' ? `color:${esc(accent)}` : ''}">${isGst ? 'TAX INVOICE' : 'INVOICE'}</div>
+            <div style="font-weight:800;font-size:13px;${b.template === 'modern' || b.template === 'executive' ? 'color:#fff;' : ''}">${esc(b.invoicePrefix || 'INV')}-${new Date().getFullYear()}-${String(b.nextInvoiceSeq || 1).padStart(3, '0')}</div>
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:12px;font-size:11px;">
@@ -263,9 +265,7 @@ export function renderWizardView(state) {
       <div class="bc-field-row">
         <label class="bc-field"><span>Invoice Template</span>
           <select class="bc-input" data-wb="template">
-            <option value="studio" ${b.template === 'studio' ? 'selected' : ''}>Clean Studio</option>
-            <option value="modern" ${b.template === 'modern' ? 'selected' : ''}>Modern Accent</option>
-            <option value="classic" ${b.template === 'classic' ? 'selected' : ''}>Classic Ledger</option>
+            ${INVOICE_TEMPLATES.map((tpl) => `<option value="${tpl.id}" ${(b.template || 'studio') === tpl.id ? 'selected' : ''}>${esc(tpl.name)} — ${esc(tpl.desc)}</option>`).join('')}
           </select>
         </label>
         <div class="bc-field">

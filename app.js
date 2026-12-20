@@ -2553,7 +2553,7 @@ const { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, todayIs
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, resolveGstMode } = __req("src/lib/india.js");
 const { generateNextNumber, getClientById, getDocumentById, saveDocument } = __req("src/lib/store.js");
-const { renderDocumentHtml } = __req("src/lib/templates.js");
+const { INVOICE_TEMPLATES, renderDocumentHtml } = __req("src/lib/templates.js");
 let draft = null;
 let draftIsNew = true;
 let draftKey = '';
@@ -2664,39 +2664,42 @@ function renderBuilderView(state, queryParams) {
             </div>
 
             <div class="bc-field-row">
-              <label class="bc-field bc-field-grow">
+              <label class="bc-field bc-field-full">
                 <span>Client</span>
                 <div class="bc-inline-group">
                   <select class="bc-input" data-bind="clientId">
                     <option value="">— Select client —</option>
                     ${state.clients.map((c) => `<option value="${esc(c.id)}" ${draft.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
                   </select>
-                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="quick-add-client" title="Add client">${icon('plus', 14)}</button>
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm bc-shrink-0" data-action="quick-add-client" title="Add client">${icon('plus', 14)}</button>
                 </div>
               </label>
+            </div>
+
+            <div class="bc-field-row">
               <label class="bc-field">
                 <span>Currency</span>
                 <select class="bc-input" data-bind="currency">
                   ${Object.values(APP_CONFIG.currencies).map((c) => `<option value="${c.code}" ${draft.currency === c.code ? 'selected' : ''}>${c.code} (${c.symbol})</option>`).join('')}
                 </select>
               </label>
-            </div>
-
-            <div class="bc-field-row">
               <label class="bc-field"><span>Issue Date</span><input type="date" class="bc-input" data-bind="issueDate" value="${esc(draft.issueDate)}" /></label>
               <label class="bc-field"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><input type="date" class="bc-input" data-bind="dueDate" value="${esc(draft.dueDate)}" /></label>
-              ${
-                isGst
-                  ? `<label class="bc-field">
+            </div>
+
+            ${
+              isGst
+                ? `<div class="bc-field-row">
+                    <label class="bc-field">
                       <span>Place of Supply</span>
                       <select class="bc-input" data-bind="placeOfSupply">
                         <option value="">— Auto —</option>
                         ${INDIAN_STATES.map((s) => `<option value="${s.code}" ${draft.placeOfSupply === s.code ? 'selected' : ''}>${esc(s.name)} (${s.code})</option>`).join('')}
                       </select>
-                    </label>`
-                  : ''
-              }
-            </div>
+                    </label>
+                  </div>`
+                : ''
+            }
           </div>
 
           <div class="bc-card bc-form-card">
@@ -2709,19 +2712,24 @@ function renderBuilderView(state, queryParams) {
             </div>
             <div class="bc-items-editor">
               ${draft.items
-                .map(
-                  (it, idx) => `
+                .map((it, idx) => {
+                  const computed = totals.items[idx];
+                  return `
                   <div class="bc-item-row" data-idx="${idx}">
-                    <input type="text" class="bc-input bc-item-desc" placeholder="Service or product description" data-item-field="description" data-idx="${idx}" value="${esc(it.description)}" />
-                    <div class="bc-item-nums bc-item-nums-wrap">
+                    <div class="bc-item-head">
+                      <input type="text" class="bc-input bc-item-desc" placeholder="Service or product description" data-item-field="description" data-idx="${idx}" value="${esc(it.description)}" />
+                      <span class="bc-item-total-pill" data-item-total="${idx}" title="Line amount">${esc(formatMoney(computed?.net ?? 0, draft.currency))}</span>
+                      <button type="button" class="bc-icon-btn bc-danger-icon bc-shrink-0" data-action="remove-item" data-idx="${idx}" title="Remove item">${icon('trash', 14)}</button>
+                    </div>
+                    <div class="bc-item-grid">
+                      <label class="bc-mini-field bc-mini-rate"><span>Rate (${esc(draft.currency)})</span><input type="number" step="0.01" min="0" class="bc-input bc-num-input" data-item-field="rate" data-idx="${idx}" value="${esc(it.rate)}" /></label>
+                      <label class="bc-mini-field"><span>Qty</span><input type="number" step="0.01" min="0" class="bc-input bc-num-input" data-item-field="qty" data-idx="${idx}" value="${esc(it.qty)}" /></label>
                       ${
                         state.business.showHsn !== false
-                          ? `<label class="bc-mini-field"><span>HSN/SAC</span><input type="text" list="b-sac-list" class="bc-input" data-item-field="hsn" data-idx="${idx}" value="${esc(it.hsn || '')}" placeholder="998314" /></label>`
+                          ? `<label class="bc-mini-field"><span>HSN / SAC</span><input type="text" list="b-sac-list" class="bc-input" data-item-field="hsn" data-idx="${idx}" value="${esc(it.hsn || '')}" placeholder="998314" /></label>`
                           : ''
                       }
-                      <label class="bc-mini-field"><span>Qty</span><input type="number" step="0.01" min="0" class="bc-input" data-item-field="qty" data-idx="${idx}" value="${esc(it.qty)}" /></label>
-                      <label class="bc-mini-field"><span>Rate</span><input type="number" step="0.01" min="0" class="bc-input" data-item-field="rate" data-idx="${idx}" value="${esc(it.rate)}" /></label>
-                      <label class="bc-mini-field"><span>Disc %</span><input type="number" step="0.1" min="0" max="100" class="bc-input" data-item-field="discountPct" data-idx="${idx}" value="${esc(it.discountPct || 0)}" /></label>
+                      <label class="bc-mini-field"><span>Disc %</span><input type="number" step="0.1" min="0" max="100" class="bc-input bc-num-input" data-item-field="discountPct" data-idx="${idx}" value="${esc(it.discountPct || 0)}" /></label>
                       ${
                         draft.taxMode !== 'none'
                           ? `<label class="bc-mini-field"><span>GST %</span>
@@ -2732,10 +2740,9 @@ function renderBuilderView(state, queryParams) {
                             </label>`
                           : ''
                       }
-                      <button type="button" class="bc-icon-btn bc-danger-icon" data-action="remove-item" data-idx="${idx}" title="Remove">${icon('trash', 14)}</button>
                     </div>
-                  </div>`,
-                )
+                  </div>`;
+                })
                 .join('')}
             </div>
             <datalist id="b-sac-list">${COMMON_SAC_CODES.map((c) => `<option value="${c.code}">${esc(c.label)}</option>`).join('')}</datalist>
@@ -2744,7 +2751,7 @@ function renderBuilderView(state, queryParams) {
           <div class="bc-card bc-form-card">
             <h3>Taxes, Discount & Payment QR</h3>
             <div class="bc-field-row">
-              <label class="bc-field">
+              <label class="bc-field bc-field-grow">
                 <span>Tax Mode</span>
                 <select class="bc-input" data-bind="taxMode">
                   <option value="gst_intra" ${draft.taxMode === 'gst_intra' ? 'selected' : ''}>India GST (CGST + SGST)</option>
@@ -2803,20 +2810,21 @@ function renderBuilderView(state, queryParams) {
 
           <div class="bc-card bc-form-card">
             <h3>Design & Notes</h3>
-            <div class="bc-field-row">
-              <label class="bc-field">
-                <span>Template</span>
-                <select class="bc-input" data-bind="template">
-                  <option value="studio" ${draft.template === 'studio' ? 'selected' : ''}>Clean Studio</option>
-                  <option value="modern" ${draft.template === 'modern' ? 'selected' : ''}>Modern Accent</option>
-                  <option value="classic" ${draft.template === 'classic' ? 'selected' : ''}>Classic Ledger</option>
-                </select>
-              </label>
-              <div class="bc-field">
-                <span>Accent Color</span>
-                <div class="bc-swatches">
-                  ${APP_CONFIG.accentColors.map((c) => `<button type="button" class="bc-swatch ${draft.accentColor === c.value ? 'active' : ''}" style="background:${c.value}" title="${esc(c.name)}" data-action="set-accent" data-value="${c.value}"></button>`).join('')}
-                </div>
+            <div class="bc-field">
+              <span>Invoice Style (${INVOICE_TEMPLATES.length} templates)</span>
+              <div class="bc-tpl-grid">
+                ${INVOICE_TEMPLATES.map(
+                  (tpl) => `<button type="button" class="bc-tpl-card ${draft.template === tpl.id ? 'active' : ''}" data-action="set-template" data-value="${tpl.id}">
+                    <span class="bc-tpl-mini bc-tpl-mini-${tpl.id}" style="--t-accent:${esc(draft.accentColor)}"><i></i><b></b></span>
+                    <span class="bc-tpl-name">${esc(tpl.name)}</span>
+                  </button>`,
+                ).join('')}
+              </div>
+            </div>
+            <div class="bc-field">
+              <span>Accent Color</span>
+              <div class="bc-swatches">
+                ${APP_CONFIG.accentColors.map((c) => `<button type="button" class="bc-swatch ${draft.accentColor === c.value ? 'active' : ''}" style="background:${c.value}" title="${esc(c.name)}" data-action="set-accent" data-value="${c.value}"></button>`).join('')}
               </div>
             </div>
             <label class="bc-field"><span>Notes</span><textarea rows="2" class="bc-input" data-bind="notes">${esc(draft.notes || '')}</textarea></label>
@@ -2839,6 +2847,11 @@ function refreshPreview(state) {
   if (!el || !draft) return;
   const client = getClientById(draft.clientId);
   el.innerHTML = renderDocumentHtml(draft, client, state.business);
+  const totals = computeDocumentTotals(draft);
+  totals.items.forEach((computed, idx) => {
+    const pill = document.querySelector(`[data-item-total="${idx}"]`);
+    if (pill) pill.textContent = formatMoney(computed?.net ?? 0, draft.currency);
+  });
 }
 
 function printWithFilename(client) {
@@ -2996,6 +3009,13 @@ function bindBuilderEvents(root, ctx) {
       if (draft.type === btn.dataset.value) return;
       draft.type = btn.dataset.value;
       if (draftIsNew) draft.number = generateNextNumber(draft.type);
+      ctx.rerender();
+    });
+  });
+
+  root.querySelectorAll('[data-action="set-template"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.template = btn.dataset.value;
       ctx.rerender();
     });
   });
@@ -3300,8 +3320,22 @@ const { formatPlaceOfSupply } = __req("src/lib/india.js");
 const { isPro } = __req("src/lib/license.js");
 const { qrSvg } = __req("src/lib/qr.js");
 /**
- * Renders a print-ready A4 Invoice or Quote document in 3 designer templates:
- * - 'studio', 'modern', 'classic'
+ * Single source of truth for BillCraft A4 invoice & quote styles.
+ */
+const INVOICE_TEMPLATES = [
+  { id: 'studio', name: 'Clean Studio', desc: 'Accent top bar & balanced grid' },
+  { id: 'modern', name: 'Modern Accent', desc: 'Bold full-width colored header' },
+  { id: 'classic', name: 'Classic Ledger', desc: 'Timeless serif editorial layout' },
+  { id: 'executive', name: 'Executive Slate', desc: 'Deep slate card with accent trim' },
+  { id: 'minimal', name: 'Minimal Swiss', desc: 'Ultra-clean typographic whitespace' },
+  { id: 'gst_boxed', name: 'GST Boxed (CA)', desc: 'Classic Indian bordered tax invoice' },
+];
+
+const TEMPLATE_IDS = INVOICE_TEMPLATES.map((t) => t.id);
+
+/**
+ * Renders a print-ready A4 Invoice or Quote document in 6 designer templates:
+ * - 'studio', 'modern', 'classic', 'executive', 'minimal', 'gst_boxed'
  * Includes India GSTIN/PAN, Place of Supply, HSN/SAC, mixed GST rates, UPI QR, and Signature.
  */
 function renderDocumentHtml(doc, client, business, opts = {}) {
@@ -3309,7 +3343,7 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
   const effectiveStatus = getEffectiveStatus(doc);
   const currency = doc.currency || business.defaultCurrency || 'INR';
   const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : business.accentColor || '#059669';
-  const template = ['studio', 'modern', 'classic'].includes(doc.template) ? doc.template : business.template || 'studio';
+  const template = TEMPLATE_IDS.includes(doc.template) ? doc.template : TEMPLATE_IDS.includes(business.template) ? business.template : 'studio';
   const isQuote = doc.type === 'quote';
   const isGstDoc = doc.taxMode === 'gst_intra' || doc.taxMode === 'gst_inter';
   const titleLabel = isQuote ? 'QUOTE / ESTIMATE' : isGstDoc ? 'TAX INVOICE' : 'INVOICE';
@@ -3349,13 +3383,13 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
     .map(
       (it) => `
       <tr>
-        <td class="doc-td-desc">${esc(it.description || 'Service / product item')}</td>
-        ${showHsn ? `<td class="doc-td-hsn">${esc(it.hsn || '—')}</td>` : ''}
-        <td class="doc-td-num">${esc(it.qty)}</td>
-        <td class="doc-td-num">${esc(formatMoney(it.rate, currency))}</td>
-        ${showItemDiscount ? `<td class="doc-td-num">${it.discountPct > 0 ? esc(it.discountPct) + '%' : '—'}</td>` : ''}
-        ${showItemTax ? `<td class="doc-td-num">${esc(it.effectiveTaxRate ?? 0)}%</td>` : ''}
-        <td class="doc-td-num doc-td-amt">${esc(formatMoney(it.net, currency))}</td>
+        <td class="doc-td-desc" data-label="Description">${esc(it.description || 'Service / product item')}</td>
+        ${showHsn ? `<td class="doc-td-hsn" data-label="HSN/SAC">${esc(it.hsn || '—')}</td>` : ''}
+        <td class="doc-td-num" data-label="Qty">${esc(it.qty)}</td>
+        <td class="doc-td-num" data-label="Rate">${esc(formatMoney(it.rate, currency))}</td>
+        ${showItemDiscount ? `<td class="doc-td-num" data-label="Disc.">${it.discountPct > 0 ? esc(it.discountPct) + '%' : '—'}</td>` : ''}
+        ${showItemTax ? `<td class="doc-td-num" data-label="GST %">${esc(it.effectiveTaxRate ?? 0)}%</td>` : ''}
+        <td class="doc-td-num doc-td-amt" data-label="Amount">${esc(formatMoney(it.net, currency))}</td>
       </tr>`,
     )
     .join('');
@@ -3401,10 +3435,49 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
           ${statusBadge}
         </div>
       </div>`
-      : `
-      <div class="doc-header">
+      : template === 'executive'
+        ? `
+      <div class="doc-exec-band">
+        <div class="doc-exec-accent" style="background:${accent}"></div>
         <div class="doc-brand-col">
           ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((business.name || 'B').slice(0, 1).toUpperCase())}</div>`}
+          <div class="doc-brand-name-inv">${esc(business.name || 'Your Business')}</div>
+          ${businessAddress ? `<div class="doc-meta-inv">${esc(businessAddress)}</div>` : ''}
+          ${business.email ? `<div class="doc-meta-inv">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${sellerTaxMeta ? `<div class="doc-meta-inv">${sellerTaxMeta}</div>` : ''}
+        </div>
+        <div class="doc-title-col">
+          <div class="doc-exec-pill" style="background:${accent}">${esc(titleLabel)}</div>
+          <div class="doc-number-inv">${esc(doc.number || 'DRAFT')}</div>
+          ${statusBadge}
+        </div>
+      </div>`
+        : template === 'gst_boxed'
+          ? `
+      <div class="doc-gst-title-bar" style="background:${accent}14;border-bottom-color:${accent}">
+        <span class="doc-gst-title-text" style="color:${accent}">${esc(titleLabel)}</span>
+        <span class="doc-gst-num-text">No: <strong>${esc(doc.number || 'DRAFT')}</strong> ${statusBadge}</span>
+      </div>
+      <div class="doc-header doc-header-gst">
+        <div class="doc-brand-col">
+          ${logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : ''}
+          <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
+          ${business.ownerName ? `<div class="doc-meta">${esc(business.ownerName)}</div>` : ''}
+          ${businessAddress ? `<div class="doc-meta">${esc(businessAddress)}</div>` : ''}
+          ${business.email ? `<div class="doc-meta">${esc(business.email)}${business.phone ? ' · ' + esc(business.phone) : ''}</div>` : ''}
+          ${sellerTaxMeta ? `<div class="doc-meta"><strong>${sellerTaxMeta}</strong></div>` : ''}
+        </div>
+        <div class="doc-title-col doc-gst-meta-box">
+          <div class="doc-kv"><span>Invoice Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
+          <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
+          ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
+          ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
+        </div>
+      </div>`
+          : `
+      <div class="doc-header">
+        <div class="doc-brand-col">
+          ${template === 'minimal' ? (logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : '') : logoSrc ? `<img class="doc-logo" src="${logoSrc}" alt="Business logo">` : `<div class="doc-brand-mark" style="background:${accent}">${esc((business.name || 'B').slice(0, 1).toUpperCase())}</div>`}
           <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
           ${business.ownerName ? `<div class="doc-meta">${esc(business.ownerName)}</div>` : ''}
           ${businessAddress ? `<div class="doc-meta">${esc(businessAddress)}</div>` : ''}
@@ -3488,32 +3561,41 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
         ${client?.taxId ? `<div class="doc-meta">${isGstDoc ? 'GSTIN' : 'Tax ID'}: ${esc(client.taxId)}</div>` : ''}
         ${client?.shippingAddress ? `<div class="doc-meta doc-ship-meta"><strong>Ship To:</strong> ${esc(client.shippingAddress)}</div>` : ''}
       </div>
-      <div class="doc-dates-card">
-        <div class="doc-kv"><span>Issue Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
-        <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
-        ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
-        ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
-        <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
-        ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : ''}
-      </div>
+      ${
+        template === 'gst_boxed'
+          ? `<div class="doc-dates-card doc-gst-bal-box">
+              <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
+              ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : `<div class="doc-kv"><span>Total Value</span><strong style="color:${accent}">${esc(formatMoney(totals.total, currency))}</strong></div>`}
+            </div>`
+          : `<div class="doc-dates-card">
+              <div class="doc-kv"><span>Issue Date</span><strong>${esc(formatDate(doc.issueDate))}</strong></div>
+              <div class="doc-kv"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><strong>${esc(formatDate(doc.dueDate))}</strong></div>
+              ${doc.poNumber ? `<div class="doc-kv"><span>PO / Ref #</span><strong>${esc(doc.poNumber)}</strong></div>` : ''}
+              ${isGstDoc && posLabel ? `<div class="doc-kv"><span>Place of Supply</span><strong>${esc(posLabel)}</strong></div>` : ''}
+              <div class="doc-kv"><span>Currency</span><strong>${esc(currency)}</strong></div>
+              ${!isQuote ? `<div class="doc-kv"><span>Balance Due</span><strong style="color:${accent}">${esc(formatMoney(totals.balanceDue, currency))}</strong></div>` : ''}
+            </div>`
+      }
     </div>
 
-    <table class="doc-table">
-      <thead>
-        <tr>
-          <th class="doc-th-desc">Description</th>
-          ${showHsn ? '<th class="doc-th-hsn">HSN/SAC</th>' : ''}
-          <th class="doc-th-num">Qty</th>
-          <th class="doc-th-num">Rate</th>
-          ${showItemDiscount ? '<th class="doc-th-num">Disc.</th>' : ''}
-          ${showItemTax ? '<th class="doc-th-num">GST %</th>' : ''}
-          <th class="doc-th-num">Amount</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsRows || '<tr><td colspan="7" class="doc-empty-row">No line items added yet.</td></tr>'}
-      </tbody>
-    </table>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead>
+          <tr>
+            <th class="doc-th-desc">Description</th>
+            ${showHsn ? '<th class="doc-th-hsn">HSN/SAC</th>' : ''}
+            <th class="doc-th-num">Qty</th>
+            <th class="doc-th-num">Rate</th>
+            ${showItemDiscount ? '<th class="doc-th-num">Disc.</th>' : ''}
+            ${showItemTax ? '<th class="doc-th-num">GST %</th>' : ''}
+            <th class="doc-th-num">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${itemsRows || '<tr><td colspan="7" class="doc-empty-row">No line items added yet.</td></tr>'}
+        </tbody>
+      </table>
+    </div>
 
     <div class="doc-summary-wrap">
       <div class="doc-words-col">
@@ -3599,12 +3681,14 @@ function renderClientStatementHtml(client, invoices, business) {
           <div class="doc-number">${esc(client?.name || '')}</div>
         </div>
       </div>
-      <table class="doc-table">
-        <thead>
-          <tr><th>Date</th><th>Invoice #</th><th>Status</th><th class="doc-th-num">Billed</th><th class="doc-th-num">Paid</th><th class="doc-th-num">Balance</th></tr>
-        </thead>
-        <tbody>${rows || '<tr><td colspan="6" class="doc-empty-row">No invoices for this client.</td></tr>'}</tbody>
-      </table>
+      <div class="doc-table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr><th>Date</th><th>Invoice #</th><th>Status</th><th class="doc-th-num">Billed</th><th class="doc-th-num">Paid</th><th class="doc-th-num">Balance</th></tr>
+          </thead>
+          <tbody>${rows || '<tr><td colspan="6" class="doc-empty-row">No invoices for this client.</td></tr>'}</tbody>
+        </table>
+      </div>
       <div class="doc-totals-col" style="max-width:300px;margin-left:auto;">
         <div class="doc-tot-row"><span>Total Billed</span><strong>${esc(formatMoney(billed, cur))}</strong></div>
         <div class="doc-tot-row doc-tot-paid"><span>Total Received</span><strong>${esc(formatMoney(paid, cur))}</strong></div>
@@ -3615,6 +3699,7 @@ function renderClientStatementHtml(client, invoices, business) {
 
 Object.defineProperty(__exp, "renderDocumentHtml", { get: () => renderDocumentHtml, enumerable: true });
 Object.defineProperty(__exp, "renderClientStatementHtml", { get: () => renderClientStatementHtml, enumerable: true });
+Object.defineProperty(__exp, "INVOICE_TEMPLATES", { get: () => INVOICE_TEMPLATES, enumerable: true });
 
   };
   __mods["src/lib/license.js"] = function(__exp, __req) {
@@ -6473,6 +6558,7 @@ const { esc, safeUrl } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, validateGstin } = __req("src/lib/india.js");
 const { clearAllData, exportJsonBackup, importJsonBackup, loadSampleData } = __req("src/lib/store.js");
+const { INVOICE_TEMPLATES } = __req("src/lib/templates.js");
 const { resetWizard } = __req("src/views/wizard.js");
 function renderSettingsView(state) {
   const b = state.business;
@@ -6577,6 +6663,11 @@ function renderSettingsView(state) {
               <datalist id="set-sac-list">${COMMON_SAC_CODES.map((c) => `<option value="${c.code}">${esc(c.label)}</option>`).join('')}</datalist>
             </label>
             <label class="bc-field"><span>Due Days</span><input type="number" min="0" name="defaultTermsDays" class="bc-input" value="${esc(b.defaultTermsDays)}" /></label>
+          </div>
+          <div class="bc-field-row">
+            <label class="bc-field"><span>Default Invoice Style</span>
+              <select name="template" class="bc-input">${INVOICE_TEMPLATES.map((tpl) => `<option value="${tpl.id}" ${(b.template || 'studio') === tpl.id ? 'selected' : ''}>${esc(tpl.name)}</option>`).join('')}</select>
+            </label>
           </div>
           <div class="bc-field-row">
             <label class="bc-field"><span>Typed Signature</span><input type="text" name="signatureText" class="bc-input" value="${esc(b.signatureText || '')}" placeholder="Shown in script style on PDFs" /></label>
@@ -6707,6 +6798,7 @@ function bindSettingsEvents(root, ctx) {
       s.business.nextInvoiceSeq = Math.max(1, Number(f.nextInvoiceSeq.value) || 1);
       s.business.defaultHsn = f.defaultHsn.value.trim();
       s.business.defaultTermsDays = Math.max(0, Number(f.defaultTermsDays.value) || 14);
+      if (f.template?.value) s.business.template = f.template.value;
       s.business.signatureText = f.signatureText.value.trim();
       s.business.showHsn = f.showHsn.checked;
       s.onboardingComplete = true;
@@ -6834,6 +6926,7 @@ const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, resolveGstMode, validateGstin } = __req("src/lib/india.js");
 const { qrSvg } = __req("src/lib/qr.js");
 const { loadSampleData } = __req("src/lib/store.js");
+const { INVOICE_TEMPLATES } = __req("src/lib/templates.js");
 let step = 1;
 let draftBiz = null;
 let firstClient = null;
@@ -6887,15 +6980,16 @@ function renderMiniPreview() {
       <div class="bc-text-xs bc-text-muted" style="margin-bottom:8px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Live Invoice Preview</div>
       <div class="doc-paper doc-tpl-${esc(b.template || 'studio')}" style="--doc-accent:${esc(accent)};padding:20px 22px;font-size:11px;">
         ${b.template === 'studio' ? `<div class="doc-top-bar" style="background:${esc(accent)}"></div>` : ''}
-        <div class="${b.template === 'modern' ? 'doc-modern-band' : 'doc-header'}" style="${b.template === 'modern' ? `background:${esc(accent)};padding:14px 16px;margin:-20px -22px 14px;` : 'padding-bottom:12px;margin-bottom:12px;'}">
+        <div class="${b.template === 'modern' ? 'doc-modern-band' : b.template === 'executive' ? 'doc-exec-band' : 'doc-header'}" style="${b.template === 'modern' ? `background:${esc(accent)};padding:14px 16px;margin:-20px -22px 14px;` : b.template === 'executive' ? 'padding:14px 16px;margin:-20px -22px 14px;' : 'padding-bottom:12px;margin-bottom:12px;'}">
+          ${b.template === 'executive' ? `<div class="doc-exec-accent" style="background:${esc(accent)}"></div>` : ''}
           <div>
-            ${logoSrc ? `<img class="doc-logo" style="max-height:32px;" src="${logoSrc}" alt="Logo">` : `<div class="${b.template === 'modern' ? 'doc-brand-name-inv' : 'doc-brand-name'}" style="font-size:14px;">${esc(b.name || 'Your Company Name')}</div>`}
-            <div class="${b.template === 'modern' ? 'doc-meta-inv' : 'doc-meta'}">${esc([b.city, b.state].filter(Boolean).join(', ') || 'City, State')}</div>
-            ${b.taxId ? `<div class="${b.template === 'modern' ? 'doc-meta-inv' : 'doc-meta'}">GSTIN: ${esc(b.taxId)}</div>` : ''}
+            ${logoSrc ? `<img class="doc-logo" style="max-height:32px;" src="${logoSrc}" alt="Logo">` : `<div class="${b.template === 'modern' || b.template === 'executive' ? 'doc-brand-name-inv' : 'doc-brand-name'}" style="font-size:14px;">${esc(b.name || 'Your Company Name')}</div>`}
+            <div class="${b.template === 'modern' || b.template === 'executive' ? 'doc-meta-inv' : 'doc-meta'}">${esc([b.city, b.state].filter(Boolean).join(', ') || 'City, State')}</div>
+            ${b.taxId ? `<div class="${b.template === 'modern' || b.template === 'executive' ? 'doc-meta-inv' : 'doc-meta'}">GSTIN: ${esc(b.taxId)}</div>` : ''}
           </div>
           <div style="text-align:right;">
-            <div class="${b.template === 'modern' ? 'doc-kicker-inv' : 'doc-kicker'}" style="${b.template !== 'modern' ? `color:${esc(accent)}` : ''}">${isGst ? 'TAX INVOICE' : 'INVOICE'}</div>
-            <div style="font-weight:800;font-size:13px;">${esc(b.invoicePrefix || 'INV')}-${new Date().getFullYear()}-${String(b.nextInvoiceSeq || 1).padStart(3, '0')}</div>
+            <div class="${b.template === 'modern' ? 'doc-kicker-inv' : b.template === 'executive' ? 'doc-exec-pill' : 'doc-kicker'}" style="${b.template === 'executive' ? `background:${esc(accent)}` : b.template !== 'modern' ? `color:${esc(accent)}` : ''}">${isGst ? 'TAX INVOICE' : 'INVOICE'}</div>
+            <div style="font-weight:800;font-size:13px;${b.template === 'modern' || b.template === 'executive' ? 'color:#fff;' : ''}">${esc(b.invoicePrefix || 'INV')}-${new Date().getFullYear()}-${String(b.nextInvoiceSeq || 1).padStart(3, '0')}</div>
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:12px;font-size:11px;">
@@ -7091,9 +7185,7 @@ function renderWizardView(state) {
       <div class="bc-field-row">
         <label class="bc-field"><span>Invoice Template</span>
           <select class="bc-input" data-wb="template">
-            <option value="studio" ${b.template === 'studio' ? 'selected' : ''}>Clean Studio</option>
-            <option value="modern" ${b.template === 'modern' ? 'selected' : ''}>Modern Accent</option>
-            <option value="classic" ${b.template === 'classic' ? 'selected' : ''}>Classic Ledger</option>
+            ${INVOICE_TEMPLATES.map((tpl) => `<option value="${tpl.id}" ${(b.template || 'studio') === tpl.id ? 'selected' : ''}>${esc(tpl.name)} — ${esc(tpl.desc)}</option>`).join('')}
           </select>
         </label>
         <div class="bc-field">
