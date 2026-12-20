@@ -1,0 +1,22 @@
+# BillCraft
+
+> Free INR & India GST invoice, quote, and profit ledger web app for freelancers, agencies, consultants, and small businesses — privacy-first, zero watermarks, zero backend.
+
+## Live App
+- Website: https://cyphernest-coder.github.io/BillCraft/
+- Source Code: https://github.com/cyphernest-coder/BillCraft
+- Social Preview: https://cyphernest-coder.github.io/BillCraft/assets/og-image.png
+- Logo: https://cyphernest-coder.github.io/BillCraft/assets/logo-profile-512.png
+
+## Key Services & Features (100% Free Right Now)
+- **Guided 5-Step Business & GST Setup Wizard**: Company profile, logo upload, 15-character GSTIN validation (official Mod-36 checksum + auto State/PAN detection), bank & UPI ID setup with live test QR, template/color/signature, and first client.
+- **Smart India GST Engine**: Automatically selects CGST + SGST (intra-state) or IGST (inter-state) from seller vs client state / Place of Supply, supports HSN/SAC codes and mixed per-item GST slabs (0%, 5%, 12%, 18%, 28%).
+- **Split-Pane A4 Invoice & Quote Builder**: Live preview, PO #, catalog picker, digital signature (upload or typed), partial payment tracking, Void status, quote-to-invoice conversion, and auto-named print-ready PDFs.
+- **Offline Scannable UPI QR Codes**: Pure-JS ISO/IEC 18004 QR generator embedding exact balance due for GPay, PhonePe, Paytm, and BHIM.
+- **WhatsApp & Email Payment Reminders**: Pre-written Polite, Friendly Overdue, and Final Notice reminders with exact pending amount and UPI ID.
+- **GST / Tax Register Reports**: Monthly, Quarterly, and Indian Financial Year (Apr–Mar) taxable turnover, CGST, SGST, and IGST summaries with CSV export for CAs.
+- **Client CRM, Account Statements, Items Catalog, Expenses & Profit Ledger, Recurring Retainers**: Multi-currency support (INR, USD, EUR, GBP, AUD, CAD) and Light/Dark mode.
+
+## Pricing & Privacy
+- **Pricing**: Currently 100% free (`freeForNow: true`) with unlimited invoices, quotes, clients, and zero watermarks.
+- **Privacy**: Invoice, client, and GST data stays isolated in each user's browser storage (`localStorage`), with JSON backup & restore. Sign-in uses Firebase Auth (Google Sign-In & Email/Password).

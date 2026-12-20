@@ -134,36 +134,153 @@ const faviconDataUri = fs.existsSync(faviconPath)
   : '';
 const siteUrl = 'https://cyphernest-coder.github.io/BillCraft/';
 const ogImageUrl = `${siteUrl}assets/og-image.png`;
+const pageTitle = 'BillCraft — Free GST Invoice Generator, Quotes & Profit Ledger (India)';
+const pageDescription =
+  'Create free INR & India GST tax invoices and quotes in 60 seconds with auto CGST/SGST/IGST, GSTIN checksum validation, scannable UPI QR codes, digital signatures, WhatsApp reminders, and GSTR-1-style reports. Zero watermarks, privacy-first.';
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      name: 'BillCraft',
+      url: siteUrl,
+      description: pageDescription,
+      inLanguage: 'en-IN',
+    },
+    {
+      '@type': 'WebApplication',
+      name: 'BillCraft',
+      url: siteUrl,
+      image: ogImageUrl,
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'Any (Web Browser)',
+      browserRequirements: 'Requires JavaScript',
+      inLanguage: 'en-IN',
+      areaServed: 'IN',
+      description: pageDescription,
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'INR',
+      },
+      featureList: [
+        'Automatic CGST + SGST vs IGST calculation from state codes',
+        '15-character Indian GSTIN Mod-36 checksum validator with auto State and PAN detection',
+        'Split-pane A4 PDF invoice and quote builder with HSN/SAC codes and mixed GST slabs',
+        'Offline scannable UPI QR codes for GPay, PhonePe, Paytm, and BHIM',
+        'Digital signature upload or typed Authorized Signatory',
+        '1-click WhatsApp and Email payment reminders',
+        'Monthly, Quarterly, and Indian Financial Year GST / Tax Register CSV export',
+        'Client CRM, Account Statements, Items Catalog, Expenses & Profit Ledger, and Recurring Retainers',
+      ],
+    },
+    {
+      '@type': 'FAQPage',
+      mainEntity: [
+        {
+          '@type': 'Question',
+          name: 'Is BillCraft really free right now?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Yes! Right now every feature is 100% free — unlimited invoices, quotes, clients, GST reports, UPI QR codes, logo & signature upload, catalog, and recurring retainers with no watermarks.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'How does GST (CGST + SGST vs IGST) work?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Enter your company GSTIN once in our guided setup wizard. When you pick a client, BillCraft compares your state vs the client state and automatically applies CGST + SGST (same state) or IGST (inter-state).',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'Where is my business data stored?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Your invoices, GSTIN, clients, and reports stay isolated to your own profile in your browser localStorage. Download JSON backups anytime. Owners can also enable free Firebase Auth (AUTH_SETUP.md) for real cloud Google Sign-In.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'Can I accept UPI payments directly on my invoice?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Yes. Add your UPI ID during setup and BillCraft renders a real, scannable UPI QR code (GPay, PhonePe, Paytm, BHIM) with the exact balance due straight on the printable A4 PDF.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'Can I file or share my GST summary with my CA?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Yes — open the GST / Tax Report page to view Monthly, Quarterly, or Financial Year taxable turnover, CGST, SGST, and IGST totals, and export an accountant-ready CSV.',
+          },
+        },
+      ],
+    },
+  ],
+};
+
+const jsonLdString = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
 
 const htmlOut = `<!doctype html>
-<html lang="en">
+<html lang="en-IN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>BillCraft — Invoices, Quotes & Profit Ledger for Freelancers & Small Businesses</title>
-    <meta name="description" content="Create polished GST-ready invoices and quotes in 30 seconds, embed scannable UPI/payment QR codes, send 1-click WhatsApp reminders, and track profit — privacy-first and free to start." />
+    <title>${pageTitle}</title>
+    <meta name="description" content="${pageDescription}" />
+    <meta name="keywords" content="free GST invoice generator, India GST billing software, UPI QR code invoice, CGST SGST IGST invoice maker, GSTIN validator, freelance invoice app India, GSTR-1 report, quotation maker, profit ledger, BillCraft" />
+    <meta name="author" content="BillCraft" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="geo.region" content="IN" />
     <meta name="theme-color" content="#059669" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="BillCraft" />
+    <link rel="canonical" href="${siteUrl}" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     ${faviconDataUri ? `<link rel="icon" type="image/svg+xml" href="${faviconDataUri}" />` : ''}
     <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_IN" />
     <meta property="og:site_name" content="BillCraft" />
-    <meta property="og:title" content="BillCraft — Free GST Invoices, Quotes & Profit Ledger" />
+    <meta property="og:title" content="${pageTitle}" />
     <meta property="og:description" content="Auto CGST/SGST vs IGST, GSTIN checksum validation, scannable UPI QR codes, digital signatures & WhatsApp reminders. Zero watermarks." />
     <meta property="og:url" content="${siteUrl}" />
     <meta property="og:image" content="${ogImageUrl}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="BillCraft — Free GST Invoices, Quotes & Profit Ledger" />
+    <meta name="twitter:title" content="${pageTitle}" />
     <meta name="twitter:description" content="Create polished GST-ready invoices with UPI QR codes & WhatsApp reminders. Free & privacy-first." />
     <meta name="twitter:image" content="${ogImageUrl}" />
+    <script type="application/ld+json">${jsonLdString}</script>
     <style>${cssOut}</style>
   </head>
   <body>
     <div id="app"></div>
     <div id="modal-host"></div>
     <div id="toast-host" aria-live="polite"></div>
+    <noscript>
+      <main style="max-width:720px;margin:40px auto;padding:0 20px;font-family:Arial,sans-serif;line-height:1.6;color:#0f172a;">
+        <h1>BillCraft — Free GST Invoice Generator, Quotes &amp; Profit Ledger</h1>
+        <p>${pageDescription}</p>
+        <h2>Included Free Services</h2>
+        <ul>
+          <li>5-step guided company &amp; GSTIN setup (official Mod-36 checksum, auto State &amp; PAN detection)</li>
+          <li>Automatic CGST + SGST vs IGST calculation with HSN/SAC codes and mixed GST slabs (0%, 5%, 12%, 18%, 28%)</li>
+          <li>Split-pane A4 PDF invoices &amp; quotes with offline scannable UPI QR codes and digital signatures</li>
+          <li>1-click WhatsApp &amp; Email payment reminders</li>
+          <li>Monthly, Quarterly &amp; Indian FY (Apr–Mar) GST / Tax Register reports with CSV export</li>
+          <li>Client CRM, Account Statements, Items Catalog, Expenses &amp; Profit Tracker, Recurring Retainers</li>
+        </ul>
+        <p>Please enable JavaScript to launch the interactive BillCraft web app.</p>
+      </main>
+    </noscript>
     <script src="./app.js"></script>
   </body>
 </html>
