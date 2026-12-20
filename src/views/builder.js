@@ -1,0 +1,553 @@
+import { APP_CONFIG } from '../config/pricing.js';
+import { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, todayIso, uid } from '../lib/format.js';
+import { icon } from '../lib/icons.js';
+import { COMMON_SAC_CODES, INDIAN_STATES, resolveGstMode } from '../lib/india.js';
+import { generateNextNumber, getClientById, getDocumentById, saveDocument } from '../lib/store.js';
+import { renderDocumentHtml } from '../lib/templates.js';
+
+let draft = null;
+let draftIsNew = true;
+let draftKey = '';
+
+function makeNewDraft(state, type = 'invoice', clientId = '') {
+  const b = state.business;
+  const dueDays = Math.max(0, Number(b.defaultTermsDays) || 14);
+  const client = clientId ? getClientById(clientId) : state.clients[0] || null;
+  const currency = client?.currency || b.defaultCurrency || 'INR';
+  const pos = client?.stateCode || b.stateCode || '';
+  const taxMode = resolveGstMode({ business: b, client, placeOfSupply: pos });
+
+  return {
+    id: uid('doc'),
+    type: type === 'quote' ? 'quote' : 'invoice',
+    number: generateNextNumber(type === 'quote' ? 'quote' : 'invoice'),
+    poNumber: '',
+    clientId: client?.id || '',
+    placeOfSupply: pos,
+    issueDate: todayIso(),
+    dueDate: addDaysIso(todayIso(), type === 'quote' ? 30 : dueDays),
+    status: 'draft',
+    currency,
+    taxMode,
+    taxLabel: b.defaultTaxLabel || 'GST',
+    taxRate: taxMode === 'none' ? 0 : Number(b.defaultTaxRate ?? 18),
+    discountType: 'percent',
+    discountValue: 0,
+    template: b.template || 'studio',
+    accentColor: b.accentColor || '#059669',
+    items: [
+      { id: uid('it'), description: '', hsn: b.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' },
+    ],
+    payments: [],
+    notes: b.defaultNotes || '',
+    terms: type === 'quote' ? 'Quote valid for 30 days.' : dueDays === 0 ? 'Due on receipt.' : `Net ${dueDays} days.`,
+    showUpiQr: Boolean(currency === 'INR' && b.upiId),
+    showPayLink: Boolean(b.paymentLink),
+    payLink: b.paymentLink || '',
+  };
+}
+
+export function initBuilderDraft(state, queryParams) {
+  const id = queryParams.get('id') || '';
+  const type = queryParams.get('type') || 'invoice';
+  const clientId = queryParams.get('clientId') || '';
+  const key = `${id}|${type}|${clientId}`;
+
+  if (draft && draftKey === key) return;
+  draftKey = key;
+
+  if (id) {
+    const existing = getDocumentById(id);
+    if (existing) {
+      draft = JSON.parse(JSON.stringify(existing));
+      draftIsNew = false;
+      return;
+    }
+  }
+  draft = makeNewDraft(state, type, clientId);
+  draftIsNew = true;
+}
+
+export function renderBuilderView(state, queryParams) {
+  initBuilderDraft(state, queryParams);
+  const client = getClientById(draft.clientId);
+  const isQuote = draft.type === 'quote';
+  const isGst = draft.taxMode === 'gst_intra' || draft.taxMode === 'gst_inter';
+  const statusOpts = isQuote
+    ? ['draft', 'sent', 'accepted', 'declined']
+    : ['draft', 'sent', 'partial', 'paid', 'void'];
+  const totals = computeDocumentTotals(draft);
+
+  return `
+    <div class="bc-page bc-builder-page">
+      <div class="bc-page-head bc-no-print">
+        <div class="bc-builder-title-wrap">
+          <a href="#/documents" class="bc-icon-btn" title="Back to Documents">${icon('arrowLeft', 18)}</a>
+          <div>
+            <h1 class="bc-page-title">${draftIsNew ? (isQuote ? 'New Quote' : 'New Tax Invoice') : `Edit ${esc(draft.number)}`}</h1>
+            <p class="bc-page-sub">Live A4 PDF preview updates as you type.</p>
+          </div>
+        </div>
+        <div class="bc-head-actions">
+          ${!draftIsNew ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="builder-remind">${icon('message', 15)} Share</button>` : ''}
+          <button type="button" class="bc-btn bc-btn-secondary" data-action="builder-print">${icon('printer', 15)} Save / Print PDF</button>
+          <button type="button" class="bc-btn bc-btn-primary" data-action="builder-save">${icon('check', 15)} ${draftIsNew ? 'Save Document' : 'Save Changes'}</button>
+        </div>
+      </div>
+
+      <div class="bc-builder-split">
+        <div class="bc-builder-form bc-no-print">
+          <div class="bc-card bc-form-card">
+            <div class="bc-seg bc-seg-full">
+              <button type="button" class="bc-seg-btn ${draft.type === 'invoice' ? 'active' : ''}" data-action="set-doc-type" data-value="invoice">Tax Invoice</button>
+              <button type="button" class="bc-seg-btn ${draft.type === 'quote' ? 'active' : ''}" data-action="set-doc-type" data-value="quote">Quote / Estimate</button>
+            </div>
+
+            <div class="bc-field-row">
+              <label class="bc-field"><span>Document #</span><input type="text" class="bc-input" data-bind="number" value="${esc(draft.number)}" /></label>
+              <label class="bc-field"><span>PO / Ref #</span><input type="text" class="bc-input" data-bind="poNumber" value="${esc(draft.poNumber || '')}" placeholder="Optional" /></label>
+              <label class="bc-field">
+                <span>Status</span>
+                <select class="bc-input" data-bind="status">
+                  ${statusOpts.map((s) => `<option value="${s}" ${draft.status === s ? 'selected' : ''}>${s.charAt(0).toUpperCase() + s.slice(1)}</option>`).join('')}
+                </select>
+              </label>
+            </div>
+
+            <div class="bc-field-row">
+              <label class="bc-field bc-field-grow">
+                <span>Client</span>
+                <div class="bc-inline-group">
+                  <select class="bc-input" data-bind="clientId">
+                    <option value="">— Select client —</option>
+                    ${state.clients.map((c) => `<option value="${esc(c.id)}" ${draft.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+                  </select>
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="quick-add-client" title="Add client">${icon('plus', 14)}</button>
+                </div>
+              </label>
+              <label class="bc-field">
+                <span>Currency</span>
+                <select class="bc-input" data-bind="currency">
+                  ${Object.values(APP_CONFIG.currencies).map((c) => `<option value="${c.code}" ${draft.currency === c.code ? 'selected' : ''}>${c.code} (${c.symbol})</option>`).join('')}
+                </select>
+              </label>
+            </div>
+
+            <div class="bc-field-row">
+              <label class="bc-field"><span>Issue Date</span><input type="date" class="bc-input" data-bind="issueDate" value="${esc(draft.issueDate)}" /></label>
+              <label class="bc-field"><span>${isQuote ? 'Valid Until' : 'Due Date'}</span><input type="date" class="bc-input" data-bind="dueDate" value="${esc(draft.dueDate)}" /></label>
+              ${
+                isGst
+                  ? `<label class="bc-field">
+                      <span>Place of Supply</span>
+                      <select class="bc-input" data-bind="placeOfSupply">
+                        <option value="">— Auto —</option>
+                        ${INDIAN_STATES.map((s) => `<option value="${s.code}" ${draft.placeOfSupply === s.code ? 'selected' : ''}>${esc(s.name)} (${s.code})</option>`).join('')}
+                      </select>
+                    </label>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="bc-card bc-form-card">
+            <div class="bc-card-head">
+              <h3>Line Items</h3>
+              <div class="bc-inline-group">
+                ${state.catalog.length ? `<button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" data-action="open-catalog-picker">${icon('catalog', 14)} From Catalog</button>` : ''}
+                <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="add-item">${icon('plus', 14)} Add Item</button>
+              </div>
+            </div>
+            <div class="bc-items-editor">
+              ${draft.items
+                .map(
+                  (it, idx) => `
+                  <div class="bc-item-row" data-idx="${idx}">
+                    <input type="text" class="bc-input bc-item-desc" placeholder="Service or product description" data-item-field="description" data-idx="${idx}" value="${esc(it.description)}" />
+                    <div class="bc-item-nums bc-item-nums-wrap">
+                      ${
+                        state.business.showHsn !== false
+                          ? `<label class="bc-mini-field"><span>HSN/SAC</span><input type="text" list="b-sac-list" class="bc-input" data-item-field="hsn" data-idx="${idx}" value="${esc(it.hsn || '')}" placeholder="998314" /></label>`
+                          : ''
+                      }
+                      <label class="bc-mini-field"><span>Qty</span><input type="number" step="0.01" min="0" class="bc-input" data-item-field="qty" data-idx="${idx}" value="${esc(it.qty)}" /></label>
+                      <label class="bc-mini-field"><span>Rate</span><input type="number" step="0.01" min="0" class="bc-input" data-item-field="rate" data-idx="${idx}" value="${esc(it.rate)}" /></label>
+                      <label class="bc-mini-field"><span>Disc %</span><input type="number" step="0.1" min="0" max="100" class="bc-input" data-item-field="discountPct" data-idx="${idx}" value="${esc(it.discountPct || 0)}" /></label>
+                      ${
+                        draft.taxMode !== 'none'
+                          ? `<label class="bc-mini-field"><span>GST %</span>
+                              <select class="bc-input" data-item-field="taxRate" data-idx="${idx}">
+                                <option value="" ${it.taxRate === '' || it.taxRate == null ? 'selected' : ''}>Def (${esc(draft.taxRate)}%)</option>
+                                ${APP_CONFIG.gstSlabs.map((slab) => `<option value="${slab}" ${it.taxRate !== '' && it.taxRate != null && Number(it.taxRate) === slab ? 'selected' : ''}>${slab}%</option>`).join('')}
+                              </select>
+                            </label>`
+                          : ''
+                      }
+                      <button type="button" class="bc-icon-btn bc-danger-icon" data-action="remove-item" data-idx="${idx}" title="Remove">${icon('trash', 14)}</button>
+                    </div>
+                  </div>`,
+                )
+                .join('')}
+            </div>
+            <datalist id="b-sac-list">${COMMON_SAC_CODES.map((c) => `<option value="${c.code}">${esc(c.label)}</option>`).join('')}</datalist>
+          </div>
+
+          <div class="bc-card bc-form-card">
+            <h3>Taxes, Discount & Payment QR</h3>
+            <div class="bc-field-row">
+              <label class="bc-field">
+                <span>Tax Mode</span>
+                <select class="bc-input" data-bind="taxMode">
+                  <option value="gst_intra" ${draft.taxMode === 'gst_intra' ? 'selected' : ''}>India GST (CGST + SGST)</option>
+                  <option value="gst_inter" ${draft.taxMode === 'gst_inter' ? 'selected' : ''}>India IGST (Inter-state)</option>
+                  <option value="flat" ${draft.taxMode === 'flat' ? 'selected' : ''}>Flat Tax / VAT</option>
+                  <option value="none" ${draft.taxMode === 'none' ? 'selected' : ''}>No Tax / Export (0%)</option>
+                </select>
+              </label>
+              <label class="bc-field">
+                <span>Default Rate (%)</span>
+                <input type="number" step="0.1" min="0" max="100" class="bc-input" data-bind="taxRate" value="${esc(draft.taxRate)}" ${draft.taxMode === 'none' ? 'disabled' : ''} />
+              </label>
+            </div>
+            <div class="bc-field-row">
+              <label class="bc-field">
+                <span>Overall Discount</span>
+                <select class="bc-input" data-bind="discountType">
+                  <option value="percent" ${draft.discountType === 'percent' ? 'selected' : ''}>Percent (%)</option>
+                  <option value="fixed" ${draft.discountType === 'fixed' ? 'selected' : ''}>Fixed (${esc(draft.currency)})</option>
+                </select>
+              </label>
+              <label class="bc-field"><span>Discount Value</span><input type="number" step="0.01" min="0" class="bc-input" data-bind="discountValue" value="${esc(draft.discountValue || 0)}" /></label>
+            </div>
+            <label class="bc-field"><span>Online Payment Link (optional)</span><input type="url" class="bc-input" data-bind="payLink" placeholder="https://razorpay.me/..." value="${esc(draft.payLink || '')}" /></label>
+            <div class="bc-check-row">
+              <label class="bc-check"><input type="checkbox" data-bind-check="showUpiQr" ${draft.showUpiQr ? 'checked' : ''} /><span>Embed UPI QR code ${state.business.upiId ? `(${esc(state.business.upiId)})` : '(set UPI ID in Settings)'}</span></label>
+              <label class="bc-check"><input type="checkbox" data-bind-check="showPayLink" ${draft.showPayLink ? 'checked' : ''} /><span>Show clickable Pay Link & QR</span></label>
+            </div>
+          </div>
+
+          ${
+            !isQuote && (draft.payments?.length || !draftIsNew)
+              ? `<div class="bc-card bc-form-card">
+                  <div class="bc-card-head">
+                    <h3>Payments Recorded</h3>
+                    <span class="bc-text-xs bc-text-muted">Balance: <strong>${esc(formatMoney(totals.balanceDue, draft.currency))}</strong></span>
+                  </div>
+                  ${
+                    draft.payments?.length
+                      ? `<div class="bc-pay-history">
+                          ${draft.payments
+                            .map(
+                              (p, idx) => `<div class="bc-pay-hist-row">
+                                <span>${esc(formatDate(p.date))} · <strong>${esc(formatMoney(p.amount, draft.currency))}</strong> · ${esc(p.method)}${p.note ? ' (' + esc(p.note) + ')' : ''}</span>
+                                <button type="button" class="bc-icon-btn bc-danger-icon" data-action="remove-payment" data-idx="${idx}" title="Remove payment">${icon('trash', 13)}</button>
+                              </div>`,
+                            )
+                            .join('')}
+                        </div>`
+                      : '<p class="bc-text-xs bc-text-muted" style="margin:0;">No payments logged yet.</p>'
+                  }
+                  <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="quick-add-payment">${icon('plus', 13)} Record Payment / Advance</button>
+                </div>`
+              : ''
+          }
+
+          <div class="bc-card bc-form-card">
+            <h3>Design & Notes</h3>
+            <div class="bc-field-row">
+              <label class="bc-field">
+                <span>Template</span>
+                <select class="bc-input" data-bind="template">
+                  <option value="studio" ${draft.template === 'studio' ? 'selected' : ''}>Clean Studio</option>
+                  <option value="modern" ${draft.template === 'modern' ? 'selected' : ''}>Modern Accent</option>
+                  <option value="classic" ${draft.template === 'classic' ? 'selected' : ''}>Classic Ledger</option>
+                </select>
+              </label>
+              <div class="bc-field">
+                <span>Accent Color</span>
+                <div class="bc-swatches">
+                  ${APP_CONFIG.accentColors.map((c) => `<button type="button" class="bc-swatch ${draft.accentColor === c.value ? 'active' : ''}" style="background:${c.value}" title="${esc(c.name)}" data-action="set-accent" data-value="${c.value}"></button>`).join('')}
+                </div>
+              </div>
+            </div>
+            <label class="bc-field"><span>Notes</span><textarea rows="2" class="bc-input" data-bind="notes">${esc(draft.notes || '')}</textarea></label>
+            <label class="bc-field"><span>Terms</span><textarea rows="2" class="bc-input" data-bind="terms">${esc(draft.terms || '')}</textarea></label>
+          </div>
+        </div>
+
+        <div class="bc-builder-preview-pane">
+          <div class="bc-preview-sticky" id="live-doc-preview">
+            ${renderDocumentHtml(draft, client, state.business)}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function refreshPreview(state) {
+  const el = document.getElementById('live-doc-preview');
+  if (!el || !draft) return;
+  const client = getClientById(draft.clientId);
+  el.innerHTML = renderDocumentHtml(draft, client, state.business);
+}
+
+function printWithFilename(client) {
+  const orig = document.title;
+  const safeNum = String(draft?.number || 'Invoice').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeClient = String(client?.name || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
+  document.title = safeClient ? `${safeNum}_${safeClient}` : safeNum;
+  window.print();
+  setTimeout(() => {
+    document.title = orig;
+  }, 500);
+}
+
+function openCatalogPickerModal(ctx) {
+  const items = ctx.getState().catalog;
+  const host = document.getElementById('modal-host');
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal" role="dialog" aria-modal="true" aria-label="Insert from Catalog">
+        <div class="bc-modal-head">
+          <h2 class="bc-modal-title">Insert from Catalog</h2>
+          <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body bc-form-stack">
+          ${items
+            .map(
+              (it) => `<button type="button" class="bc-picker-row" data-pick-cat="${esc(it.id)}">
+                <div><strong>${esc(it.name)}</strong><div class="bc-text-xs bc-text-muted">${esc(it.description || '')} ${it.hsn ? '· SAC ' + esc(it.hsn) : ''} · GST ${esc(it.taxRate ?? 18)}%</div></div>
+                <strong>${esc(formatMoney(it.rate, it.currency || 'INR'))}</strong>
+              </button>`,
+            )
+            .join('')}
+        </div>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelectorAll('[data-pick-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cat = items.find((i) => i.id === btn.dataset.pickCat);
+      if (cat) {
+        const blankFirst = draft.items.length === 1 && !draft.items[0].description && !draft.items[0].rate;
+        const nextRow = {
+          id: uid('it'),
+          description: cat.description ? `${cat.name} — ${cat.description}` : cat.name,
+          hsn: cat.hsn || '',
+          qty: 1,
+          rate: Number(cat.rate) || 0,
+          discountPct: 0,
+          taxRate: cat.taxRate ?? '',
+        };
+        if (blankFirst) draft.items[0] = nextRow;
+        else draft.items.push(nextRow);
+      }
+      host.innerHTML = '';
+      ctx.rerender();
+    });
+  });
+}
+
+function openAfterSaveModal(docId, client, ctx) {
+  const host = document.getElementById('modal-host');
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Invoice Saved">
+        <div class="bc-modal-head">
+          <h2 class="bc-modal-title">${icon('checkCircle', 20)} ${esc(draft.number)} Saved!</h2>
+          <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body bc-form-stack">
+          <p class="bc-text-muted bc-text-sm" style="margin:0;">What would you like to do next?</p>
+          <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="as-print-btn">${icon('printer', 15)} Download / Print A4 PDF</button>
+          <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" id="as-share-btn">${icon('message', 15)} Send via WhatsApp / Email</button>
+          <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-modal-close>Keep Editing</button>
+        </div>
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+    }),
+  );
+  host.querySelector('#as-print-btn')?.addEventListener('click', () => {
+    host.innerHTML = '';
+    printWithFilename(client);
+  });
+  host.querySelector('#as-share-btn')?.addEventListener('click', () => {
+    host.innerHTML = '';
+    ctx.openReminderModal(docId);
+  });
+}
+
+export function bindBuilderEvents(root, ctx) {
+  root.querySelectorAll('[data-bind]').forEach((el) => {
+    const field = el.dataset.bind;
+    const handler = () => {
+      let val = el.value;
+      if (['taxRate', 'discountValue'].includes(field)) val = val === '' ? 0 : Number(val);
+      draft[field] = val;
+      if (field === 'clientId') {
+        const cl = getClientById(val);
+        if (cl) {
+          if (cl.currency) draft.currency = cl.currency;
+          if (cl.stateCode) draft.placeOfSupply = cl.stateCode;
+          draft.taxMode = resolveGstMode({ business: ctx.getState().business, client: cl, placeOfSupply: draft.placeOfSupply });
+          draft.showUpiQr = Boolean(draft.currency === 'INR' && ctx.getState().business.upiId);
+        }
+        ctx.rerender();
+        return;
+      }
+      if (field === 'placeOfSupply') {
+        const cl = getClientById(draft.clientId);
+        draft.taxMode = resolveGstMode({ business: ctx.getState().business, client: cl, placeOfSupply: val });
+        ctx.rerender();
+        return;
+      }
+      if (field === 'taxMode' || field === 'discountType' || field === 'taxRate') {
+        ctx.rerender();
+        return;
+      }
+      refreshPreview(ctx.getState());
+    };
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
+  });
+
+  root.querySelectorAll('[data-bind-check]').forEach((el) => {
+    el.addEventListener('change', () => {
+      draft[el.dataset.bindCheck] = el.checked;
+      refreshPreview(ctx.getState());
+    });
+  });
+
+  root.querySelectorAll('[data-item-field]').forEach((el) => {
+    const handler = () => {
+      const idx = Number(el.dataset.idx);
+      const field = el.dataset.itemField;
+      if (!draft.items[idx]) return;
+      if (field === 'taxRate') {
+        draft.items[idx][field] = el.value === '' ? '' : Number(el.value);
+      } else if (['qty', 'rate', 'discountPct'].includes(field)) {
+        draft.items[idx][field] = Number(el.value) || 0;
+      } else {
+        draft.items[idx][field] = el.value;
+      }
+      refreshPreview(ctx.getState());
+    };
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
+  });
+
+  root.querySelectorAll('[data-action="set-doc-type"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (draft.type === btn.dataset.value) return;
+      draft.type = btn.dataset.value;
+      if (draftIsNew) draft.number = generateNextNumber(draft.type);
+      ctx.rerender();
+    });
+  });
+
+  root.querySelectorAll('[data-action="set-accent"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.accentColor = btn.dataset.value;
+      ctx.rerender();
+    });
+  });
+
+  root.querySelector('[data-action="add-item"]')?.addEventListener('click', () => {
+    draft.items.push({ id: uid('it'), description: '', hsn: ctx.getState().business.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' });
+    ctx.rerender();
+  });
+
+  root.querySelector('[data-action="open-catalog-picker"]')?.addEventListener('click', () => openCatalogPickerModal(ctx));
+
+  root.querySelectorAll('[data-action="remove-item"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.idx);
+      if (draft.items.length <= 1) {
+        draft.items = [{ id: uid('it'), description: '', hsn: '', qty: 1, rate: 0, discountPct: 0, taxRate: '' }];
+      } else {
+        draft.items.splice(idx, 1);
+      }
+      ctx.rerender();
+    });
+  });
+
+  root.querySelector('[data-action="quick-add-client"]')?.addEventListener('click', () => {
+    ctx.openClientModal(null, (createdId) => {
+      if (createdId) {
+        const cl = getClientById(createdId);
+        draft.clientId = createdId;
+        if (cl?.currency) draft.currency = cl.currency;
+        if (cl?.stateCode) draft.placeOfSupply = cl.stateCode;
+        draft.taxMode = resolveGstMode({ business: ctx.getState().business, client: cl, placeOfSupply: draft.placeOfSupply });
+        ctx.rerender();
+      }
+    });
+  });
+
+  root.querySelector('[data-action="quick-add-payment"]')?.addEventListener('click', () => {
+    const t = computeDocumentTotals(draft);
+    const host = document.getElementById('modal-host');
+    host.innerHTML = `
+      <div class="bc-modal-backdrop" data-modal-close>
+        <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Add Payment">
+          <div class="bc-modal-head"><h2 class="bc-modal-title">Record Payment</h2><button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button></div>
+          <form class="bc-modal-body bc-form-stack" id="bp-form">
+            <label class="bc-field"><span>Amount (${esc(draft.currency)})</span><input type="number" step="0.01" min="0.01" name="amount" class="bc-input" value="${t.balanceDue.toFixed(2)}" required /></label>
+            <label class="bc-field"><span>Date</span><input type="date" name="date" class="bc-input" value="${todayIso()}" required /></label>
+            <label class="bc-field"><span>Method</span><select name="method" class="bc-input"><option>UPI</option><option>Bank Transfer (NEFT/IMPS)</option><option>Card / Razorpay</option><option>Cash</option></select></label>
+            <label class="bc-field"><span>UTR / Reference</span><input type="text" name="note" class="bc-input" placeholder="Optional" /></label>
+            <div class="bc-modal-foot"><button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button><button type="submit" class="bc-btn bc-btn-primary">Add Payment</button></div>
+          </form>
+        </div>
+      </div>`;
+    host.querySelectorAll('[data-modal-close]').forEach((el) =>
+      el.addEventListener('click', (e) => {
+        if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+      }),
+    );
+    host.querySelector('#bp-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      draft.payments = draft.payments || [];
+      draft.payments.push({ id: uid('pay'), date: f.date.value, amount: Number(f.amount.value) || 0, method: f.method.value, note: f.note.value.trim() });
+      const nt = computeDocumentTotals(draft);
+      draft.status = nt.balanceDue <= 0.005 ? 'paid' : 'partial';
+      host.innerHTML = '';
+      ctx.rerender();
+    });
+  });
+
+  root.querySelectorAll('[data-action="remove-payment"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.payments.splice(Number(btn.dataset.idx), 1);
+      const nt = computeDocumentTotals(draft);
+      draft.status = nt.amountPaid <= 0 ? 'sent' : nt.balanceDue <= 0.005 ? 'paid' : 'partial';
+      ctx.rerender();
+    });
+  });
+
+  root.querySelector('[data-action="builder-save"]')?.addEventListener('click', () => {
+    const cleaned = JSON.parse(JSON.stringify(draft));
+    saveDocument(cleaned, draftIsNew);
+    draftIsNew = false;
+    draftKey = `${cleaned.id}|${cleaned.type}|`;
+    if (window.location.hash !== `#/builder?id=${encodeURIComponent(cleaned.id)}`) {
+      window.location.hash = `#/builder?id=${encodeURIComponent(cleaned.id)}`;
+    }
+    openAfterSaveModal(cleaned.id, getClientById(cleaned.clientId), ctx);
+  });
+
+  root.querySelector('[data-action="builder-print"]')?.addEventListener('click', () => {
+    printWithFilename(getClientById(draft.clientId));
+  });
+
+  root.querySelector('[data-action="builder-remind"]')?.addEventListener('click', () => {
+    ctx.openReminderModal(draft.id);
+  });
+}
