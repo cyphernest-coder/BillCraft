@@ -619,7 +619,7 @@ function markWelcomeSent(uid) {
   }
 }
 
-async function sendWelcomeEmail({ uid, email, name }) {
+async function sendWelcomeEmail({ uid, email, name, force = false }) {
   if (!isEmailJsConfigured()) {
     return { ok: false, skipped: true, message: 'Welcome email service is not configured.' };
   }
@@ -627,7 +627,7 @@ async function sendWelcomeEmail({ uid, email, name }) {
   if (!validateEmail(cleanEmail)) {
     return { ok: false, skipped: true, message: 'Invalid recipient email.' };
   }
-  if (uid && readWelcomeSentIds().includes(uid)) {
+  if (!force && uid && readWelcomeSentIds().includes(uid)) {
     return { ok: true, alreadySent: true };
   }
   const cfg = APP_CONFIG.emailjs;
@@ -649,13 +649,17 @@ async function sendWelcomeEmail({ uid, email, name }) {
       }),
     });
     if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      return { ok: false, message: text || `EmailJS responded with status ${resp.status}.` };
+      const text = (await resp.text().catch(() => '')).trim();
+      const message = text || `EmailJS responded with status ${resp.status}.`;
+      console.warn('[BillCraft EmailJS]', resp.status, message);
+      return { ok: false, status: resp.status, message };
     }
     markWelcomeSent(uid);
-    return { ok: true, sent: true };
+    return { ok: true, sent: true, message: `Welcome email sent to ${cleanEmail}.` };
   } catch (err) {
-    return { ok: false, message: err?.message || 'Failed to send welcome email.' };
+    const message = err?.message || 'Failed to send welcome email.';
+    console.warn('[BillCraft EmailJS]', message);
+    return { ok: false, message };
   }
 }
 
@@ -2441,12 +2445,13 @@ function bindAuthEvents(root, ctx, params) {
     const res = await signInWithGoogle();
     if (res.ok) {
       if (res.isNew) {
-        ctx.toast(
-          res.welcomeSent
-            ? `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}! Welcome email sent to ${res.user.email}.`
-            : `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!`,
-          'success',
-        );
+        if (res.welcomeSent) {
+          ctx.toast(`Welcome to ${APP_CONFIG.brandName}, ${res.user.name}! Welcome email sent to ${res.user.email}.`, 'success');
+        } else if (res.welcomeError) {
+          ctx.toast(`Welcome, ${res.user.name}! Welcome email failed: ${res.welcomeError}`, 'warning');
+        } else {
+          ctx.toast(`Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!`, 'success');
+        }
       } else {
         ctx.toast(`Welcome back, ${res.user.name}!`, 'success');
       }
@@ -2497,6 +2502,8 @@ function bindAuthEvents(root, ctx, params) {
       if (res.user.provider === 'firebase_email') {
         if (res.welcomeSent && res.verificationSent) {
           ctx.toast(`Welcome, ${res.user.name}! Welcome & verification emails sent to ${res.user.email}.`, 'success');
+        } else if (res.welcomeError) {
+          ctx.toast(`Account created! Welcome email failed: ${res.welcomeError}`, 'warning');
         } else if (res.verificationSent) {
           ctx.toast(`Welcome, ${res.user.name}! Verification email sent to ${res.user.email}.`, 'success');
         } else if (res.welcomeSent) {
@@ -6453,7 +6460,7 @@ Object.defineProperty(__exp, "bindRecurringEvents", { get: () => bindRecurringEv
   };
   __mods["src/views/settings.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { getCurrentUser, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, signOut, updateCurrentUserProfile } = __req("src/lib/auth.js");
+const { getCurrentUser, isEmailJsConfigured, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, sendWelcomeEmail, signOut, updateCurrentUserProfile } = __req("src/lib/auth.js");
 const { downloadFile } = __req("src/lib/exports.js");
 const { esc, safeUrl } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
@@ -6610,6 +6617,11 @@ function renderSettingsView(state) {
                   </div>`
                 : ''
             }
+            ${
+              isEmailJsConfigured() && (user?.provider === 'firebase_email' || user?.provider === 'firebase_google')
+                ? `<button type="button" class="bc-btn bc-btn-secondary bc-btn-sm bc-btn-block" id="settings-welcome-resend-btn">${icon('mail', 14)} Resend Welcome Email</button>`
+                : ''
+            }
             <div class="bc-plan-pill-box">
               <span>Plan:</span>
               <span class="bc-badge bc-badge-paid">${APP_CONFIG.freeForNow ? 'Free (All Unlocked)' : 'Active'}</span>
@@ -6754,6 +6766,16 @@ function bindSettingsEvents(root, ctx) {
     btn.disabled = false;
     ctx.toast(res.message || 'Could not refresh status.', res.ok && res.emailVerified ? 'success' : 'info');
     if (res.ok && res.emailVerified) ctx.rerender();
+  });
+
+  root.querySelector('#settings-welcome-resend-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const user = getCurrentUser();
+    if (!user?.email) return;
+    btn.disabled = true;
+    const res = await sendWelcomeEmail({ uid: user.uid, email: user.email, name: user.name, force: true });
+    btn.disabled = false;
+    ctx.toast(res.ok ? res.message || `Welcome email sent to ${user.email}.` : `Welcome email failed: ${res.message || 'Unknown error'}`, res.ok ? 'success' : 'error');
   });
 
   root.querySelector('#settings-signout-btn')?.addEventListener('click', async () => {

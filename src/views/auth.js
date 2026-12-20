@@ -157,12 +157,13 @@ export function bindAuthEvents(root, ctx, params) {
     const res = await signInWithGoogle();
     if (res.ok) {
       if (res.isNew) {
-        ctx.toast(
-          res.welcomeSent
-            ? `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}! Welcome email sent to ${res.user.email}.`
-            : `Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!`,
-          'success',
-        );
+        if (res.welcomeSent) {
+          ctx.toast(`Welcome to ${APP_CONFIG.brandName}, ${res.user.name}! Welcome email sent to ${res.user.email}.`, 'success');
+        } else if (res.welcomeError) {
+          ctx.toast(`Welcome, ${res.user.name}! Welcome email failed: ${res.welcomeError}`, 'warning');
+        } else {
+          ctx.toast(`Welcome to ${APP_CONFIG.brandName}, ${res.user.name}!`, 'success');
+        }
       } else {
         ctx.toast(`Welcome back, ${res.user.name}!`, 'success');
       }
@@ -213,6 +214,8 @@ export function bindAuthEvents(root, ctx, params) {
       if (res.user.provider === 'firebase_email') {
         if (res.welcomeSent && res.verificationSent) {
           ctx.toast(`Welcome, ${res.user.name}! Welcome & verification emails sent to ${res.user.email}.`, 'success');
+        } else if (res.welcomeError) {
+          ctx.toast(`Account created! Welcome email failed: ${res.welcomeError}`, 'warning');
         } else if (res.verificationSent) {
           ctx.toast(`Welcome, ${res.user.name}! Verification email sent to ${res.user.email}.`, 'success');
         } else if (res.welcomeSent) {

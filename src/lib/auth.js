@@ -64,7 +64,7 @@ function markWelcomeSent(uid) {
   }
 }
 
-export async function sendWelcomeEmail({ uid, email, name }) {
+export async function sendWelcomeEmail({ uid, email, name, force = false }) {
   if (!isEmailJsConfigured()) {
     return { ok: false, skipped: true, message: 'Welcome email service is not configured.' };
   }
@@ -72,7 +72,7 @@ export async function sendWelcomeEmail({ uid, email, name }) {
   if (!validateEmail(cleanEmail)) {
     return { ok: false, skipped: true, message: 'Invalid recipient email.' };
   }
-  if (uid && readWelcomeSentIds().includes(uid)) {
+  if (!force && uid && readWelcomeSentIds().includes(uid)) {
     return { ok: true, alreadySent: true };
   }
   const cfg = APP_CONFIG.emailjs;
@@ -94,13 +94,17 @@ export async function sendWelcomeEmail({ uid, email, name }) {
       }),
     });
     if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      return { ok: false, message: text || `EmailJS responded with status ${resp.status}.` };
+      const text = (await resp.text().catch(() => '')).trim();
+      const message = text || `EmailJS responded with status ${resp.status}.`;
+      console.warn('[BillCraft EmailJS]', resp.status, message);
+      return { ok: false, status: resp.status, message };
     }
     markWelcomeSent(uid);
-    return { ok: true, sent: true };
+    return { ok: true, sent: true, message: `Welcome email sent to ${cleanEmail}.` };
   } catch (err) {
-    return { ok: false, message: err?.message || 'Failed to send welcome email.' };
+    const message = err?.message || 'Failed to send welcome email.';
+    console.warn('[BillCraft EmailJS]', message);
+    return { ok: false, message };
   }
 }
 

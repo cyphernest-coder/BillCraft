@@ -1,5 +1,5 @@
 import { APP_CONFIG } from '../config/pricing.js';
-import { getCurrentUser, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, signOut, updateCurrentUserProfile } from '../lib/auth.js';
+import { getCurrentUser, isEmailJsConfigured, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, sendWelcomeEmail, signOut, updateCurrentUserProfile } from '../lib/auth.js';
 import { downloadFile } from '../lib/exports.js';
 import { esc, safeUrl } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
@@ -157,6 +157,11 @@ export function renderSettingsView(state) {
                   </div>`
                 : ''
             }
+            ${
+              isEmailJsConfigured() && (user?.provider === 'firebase_email' || user?.provider === 'firebase_google')
+                ? `<button type="button" class="bc-btn bc-btn-secondary bc-btn-sm bc-btn-block" id="settings-welcome-resend-btn">${icon('mail', 14)} Resend Welcome Email</button>`
+                : ''
+            }
             <div class="bc-plan-pill-box">
               <span>Plan:</span>
               <span class="bc-badge bc-badge-paid">${APP_CONFIG.freeForNow ? 'Free (All Unlocked)' : 'Active'}</span>
@@ -301,6 +306,16 @@ export function bindSettingsEvents(root, ctx) {
     btn.disabled = false;
     ctx.toast(res.message || 'Could not refresh status.', res.ok && res.emailVerified ? 'success' : 'info');
     if (res.ok && res.emailVerified) ctx.rerender();
+  });
+
+  root.querySelector('#settings-welcome-resend-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const user = getCurrentUser();
+    if (!user?.email) return;
+    btn.disabled = true;
+    const res = await sendWelcomeEmail({ uid: user.uid, email: user.email, name: user.name, force: true });
+    btn.disabled = false;
+    ctx.toast(res.ok ? res.message || `Welcome email sent to ${user.email}.` : `Welcome email failed: ${res.message || 'Unknown error'}`, res.ok ? 'success' : 'error');
   });
 
   root.querySelector('#settings-signout-btn')?.addEventListener('click', async () => {
