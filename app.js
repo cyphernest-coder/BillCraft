@@ -387,7 +387,7 @@ const APP_CONFIG = {
   brandName: 'BillCraft',
   tagline: 'Free GST Invoices, Quotes & Profit Ledger for India & Global Freelancers',
   supportEmail: 'hello@yourdomain.com',
-  websiteUrl: 'https://yourdomain.com',
+  websiteUrl: 'https://cyphernest-coder.github.io/BillCraft/',
 
   /**
    * Default region settings for new profiles.
@@ -416,12 +416,12 @@ const APP_CONFIG = {
    *   Firebase Auth (free tier: 50,000 MAU). Paste your Firebase web config below.
    */
   auth: {
-    mode: 'local', // 'local' | 'firebase'
+    mode: 'firebase', // 'local' | 'firebase'
     firebaseConfig: {
-      apiKey: '',
-      authDomain: '',
-      projectId: '',
-      appId: '',
+      apiKey: 'AIzaSyA-umi8C6BE4-dIZ1pIDF0264Prr-ABjQQ',
+      authDomain: 'billcraft-b1368.firebaseapp.com',
+      projectId: 'billcraft-b1368',
+      appId: '1:224426325908:web:2f0bce988fe55500d20181',
     },
   },
 

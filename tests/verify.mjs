@@ -29,8 +29,10 @@ import { encodeQrMatrix, formatBits, qrSvg, rsComputeEcc } from '../src/lib/qr.j
 import { isPro } from '../src/lib/license.js';
 import {
   createOrOpenLocalProfile,
+  getAuthMode,
   getCurrentUser,
   isAuthenticated,
+  isFirebaseConfigured,
   signInWithEmail,
   signInWithGoogle,
   signOut,
@@ -199,57 +201,68 @@ test('QR format info Table C.1, RS zero-syndrome, and full UPI round-trip decode
   assert.ok(qrSvg(uri, 92).includes('<path d="M'));
 });
 
-// 8. Real PBKDF2-SHA256 Auth + Per-User Isolation + Honest Google Gate
-await testAsync('Email/Password PBKDF2 auth hashes safely, rejects bad passwords, isolates user workspaces, and never fakes Google OAuth', async () => {
-  await signOut();
-  assert.equal(isAuthenticated(), false);
+// 8. Firebase config check + Real PBKDF2-SHA256 local fallback + Per-User Isolation + Honest Google Gate
+await testAsync('Firebase auth is configured and local PBKDF2 fallback hashes safely, isolates workspaces, and never fakes Google OAuth', async () => {
+  const originalMode = APP_CONFIG.auth.mode;
+  assert.equal(originalMode, 'firebase');
+  assert.equal(getAuthMode(), 'firebase');
+  assert.equal(isFirebaseConfigured(), true);
 
-  // Google button must NOT fake OAuth when Firebase isn't configured
-  const gRes = await signInWithGoogle();
-  assert.equal(gRes.ok, false);
-  assert.equal(gRes.needsConfig, true);
+  // Temporarily switch to local mode to exercise offline PBKDF2 + honest Google gate without network calls
+  APP_CONFIG.auth.mode = 'local';
+  try {
+    await signOut();
+    assert.equal(isAuthenticated(), false);
 
-  // Sign up user A
-  const s1 = await signUpWithEmail({ name: 'Aarav', email: 'aarav@example.in', password: 'secretPassword1' });
-  assert.equal(s1.ok, true);
-  assert.equal(s1.isNew, true);
-  assert.equal(isAuthenticated(), true);
+    // Google button must NOT fake OAuth when Firebase isn't active
+    const gRes = await signInWithGoogle();
+    assert.equal(gRes.ok, false);
+    assert.equal(gRes.needsConfig, true);
 
-  // Ensure plaintext password is never stored
-  const rawUsers = memStore.get('billcraft_users_v2') || '';
-  assert.ok(!rawUsers.includes('secretPassword1'), 'Plaintext password leaked into storage!');
-  assert.ok(rawUsers.includes('salt') && rawUsers.includes('hash'));
+    // Sign up user A
+    const s1 = await signUpWithEmail({ name: 'Aarav', email: 'aarav@example.in', password: 'secretPassword1' });
+    assert.equal(s1.ok, true);
+    assert.equal(s1.isNew, true);
+    assert.equal(isAuthenticated(), true);
 
-  setActiveUser(s1.user);
-  updateState((st) => {
-    st.business.name = 'Aarav Tech Pvt Ltd';
-    st.onboardingComplete = true;
-  });
+    // Ensure plaintext password is never stored
+    const rawUsers = memStore.get('billcraft_users_v2') || '';
+    assert.ok(!rawUsers.includes('secretPassword1'), 'Plaintext password leaked into storage!');
+    assert.ok(rawUsers.includes('salt') && rawUsers.includes('hash'));
 
-  // Duplicate email rejected
-  const dup = await signUpWithEmail({ name: 'Aarav Dup', email: 'aarav@example.in', password: 'otherPassword' });
-  assert.equal(dup.ok, false);
+    setActiveUser(s1.user);
+    updateState((st) => {
+      st.business.name = 'Aarav Tech Pvt Ltd';
+      st.onboardingComplete = true;
+    });
 
-  // Sign out + wrong password rejected
-  await signOut();
-  assert.equal(isAuthenticated(), false);
-  const bad = await signInWithEmail({ email: 'aarav@example.in', password: 'wrongPassword' });
-  assert.equal(bad.ok, false);
+    // Duplicate email rejected
+    const dup = await signUpWithEmail({ name: 'Aarav Dup', email: 'aarav@example.in', password: 'otherPassword' });
+    assert.equal(dup.ok, false);
 
-  // Sign in user B via local profile -> isolated empty workspace
-  const p2 = createOrOpenLocalProfile({ name: 'Priya', email: 'priya@example.in' });
-  assert.equal(p2.ok, true);
-  setActiveUser(p2.user);
-  assert.equal(getState().business.name, '');
-  assert.equal(getState().onboardingComplete, false);
+    // Sign out + wrong password rejected
+    await signOut();
+    assert.equal(isAuthenticated(), false);
+    const bad = await signInWithEmail({ email: 'aarav@example.in', password: 'wrongPassword' });
+    assert.equal(bad.ok, false);
 
-  // Sign back in user A -> sees Aarav Tech Pvt Ltd preserved
-  const okA = await signInWithEmail({ email: 'aarav@example.in', password: 'secretPassword1' });
-  assert.equal(okA.ok, true);
-  setActiveUser(okA.user);
-  assert.equal(getState().business.name, 'Aarav Tech Pvt Ltd');
-  assert.equal(getCurrentUser().email, 'aarav@example.in');
-  await signOut();
+    // Sign in user B via local profile -> isolated empty workspace
+    const p2 = createOrOpenLocalProfile({ name: 'Priya', email: 'priya@example.in' });
+    assert.equal(p2.ok, true);
+    setActiveUser(p2.user);
+    assert.equal(getState().business.name, '');
+    assert.equal(getState().onboardingComplete, false);
+
+    // Sign back in user A -> sees Aarav Tech Pvt Ltd preserved
+    const okA = await signInWithEmail({ email: 'aarav@example.in', password: 'secretPassword1' });
+    assert.equal(okA.ok, true);
+    setActiveUser(okA.user);
+    assert.equal(getState().business.name, 'Aarav Tech Pvt Ltd');
+    assert.equal(getCurrentUser().email, 'aarav@example.in');
+    await signOut();
+  } finally {
+    APP_CONFIG.auth.mode = originalMode;
+  }
 });
 
 // 9. Seed state & dist build check
