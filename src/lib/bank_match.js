@@ -10,9 +10,9 @@ export function getSampleBankStatementCsv() {
   return buildCsv(
     ['Date', 'Description', 'Ref / UTR', 'Debit', 'Credit'],
     [
-      [todayIso(), 'UPI/CR/432198765432/KIRAN GROWTH INV-2026-002', 'UTR432198765432', '', '59000.00'],
-      [todayIso(), 'NEFT CR-HDFC0001234-AWS HOSTING REFUND', 'NEFT99881122', '', '2450.00'],
-      [todayIso(), 'UPI/DR/FIGMA SUBSCRIPTION', 'DR882100', '1200.00', ''],
+      [todayIso(), 'UPI/CR/SAMPLE/KIRAN GROWTH INV-2026-002', '', '', '59000.00'],
+      [todayIso(), 'NEFT CR-SAMPLE REFUND', '', '', '2450.00'],
+      [todayIso(), 'UPI/DR/SOFTWARE SUBSCRIPTION', '', '1200.00', ''],
     ],
   );
 }

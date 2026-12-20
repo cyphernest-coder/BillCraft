@@ -125,7 +125,7 @@ export function validateGstin(raw) {
       stateCode: state ? state.code : '',
       stateName: state ? state.name : '',
       pan: /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan) ? pan : '',
-      message: !state ? `Unknown GST state code "${stateCode}".` : 'Format should look like 29ABCDE1234F1Z5.',
+      message: !state ? `Unknown GST state code "${stateCode}".` : 'Enter a valid 15-character GSTIN.',
     };
   }
 

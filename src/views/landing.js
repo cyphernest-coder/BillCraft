@@ -103,7 +103,7 @@ export function renderLandingView(state) {
               <div class="bc-mock-head">
                 <div>
                   <div class="bc-mock-brand">CraftPixel Studio</div>
-                  <div class="bc-text-xs bc-text-muted">${heroCurrency === 'INR' ? 'GSTIN: 29ABCDE1234F1Z5 · Bengaluru' : 'Export of Services · Zero Rated'}</div>
+                  <div class="bc-text-xs bc-text-muted">${heroCurrency === 'INR' ? 'GSTIN: Your GSTIN · Your City' : 'Export of Services · Zero Rated'}</div>
                 </div>
                 <div class="bc-text-right">
                   <div class="bc-mock-kicker">${heroCurrency === 'INR' ? 'TAX INVOICE' : 'INVOICE'}</div>

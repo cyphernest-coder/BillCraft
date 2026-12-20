@@ -283,12 +283,12 @@ export function openClientModal(clientId, ctx, onSaved) {
           </div>
           <div class="bc-field-row">
             <label class="bc-field"><span>Email</span><input type="email" name="email" class="bc-input" value="${esc(existing?.email || '')}" placeholder="accounts@client.com" /></label>
-            <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" name="phone" class="bc-input" value="${esc(existing?.phone || '')}" placeholder="+91 98200 12345" /></label>
+            <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" name="phone" class="bc-input" value="${esc(existing?.phone || '')}" placeholder="Enter phone number" /></label>
           </div>
           <div class="bc-field-row">
             <label class="bc-field">
               <span>GSTIN / Tax ID (optional)</span>
-              <input type="text" name="taxId" id="cl-gstin-input" class="bc-input bc-mono-input" value="${esc(existing?.taxId || '')}" placeholder="e.g. 27AABCV5678G1Z9" style="text-transform:uppercase;" />
+              <input type="text" name="taxId" id="cl-gstin-input" class="bc-input bc-mono-input" value="${esc(existing?.taxId || '')}" placeholder="15-char GSTIN (optional)" style="text-transform:uppercase;" />
               <span class="bc-text-xs bc-text-muted" id="cl-gstin-hint"></span>
             </label>
             <label class="bc-field"><span>State (for GST split)</span>

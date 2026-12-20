@@ -11,8 +11,8 @@ export const CATALOG_CSV_HEADERS = ['Item Name', 'Type', 'SKU', 'Category', 'HSN
 
 export function getSampleClientsCsv() {
   return buildCsv(CLIENT_CSV_HEADERS, [
-    ['Sharma Traders Pvt Ltd', '29ABCDE1234F1Z5', 'Karnataka', '+919820012345', 'accounts@sharma.example', 'MG Road, Bengaluru', 'INR'],
-    ['Mehta Digital Agency', '', 'Maharashtra', '+919811122334', 'billing@mehta.example', 'Andheri West, Mumbai', 'INR'],
+    ['Sharma Traders Pvt Ltd', '', 'Karnataka', '', 'accounts@sharma.example', 'Bengaluru', 'INR'],
+    ['Mehta Digital Agency', '', 'Maharashtra', '', 'billing@mehta.example', 'Mumbai', 'INR'],
   ]);
 }
 

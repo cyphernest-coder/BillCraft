@@ -190,7 +190,7 @@ export function openRecordPaymentModal(docId, ctx) {
               </select>
             </label>
           </div>
-          <label class="bc-field"><span>UTR / Reference Note</span><input type="text" name="note" class="bc-input" placeholder="e.g. UTR #631920..." /></label>
+          <label class="bc-field"><span>UTR / Reference Note</span><input type="text" name="note" class="bc-input" placeholder="Optional UTR / reference" /></label>
           <p class="bc-text-xs bc-text-muted" id="pay-split-hint" style="margin:0;">Total settled against invoice: <strong>${esc(formatMoney(totals.balanceDue, doc.currency))}</strong></p>
           <div class="bc-modal-foot">
             <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>

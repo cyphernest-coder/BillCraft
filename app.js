@@ -2410,7 +2410,7 @@ function validateGstin(raw) {
       stateCode: state ? state.code : '',
       stateName: state ? state.name : '',
       pan: /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan) ? pan : '',
-      message: !state ? `Unknown GST state code "${stateCode}".` : 'Format should look like 29ABCDE1234F1Z5.',
+      message: !state ? `Unknown GST state code "${stateCode}".` : 'Enter a valid 15-character GSTIN.',
     };
   }
 
@@ -2602,12 +2602,12 @@ function createSeedState(user = null) {
       name: 'Kiran Growth Digital Pvt Ltd',
       contactName: 'Rohan Mehta',
       email: 'finance@kirangrowth.example',
-      phone: '+919820012345',
-      address: 'Indiranagar 100ft Road, Bengaluru',
+      phone: '',
+      address: 'Indiranagar, Bengaluru',
       shippingAddress: '',
       state: 'Karnataka',
       stateCode: '29',
-      taxId: '29AABCK1234F1Z5',
+      taxId: '',
       currency: 'INR',
       notes: 'Same-state GST (CGST 9% + SGST 9%)',
       createdAt: daysAgo(75),
@@ -2617,12 +2617,12 @@ function createSeedState(user = null) {
       name: 'Verve Media Solutions',
       contactName: 'Ananya Deshmukh',
       email: 'accounts@vervemedia.example',
-      phone: '+919811122334',
-      address: 'Bandra Kurla Complex, Mumbai',
+      phone: '',
+      address: 'Bandra, Mumbai',
       shippingAddress: '',
       state: 'Maharashtra',
       stateCode: '27',
-      taxId: '27AABCV5678G1Z9',
+      taxId: '',
       currency: 'INR',
       notes: 'Inter-state GST (IGST 18%)',
       createdAt: daysAgo(52),
@@ -2632,12 +2632,12 @@ function createSeedState(user = null) {
       name: 'Acme Studio Labs Inc.',
       contactName: 'Priya Nair',
       email: 'billing@acmestudio.example',
-      phone: '+14155550142',
-      address: '420 Market Street, Suite 300, San Francisco, CA',
+      phone: '',
+      address: 'San Francisco, CA',
       shippingAddress: '',
       state: '',
       stateCode: '',
-      taxId: 'EIN 82-4491023',
+      taxId: '',
       currency: 'USD',
       notes: 'Export of services (0% tax)',
       createdAt: daysAgo(35),
@@ -2674,7 +2674,7 @@ function createSeedState(user = null) {
         { id: 'it_1', description: 'Website Redesign & Launch', hsn: '998391', qty: 1, rate: 40000, discountPct: 0, taxRate: '' },
         { id: 'it_2', description: 'Performance & SEO Setup', hsn: '998361', qty: 1, rate: 15000, discountPct: 0, taxRate: '' },
       ],
-      payments: [{ id: 'pay_1', date: daysAgo(48), amount: 64900, method: 'UPI', note: 'UTR #6319204451' }],
+      payments: [{ id: 'pay_1', date: daysAgo(48), amount: 64900, method: 'UPI', note: '' }],
       notes: 'Thank you for partnering with us! GST intra-state invoice (CGST 9% + SGST 9%).',
       terms: 'Net 14 days via UPI or NEFT/RTGS.',
       showUpiQr: true,
@@ -2800,24 +2800,24 @@ function createSeedState(user = null) {
     business: {
       ...defaultBusiness(),
       name: 'CraftPixel Studio (Sample)',
-      ownerName: user?.name || 'Aarav Sharma',
-      email: user?.email || 'aarav@craftpixel.example',
-      phone: '+91 98201 55432',
-      address: 'HSR Layout, Sector 2',
+      ownerName: user?.name || '',
+      email: user?.email || '',
+      phone: '',
+      address: '',
       city: 'Bengaluru',
       state: 'Karnataka',
       stateCode: '29',
       country: 'India',
       gstRegistered: true,
-      taxId: '29ABCDE1234F1Z5',
-      pan: 'ABCDE1234F',
+      taxId: '',
+      pan: '',
       showHsn: true,
-      bankHolder: 'CraftPixel Studio',
-      bankName: 'HDFC Bank',
-      bankAccount: 'XXXX-XXXX-4821',
-      bankIfscOrRouting: 'HDFC0001234',
-      upiId: 'craftpixel@okaxis',
-      signatureText: user?.name || 'Aarav Sharma',
+      bankHolder: '',
+      bankName: '',
+      bankAccount: '',
+      bankIfscOrRouting: '',
+      upiId: '',
+      signatureText: user?.name || '',
       nextInvoiceSeq: 4,
       nextQuoteSeq: 2,
     },
@@ -6817,8 +6817,8 @@ const CATALOG_CSV_HEADERS = ['Item Name', 'Type', 'SKU', 'Category', 'HSN/SAC', 
 
 function getSampleClientsCsv() {
   return buildCsv(CLIENT_CSV_HEADERS, [
-    ['Sharma Traders Pvt Ltd', '29ABCDE1234F1Z5', 'Karnataka', '+919820012345', 'accounts@sharma.example', 'MG Road, Bengaluru', 'INR'],
-    ['Mehta Digital Agency', '', 'Maharashtra', '+919811122334', 'billing@mehta.example', 'Andheri West, Mumbai', 'INR'],
+    ['Sharma Traders Pvt Ltd', '', 'Karnataka', '', 'accounts@sharma.example', 'Bengaluru', 'INR'],
+    ['Mehta Digital Agency', '', 'Maharashtra', '', 'billing@mehta.example', 'Mumbai', 'INR'],
   ]);
 }
 
@@ -7284,12 +7284,12 @@ function openClientModal(clientId, ctx, onSaved) {
           </div>
           <div class="bc-field-row">
             <label class="bc-field"><span>Email</span><input type="email" name="email" class="bc-input" value="${esc(existing?.email || '')}" placeholder="accounts@client.com" /></label>
-            <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" name="phone" class="bc-input" value="${esc(existing?.phone || '')}" placeholder="+91 98200 12345" /></label>
+            <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" name="phone" class="bc-input" value="${esc(existing?.phone || '')}" placeholder="Enter phone number" /></label>
           </div>
           <div class="bc-field-row">
             <label class="bc-field">
               <span>GSTIN / Tax ID (optional)</span>
-              <input type="text" name="taxId" id="cl-gstin-input" class="bc-input bc-mono-input" value="${esc(existing?.taxId || '')}" placeholder="e.g. 27AABCV5678G1Z9" style="text-transform:uppercase;" />
+              <input type="text" name="taxId" id="cl-gstin-input" class="bc-input bc-mono-input" value="${esc(existing?.taxId || '')}" placeholder="15-char GSTIN (optional)" style="text-transform:uppercase;" />
               <span class="bc-text-xs bc-text-muted" id="cl-gstin-hint"></span>
             </label>
             <label class="bc-field"><span>State (for GST split)</span>
@@ -7970,7 +7970,7 @@ function openRecordPaymentModal(docId, ctx) {
               </select>
             </label>
           </div>
-          <label class="bc-field"><span>UTR / Reference Note</span><input type="text" name="note" class="bc-input" placeholder="e.g. UTR #631920..." /></label>
+          <label class="bc-field"><span>UTR / Reference Note</span><input type="text" name="note" class="bc-input" placeholder="Optional UTR / reference" /></label>
           <p class="bc-text-xs bc-text-muted" id="pay-split-hint" style="margin:0;">Total settled against invoice: <strong>${esc(formatMoney(totals.balanceDue, doc.currency))}</strong></p>
           <div class="bc-modal-foot">
             <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
@@ -8909,7 +8909,7 @@ function renderLandingView(state) {
               <div class="bc-mock-head">
                 <div>
                   <div class="bc-mock-brand">CraftPixel Studio</div>
-                  <div class="bc-text-xs bc-text-muted">${heroCurrency === 'INR' ? 'GSTIN: 29ABCDE1234F1Z5 · Bengaluru' : 'Export of Services · Zero Rated'}</div>
+                  <div class="bc-text-xs bc-text-muted">${heroCurrency === 'INR' ? 'GSTIN: Your GSTIN · Your City' : 'Export of Services · Zero Rated'}</div>
                 </div>
                 <div class="bc-text-right">
                   <div class="bc-mock-kicker">${heroCurrency === 'INR' ? 'TAX INVOICE' : 'INVOICE'}</div>
@@ -9663,9 +9663,9 @@ function getSampleBankStatementCsv() {
   return buildCsv(
     ['Date', 'Description', 'Ref / UTR', 'Debit', 'Credit'],
     [
-      [todayIso(), 'UPI/CR/432198765432/KIRAN GROWTH INV-2026-002', 'UTR432198765432', '', '59000.00'],
-      [todayIso(), 'NEFT CR-HDFC0001234-AWS HOSTING REFUND', 'NEFT99881122', '', '2450.00'],
-      [todayIso(), 'UPI/DR/FIGMA SUBSCRIPTION', 'DR882100', '1200.00', ''],
+      [todayIso(), 'UPI/CR/SAMPLE/KIRAN GROWTH INV-2026-002', '', '', '59000.00'],
+      [todayIso(), 'NEFT CR-SAMPLE REFUND', '', '', '2450.00'],
+      [todayIso(), 'UPI/DR/SOFTWARE SUBSCRIPTION', '', '1200.00', ''],
     ],
   );
 }
@@ -11028,7 +11028,7 @@ function renderWizardView(state) {
       </div>
       <div class="bc-field-row">
         <label class="bc-field"><span>Business Email</span><input type="email" class="bc-input" data-wb="email" value="${esc(b.email)}" placeholder="billing@yourstudio.in" /></label>
-        <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" class="bc-input" data-wb="phone" value="${esc(b.phone)}" placeholder="+91 98200 12345" /></label>
+        <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" class="bc-input" data-wb="phone" value="${esc(b.phone)}" placeholder="Enter phone number" /></label>
       </div>
       <label class="bc-field"><span>Street Address</span><input type="text" class="bc-input" data-wb="address" value="${esc(b.address)}" placeholder="Office / building, street, area" /></label>
       <div class="bc-field-row">
@@ -11070,7 +11070,7 @@ function renderWizardView(state) {
                 <div class="bc-field-row">
                   <label class="bc-field bc-field-grow">
                     <span>Your 15-Digit GSTIN</span>
-                    <input type="text" maxlength="15" class="bc-input bc-mono-input" data-wb="taxId" value="${esc(b.taxId)}" placeholder="e.g. 29ABCDE1234F1Z5" style="text-transform:uppercase;" />
+                    <input type="text" maxlength="15" class="bc-input bc-mono-input" data-wb="taxId" value="${esc(b.taxId)}" placeholder="15-char GSTIN" style="text-transform:uppercase;" />
                     ${
                       gstCheck.empty
                         ? '<span class="bc-text-xs bc-text-muted">Auto-detects your state & PAN when entered.</span>'
@@ -11079,7 +11079,7 @@ function renderWizardView(state) {
                   </label>
                   <label class="bc-field">
                     <span>PAN (auto-filled from GSTIN)</span>
-                    <input type="text" maxlength="10" class="bc-input bc-mono-input" data-wb="pan" value="${esc(b.pan)}" placeholder="ABCDE1234F" style="text-transform:uppercase;" />
+                    <input type="text" maxlength="10" class="bc-input bc-mono-input" data-wb="pan" value="${esc(b.pan)}" placeholder="10-char PAN" style="text-transform:uppercase;" />
                   </label>
                 </div>
                 <div class="bc-field">
@@ -11130,8 +11130,8 @@ function renderWizardView(state) {
         <label class="bc-field"><span>Bank Name</span><input type="text" class="bc-input" data-wb="bankName" value="${esc(b.bankName)}" placeholder="HDFC / ICICI / SBI" /></label>
       </div>
       <div class="bc-field-row">
-        <label class="bc-field"><span>Account Number</span><input type="text" class="bc-input" data-wb="bankAccount" value="${esc(b.bankAccount)}" placeholder="e.g. 50200012345678" /></label>
-        <label class="bc-field"><span>IFSC / Routing / SWIFT</span><input type="text" class="bc-input" data-wb="bankIfscOrRouting" value="${esc(b.bankIfscOrRouting)}" placeholder="e.g. HDFC0001234" /></label>
+        <label class="bc-field"><span>Account Number</span><input type="text" class="bc-input" data-wb="bankAccount" value="${esc(b.bankAccount)}" placeholder="Enter account number" /></label>
+        <label class="bc-field"><span>IFSC / Routing / SWIFT</span><input type="text" class="bc-input" data-wb="bankIfscOrRouting" value="${esc(b.bankIfscOrRouting)}" placeholder="Enter IFSC / SWIFT code" /></label>
       </div>
       <label class="bc-field"><span>Online Payment Link (optional — Razorpay / Stripe / PayPal)</span><input type="url" class="bc-input" data-wb="paymentLink" value="${esc(b.paymentLink)}" placeholder="https://razorpay.me/yourname" /></label>
     `;
@@ -11187,7 +11187,7 @@ function renderWizardView(state) {
       </div>
       <div class="bc-field-row">
         <label class="bc-field"><span>Client Email</span><input type="email" class="bc-input" data-wc="email" value="${esc(firstClient.email)}" placeholder="accounts@client.com" /></label>
-        <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" class="bc-input" data-wc="phone" value="${esc(firstClient.phone)}" placeholder="+91 98200 12345" /></label>
+        <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" class="bc-input" data-wc="phone" value="${esc(firstClient.phone)}" placeholder="Enter phone number" /></label>
       </div>
       <div class="bc-field-row">
         <label class="bc-field">

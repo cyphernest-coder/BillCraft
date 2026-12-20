@@ -149,7 +149,7 @@ export function renderWizardView(state) {
       </div>
       <div class="bc-field-row">
         <label class="bc-field"><span>Business Email</span><input type="email" class="bc-input" data-wb="email" value="${esc(b.email)}" placeholder="billing@yourstudio.in" /></label>
-        <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" class="bc-input" data-wb="phone" value="${esc(b.phone)}" placeholder="+91 98200 12345" /></label>
+        <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" class="bc-input" data-wb="phone" value="${esc(b.phone)}" placeholder="Enter phone number" /></label>
       </div>
       <label class="bc-field"><span>Street Address</span><input type="text" class="bc-input" data-wb="address" value="${esc(b.address)}" placeholder="Office / building, street, area" /></label>
       <div class="bc-field-row">
@@ -191,7 +191,7 @@ export function renderWizardView(state) {
                 <div class="bc-field-row">
                   <label class="bc-field bc-field-grow">
                     <span>Your 15-Digit GSTIN</span>
-                    <input type="text" maxlength="15" class="bc-input bc-mono-input" data-wb="taxId" value="${esc(b.taxId)}" placeholder="e.g. 29ABCDE1234F1Z5" style="text-transform:uppercase;" />
+                    <input type="text" maxlength="15" class="bc-input bc-mono-input" data-wb="taxId" value="${esc(b.taxId)}" placeholder="15-char GSTIN" style="text-transform:uppercase;" />
                     ${
                       gstCheck.empty
                         ? '<span class="bc-text-xs bc-text-muted">Auto-detects your state & PAN when entered.</span>'
@@ -200,7 +200,7 @@ export function renderWizardView(state) {
                   </label>
                   <label class="bc-field">
                     <span>PAN (auto-filled from GSTIN)</span>
-                    <input type="text" maxlength="10" class="bc-input bc-mono-input" data-wb="pan" value="${esc(b.pan)}" placeholder="ABCDE1234F" style="text-transform:uppercase;" />
+                    <input type="text" maxlength="10" class="bc-input bc-mono-input" data-wb="pan" value="${esc(b.pan)}" placeholder="10-char PAN" style="text-transform:uppercase;" />
                   </label>
                 </div>
                 <div class="bc-field">
@@ -251,8 +251,8 @@ export function renderWizardView(state) {
         <label class="bc-field"><span>Bank Name</span><input type="text" class="bc-input" data-wb="bankName" value="${esc(b.bankName)}" placeholder="HDFC / ICICI / SBI" /></label>
       </div>
       <div class="bc-field-row">
-        <label class="bc-field"><span>Account Number</span><input type="text" class="bc-input" data-wb="bankAccount" value="${esc(b.bankAccount)}" placeholder="e.g. 50200012345678" /></label>
-        <label class="bc-field"><span>IFSC / Routing / SWIFT</span><input type="text" class="bc-input" data-wb="bankIfscOrRouting" value="${esc(b.bankIfscOrRouting)}" placeholder="e.g. HDFC0001234" /></label>
+        <label class="bc-field"><span>Account Number</span><input type="text" class="bc-input" data-wb="bankAccount" value="${esc(b.bankAccount)}" placeholder="Enter account number" /></label>
+        <label class="bc-field"><span>IFSC / Routing / SWIFT</span><input type="text" class="bc-input" data-wb="bankIfscOrRouting" value="${esc(b.bankIfscOrRouting)}" placeholder="Enter IFSC / SWIFT code" /></label>
       </div>
       <label class="bc-field"><span>Online Payment Link (optional — Razorpay / Stripe / PayPal)</span><input type="url" class="bc-input" data-wb="paymentLink" value="${esc(b.paymentLink)}" placeholder="https://razorpay.me/yourname" /></label>
     `;
@@ -308,7 +308,7 @@ export function renderWizardView(state) {
       </div>
       <div class="bc-field-row">
         <label class="bc-field"><span>Client Email</span><input type="email" class="bc-input" data-wc="email" value="${esc(firstClient.email)}" placeholder="accounts@client.com" /></label>
-        <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" class="bc-input" data-wc="phone" value="${esc(firstClient.phone)}" placeholder="+91 98200 12345" /></label>
+        <label class="bc-field"><span>Phone / WhatsApp</span><input type="text" class="bc-input" data-wc="phone" value="${esc(firstClient.phone)}" placeholder="Enter phone number" /></label>
       </div>
       <div class="bc-field-row">
         <label class="bc-field">
