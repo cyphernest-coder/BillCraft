@@ -1,0 +1,12 @@
+{
+  "name": "billcraft-micro-saas",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-cost, privacy-first Invoice, Quote & Profit Ledger micro-SaaS for freelancers and small businesses.",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node server.mjs",
+    "test": "node tests/verify.mjs"
+  }
+}
