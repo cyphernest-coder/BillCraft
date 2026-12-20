@@ -1,0 +1,409 @@
+import { APP_CONFIG } from '../config/pricing.js';
+
+/**
+ * Hybrid Auth Layer:
+ * - 'local' mode (default, zero setup): Real Web Crypto PBKDF2-SHA256 salted password
+ *   hashing stored locally in the browser. Per-user isolated workspaces. Google button
+ *   opens a clearly labeled local profile creation flow (never fakes Google OAuth).
+ * - 'firebase' mode: Real Google OAuth popup + cloud Email/Password via Firebase Auth
+ *   (free tier, loaded from gstatic CDN when configured in src/config/pricing.js).
+ */
+
+const USERS_KEY = 'billcraft_users_v2';
+const SESSION_KEY = 'billcraft_session_v2';
+const PBKDF2_ITERATIONS = 100000;
+
+let firebaseAuthInstance = null;
+let firebaseModule = null;
+const authListeners = new Set();
+
+function notifyAuth() {
+  const user = getCurrentUser();
+  for (const fn of authListeners) fn(user);
+}
+
+export function subscribeAuth(fn) {
+  authListeners.add(fn);
+  return () => authListeners.delete(fn);
+}
+
+export function isFirebaseConfigured() {
+  const cfg = APP_CONFIG.auth?.firebaseConfig;
+  return (
+    APP_CONFIG.auth?.mode === 'firebase' &&
+    Boolean(cfg?.apiKey && cfg?.authDomain && cfg?.projectId && cfg?.appId)
+  );
+}
+
+function getCrypto() {
+  return globalThis.crypto;
+}
+
+function bufToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToBuf(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function hashPassword(password, saltB64) {
+  const c = getCrypto();
+  if (!c?.subtle) {
+    throw new Error('Secure Web Crypto API is unavailable in this browser.');
+  }
+  const salt = saltB64 ? base64ToBuf(saltB64) : c.getRandomValues(new Uint8Array(16));
+  const enc = new TextEncoder();
+  const keyMat = await c.subtle.importKey('raw', enc.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await c.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+    keyMat,
+    256,
+  );
+  return { salt: bufToBase64(salt), hash: bufToBase64(bits) };
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function readLocalUsers() {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(USERS_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalUsers(users) {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(USERS_KEY, JSON.stringify(users));
+}
+
+function readSession() {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if (!parsed?.uid || !parsed?.email) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(user) {
+  if (typeof localStorage === 'undefined') return;
+  if (!user) {
+    localStorage.removeItem(SESSION_KEY);
+  } else {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+  }
+}
+
+let currentUser = readSession();
+
+export function getCurrentUser() {
+  return currentUser;
+}
+
+export function isAuthenticated() {
+  return Boolean(currentUser?.uid);
+}
+
+export function getAuthMode() {
+  return isFirebaseConfigured() ? 'firebase' : 'local';
+}
+
+function makeUid(seed) {
+  return `u_${String(seed).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}`;
+}
+
+async function ensureFirebase() {
+  if (firebaseAuthInstance && firebaseModule) return { auth: firebaseAuthInstance, fb: firebaseModule };
+  const dynamicImport = new Function('u', 'return import(u)');
+  const appMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');
+  const authMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js');
+  const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(APP_CONFIG.auth.firebaseConfig);
+  const auth = authMod.getAuth(app);
+  firebaseAuthInstance = auth;
+  firebaseModule = authMod;
+  return { auth, fb: authMod };
+}
+
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+export function validateEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizeEmail(email));
+}
+
+export async function signUpWithEmail({ name, email, password }) {
+  const cleanName = String(name || '').trim();
+  const cleanEmail = normalizeEmail(email);
+  if (!cleanName || cleanName.length < 2) return { ok: false, message: 'Please enter your full name.' };
+  if (!validateEmail(cleanEmail)) return { ok: false, message: 'Please enter a valid email address.' };
+  if (String(password || '').length < 6) return { ok: false, message: 'Password must be at least 6 characters.' };
+
+  if (isFirebaseConfigured()) {
+    try {
+      const { auth, fb } = await ensureFirebase();
+      const cred = await fb.createUserWithEmailAndPassword(auth, cleanEmail, password);
+      await fb.updateProfile(cred.user, { displayName: cleanName });
+      currentUser = {
+        uid: cred.user.uid,
+        name: cleanName,
+        email: cred.user.email || cleanEmail,
+        photoUrl: cred.user.photoURL || '',
+        provider: 'firebase_email',
+        createdAt: new Date().toISOString(),
+      };
+      writeSession(currentUser);
+      notifyAuth();
+      return { ok: true, user: currentUser, isNew: true };
+    } catch (err) {
+      return { ok: false, message: friendlyFirebaseError(err) };
+    }
+  }
+
+  // Local PBKDF2-SHA256 account
+  const users = readLocalUsers();
+  if (users.some((u) => u.email === cleanEmail)) {
+    return { ok: false, message: 'An account with this email already exists on this device. Try signing in.' };
+  }
+  const { salt, hash } = await hashPassword(password);
+  const record = {
+    uid: makeUid(cleanEmail),
+    name: cleanName,
+    email: cleanEmail,
+    provider: 'local_email',
+    salt,
+    hash,
+    photoUrl: '',
+    createdAt: new Date().toISOString(),
+  };
+  users.push(record);
+  writeLocalUsers(users);
+  currentUser = {
+    uid: record.uid,
+    name: record.name,
+    email: record.email,
+    photoUrl: '',
+    provider: 'local_email',
+    createdAt: record.createdAt,
+  };
+  writeSession(currentUser);
+  notifyAuth();
+  return { ok: true, user: currentUser, isNew: true };
+}
+
+export async function signInWithEmail({ email, password }) {
+  const cleanEmail = normalizeEmail(email);
+  if (!validateEmail(cleanEmail)) return { ok: false, message: 'Please enter a valid email address.' };
+  if (!password) return { ok: false, message: 'Please enter your password.' };
+
+  if (isFirebaseConfigured()) {
+    try {
+      const { auth, fb } = await ensureFirebase();
+      const cred = await fb.signInWithEmailAndPassword(auth, cleanEmail, password);
+      currentUser = {
+        uid: cred.user.uid,
+        name: cred.user.displayName || cleanEmail.split('@')[0],
+        email: cred.user.email || cleanEmail,
+        photoUrl: cred.user.photoURL || '',
+        provider: 'firebase_email',
+        createdAt: new Date().toISOString(),
+      };
+      writeSession(currentUser);
+      notifyAuth();
+      return { ok: true, user: currentUser, isNew: false };
+    } catch (err) {
+      return { ok: false, message: friendlyFirebaseError(err) };
+    }
+  }
+
+  const users = readLocalUsers();
+  const record = users.find((u) => u.email === cleanEmail);
+  if (!record) {
+    return { ok: false, message: 'No local account found for that email. Create a free account first.' };
+  }
+  if (record.provider !== 'local_email' || !record.salt || !record.hash) {
+    return { ok: false, message: 'This profile was created via Local Profile mode (no password). Use the Google / Profile option.' };
+  }
+  const { hash } = await hashPassword(password, record.salt);
+  if (!timingSafeEqual(hash, record.hash)) {
+    return { ok: false, message: 'Incorrect password. Please try again.' };
+  }
+  currentUser = {
+    uid: record.uid,
+    name: record.name,
+    email: record.email,
+    photoUrl: record.photoUrl || '',
+    provider: 'local_email',
+    createdAt: record.createdAt,
+  };
+  writeSession(currentUser);
+  notifyAuth();
+  return { ok: true, user: currentUser, isNew: false };
+}
+
+/**
+ * Triggers real Google OAuth popup when Firebase is configured.
+ * Returns { ok: false, needsConfig: true } in local mode so the UI never fakes OAuth.
+ */
+export async function signInWithGoogle() {
+  if (!isFirebaseConfigured()) {
+    return {
+      ok: false,
+      needsConfig: true,
+      message: 'Live Google Sign-In requires connecting your free Firebase Auth keys in src/config/pricing.js (see AUTH_SETUP.md).',
+    };
+  }
+  try {
+    const { auth, fb } = await ensureFirebase();
+    const provider = new fb.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await fb.signInWithPopup(auth, provider);
+    const isNew = Boolean(cred?._tokenResponse?.isNewUser);
+    currentUser = {
+      uid: cred.user.uid,
+      name: cred.user.displayName || (cred.user.email || '').split('@')[0],
+      email: cred.user.email || '',
+      photoUrl: cred.user.photoURL || '',
+      provider: 'firebase_google',
+      createdAt: new Date().toISOString(),
+    };
+    writeSession(currentUser);
+    notifyAuth();
+    return { ok: true, user: currentUser, isNew };
+  } catch (err) {
+    return { ok: false, message: friendlyFirebaseError(err) };
+  }
+}
+
+/**
+ * Explicitly labeled local profile creation (used only when Firebase Google OAuth
+ * is not yet connected by the owner). Never claims Google verified the email.
+ */
+export function createOrOpenLocalProfile({ name, email }) {
+  const cleanName = String(name || '').trim();
+  const cleanEmail = normalizeEmail(email);
+  if (!cleanName || cleanName.length < 2) return { ok: false, message: 'Please enter your name.' };
+  if (!validateEmail(cleanEmail)) return { ok: false, message: 'Please enter a valid email address.' };
+
+  const users = readLocalUsers();
+  const existing = users.find((u) => u.email === cleanEmail);
+  if (existing) {
+    if (existing.provider === 'local_email') {
+      return { ok: false, message: 'That email already has a password-protected local account. Sign in with Email & Password.' };
+    }
+    currentUser = {
+      uid: existing.uid,
+      name: cleanName || existing.name,
+      email: existing.email,
+      photoUrl: '',
+      provider: 'local_profile',
+      createdAt: existing.createdAt,
+    };
+    writeSession(currentUser);
+    notifyAuth();
+    return { ok: true, user: currentUser, isNew: false };
+  }
+
+  const record = {
+    uid: makeUid(cleanEmail),
+    name: cleanName,
+    email: cleanEmail,
+    provider: 'local_profile',
+    photoUrl: '',
+    createdAt: new Date().toISOString(),
+  };
+  users.push(record);
+  writeLocalUsers(users);
+  currentUser = {
+    uid: record.uid,
+    name: record.name,
+    email: record.email,
+    photoUrl: '',
+    provider: 'local_profile',
+    createdAt: record.createdAt,
+  };
+  writeSession(currentUser);
+  notifyAuth();
+  return { ok: true, user: currentUser, isNew: true };
+}
+
+export async function sendPasswordReset(email) {
+  const cleanEmail = normalizeEmail(email);
+  if (!validateEmail(cleanEmail)) return { ok: false, message: 'Enter a valid email address.' };
+  if (!isFirebaseConfigured()) {
+    return {
+      ok: false,
+      message: 'Email password resets require Firebase Auth (see AUTH_SETUP.md). Local accounts are stored only inside this browser.',
+    };
+  }
+  try {
+    const { auth, fb } = await ensureFirebase();
+    await fb.sendPasswordResetEmail(auth, cleanEmail);
+    return { ok: true, message: 'Password reset link sent to your email.' };
+  } catch (err) {
+    return { ok: false, message: friendlyFirebaseError(err) };
+  }
+}
+
+export function listLocalAccounts() {
+  return readLocalUsers().map((u) => ({ uid: u.uid, name: u.name, email: u.email, provider: u.provider }));
+}
+
+export async function signOut() {
+  if (isFirebaseConfigured() && firebaseAuthInstance && firebaseModule) {
+    try {
+      await firebaseModule.signOut(firebaseAuthInstance);
+    } catch {
+      // ignore sign out error
+    }
+  }
+  currentUser = null;
+  writeSession(null);
+  notifyAuth();
+}
+
+export function updateCurrentUserProfile({ name }) {
+  if (!currentUser) return;
+  const clean = String(name || '').trim();
+  if (!clean) return;
+  currentUser = { ...currentUser, name: clean };
+  writeSession(currentUser);
+  const users = readLocalUsers();
+  const idx = users.findIndex((u) => u.uid === currentUser.uid);
+  if (idx >= 0) {
+    users[idx].name = clean;
+    writeLocalUsers(users);
+  }
+  notifyAuth();
+}
+
+function friendlyFirebaseError(err) {
+  const code = err?.code || '';
+  const map = {
+    'auth/email-already-in-use': 'An account already exists with this email.',
+    'auth/invalid-credential': 'Incorrect email or password.',
+    'auth/wrong-password': 'Incorrect password.',
+    'auth/user-not-found': 'No account found with that email.',
+    'auth/weak-password': 'Password should be at least 6 characters.',
+    'auth/popup-closed-by-user': 'Google sign-in popup was closed.',
+    'auth/unauthorized-domain': 'This domain is not authorized in your Firebase Auth settings.',
+  };
+  return map[code] || err?.message || 'Authentication failed. Please try again.';
+}
