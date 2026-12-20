@@ -1,0 +1,122 @@
+/**
+ * Owner-editable SaaS configuration: branding, defaults, Auth (Firebase / Local),
+ * and future monetization switches.
+ *
+ * Right now `freeForNow: true` unlocks EVERY feature for free.
+ * Flip `freeForNow: false` whenever you're ready to charge (see MONETIZATION.md).
+ * See AUTH_SETUP.md to enable real cloud Google Sign-In + Email/Password via Firebase (free tier).
+ */
+export const APP_CONFIG = {
+  brandName: 'BillCraft',
+  tagline: 'Free GST Invoices, Quotes & Profit Ledger for India & Global Freelancers',
+  supportEmail: 'hello@yourdomain.com',
+  websiteUrl: 'https://yourdomain.com',
+
+  /**
+   * Default region settings for new profiles.
+   */
+  defaults: {
+    currency: 'INR',
+    country: 'India',
+    taxMode: 'gst_intra', // 'none' | 'flat' | 'gst_intra' | 'gst_inter'
+    taxLabel: 'GST',
+    taxRate: 18,
+    termsDays: 14,
+  },
+
+  /**
+   * When true, ALL features are completely free with no limits or watermarks.
+   */
+  freeForNow: true,
+
+  /**
+   * Authentication configuration.
+   *
+   * - 'local': Works immediately offline in the browser with real Web Crypto PBKDF2-SHA256
+   *   salted password hashing + per-user isolated storage. Google button offers a clearly
+   *   labeled local profile creation preview (never fakes Google OAuth).
+   * - 'firebase': Enables REAL Google OAuth popup + cloud Email/Password login via
+   *   Firebase Auth (free tier: 50,000 MAU). Paste your Firebase web config below.
+   */
+  auth: {
+    mode: 'local', // 'local' | 'firebase'
+    firebaseConfig: {
+      apiKey: '',
+      authDomain: '',
+      projectId: '',
+      appId: '',
+    },
+  },
+
+  /**
+   * Future monetization settings (used when `freeForNow` is set to false).
+   */
+  freeLimits: {
+    maxClients: 3,
+    maxDocsPerMonth: 5,
+    allowWatermarkRemoval: false,
+    allowLogoUpload: false,
+    allowRecurring: false,
+    allowExpenses: false,
+    allowTaxExport: false,
+  },
+
+  pricing: {
+    INR: {
+      symbol: '₹',
+      proMonthly: 299,
+      proAnnual: 2499,
+      lifetime: 4999,
+      monthlyCheckoutUrl: '',
+      annualCheckoutUrl: '',
+      lifetimeCheckoutUrl: '',
+    },
+    USD: {
+      symbol: '$',
+      proMonthly: 9,
+      proAnnual: 79,
+      lifetime: 149,
+      monthlyCheckoutUrl: '',
+      annualCheckoutUrl: '',
+      lifetimeCheckoutUrl: '',
+    },
+  },
+
+  licensing: {
+    mode: 'unconfigured', // 'unconfigured' | 'custom_worker'
+    verifyEndpoint: '',
+    productId: 'billcraft-pro',
+  },
+
+  currencies: {
+    INR: { code: 'INR', symbol: '₹', name: 'Indian Rupee', locale: 'en-IN', numbering: 'indian' },
+    USD: { code: 'USD', symbol: '$', name: 'US Dollar', locale: 'en-US', numbering: 'western' },
+    EUR: { code: 'EUR', symbol: '€', name: 'Euro', locale: 'en-IE', numbering: 'western' },
+    GBP: { code: 'GBP', symbol: '£', name: 'British Pound', locale: 'en-GB', numbering: 'western' },
+    AUD: { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', locale: 'en-AU', numbering: 'western' },
+    CAD: { code: 'CAD', symbol: 'C$', name: 'Canadian Dollar', locale: 'en-CA', numbering: 'western' },
+  },
+
+  accentColors: [
+    { name: 'Emerald', value: '#059669' },
+    { name: 'Ocean', value: '#0284c7' },
+    { name: 'Indigo', value: '#4f46e5' },
+    { name: 'Slate', value: '#0f172a' },
+    { name: 'Amber', value: '#b45309' },
+    { name: 'Rose', value: '#be123c' },
+  ],
+
+  gstSlabs: [0, 5, 12, 18, 28],
+
+  expenseCategories: [
+    'Software & SaaS',
+    'Hardware & Gear',
+    'Marketing & Ads',
+    'Contractors',
+    'Travel & Meals',
+    'Office & Internet',
+    'Bank & Payment Fees',
+    'Taxes & Compliance',
+    'Other',
+  ],
+};
