@@ -56,7 +56,7 @@ export const APP_CONFIG = {
   emailjs: {
     enabled: true,
     serviceId: 'service_pnxmrwg',
-    templateId: 'template_tym1nbh',
+    templateId: 'template_l9ue9su',
     publicKey: 'qljUvsbq_Q2-KQAhl',
   },
 
