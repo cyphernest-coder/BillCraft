@@ -2591,244 +2591,6 @@ function createEmptyState(user = null) {
   };
 }
 
-function createSeedState(user = null) {
-  const today = todayIso();
-  const daysAgo = (n) => addDaysIso(today, -n);
-  const daysAhead = (n) => addDaysIso(today, n);
-
-  const clients = [
-    {
-      id: 'cl_kiran',
-      name: 'Kiran Growth Digital Pvt Ltd',
-      contactName: 'Rohan Mehta',
-      email: 'finance@kirangrowth.example',
-      phone: '',
-      address: 'Indiranagar, Bengaluru',
-      shippingAddress: '',
-      state: 'Karnataka',
-      stateCode: '29',
-      taxId: '',
-      currency: 'INR',
-      notes: 'Same-state GST (CGST 9% + SGST 9%)',
-      createdAt: daysAgo(75),
-    },
-    {
-      id: 'cl_mumbai',
-      name: 'Verve Media Solutions',
-      contactName: 'Ananya Deshmukh',
-      email: 'accounts@vervemedia.example',
-      phone: '',
-      address: 'Bandra, Mumbai',
-      shippingAddress: '',
-      state: 'Maharashtra',
-      stateCode: '27',
-      taxId: '',
-      currency: 'INR',
-      notes: 'Inter-state GST (IGST 18%)',
-      createdAt: daysAgo(52),
-    },
-    {
-      id: 'cl_acme',
-      name: 'Acme Studio Labs Inc.',
-      contactName: 'Priya Nair',
-      email: 'billing@acmestudio.example',
-      phone: '',
-      address: 'San Francisco, CA',
-      shippingAddress: '',
-      state: '',
-      stateCode: '',
-      taxId: '',
-      currency: 'USD',
-      notes: 'Export of services (0% tax)',
-      createdAt: daysAgo(35),
-    },
-  ];
-
-  const catalog = [
-    { id: 'cat_1', name: 'UI/UX & Website Design', description: 'Responsive design & Figma handoff', hsn: '998391', rate: 35000, unit: 'project', taxRate: 18, currency: 'INR' },
-    { id: 'cat_2', name: 'Full-Stack Web Development', description: 'Custom web app & deployment', hsn: '998314', rate: 60000, unit: 'project', taxRate: 18, currency: 'INR' },
-    { id: 'cat_3', name: 'Digital Marketing & SEO Retainer', description: 'Monthly ads, SEO & analytics reporting', hsn: '998361', rate: 25000, unit: 'month', taxRate: 18, currency: 'INR' },
-    { id: 'cat_4', name: 'Photography / Video Editing Day', description: 'Production & color grading', hsn: '998386', rate: 12000, unit: 'day', taxRate: 18, currency: 'INR' },
-  ];
-
-  const documents = [
-    {
-      id: 'doc_201',
-      type: 'invoice',
-      number: 'INV-2026-001',
-      poNumber: 'PO-KGD-88',
-      clientId: 'cl_kiran',
-      placeOfSupply: '29',
-      issueDate: daysAgo(58),
-      dueDate: daysAgo(44),
-      status: 'paid',
-      currency: 'INR',
-      taxMode: 'gst_intra',
-      taxLabel: 'GST',
-      taxRate: 18,
-      discountType: 'percent',
-      discountValue: 0,
-      template: 'studio',
-      accentColor: '#059669',
-      items: [
-        { id: 'it_1', description: 'Website Redesign & Launch', hsn: '998391', qty: 1, rate: 40000, discountPct: 0, taxRate: '' },
-        { id: 'it_2', description: 'Performance & SEO Setup', hsn: '998361', qty: 1, rate: 15000, discountPct: 0, taxRate: '' },
-      ],
-      payments: [{ id: 'pay_1', date: daysAgo(48), amount: 64900, method: 'UPI', note: '' }],
-      notes: 'Thank you for partnering with us! GST intra-state invoice (CGST 9% + SGST 9%).',
-      terms: 'Net 14 days via UPI or NEFT/RTGS.',
-      showUpiQr: true,
-      showPayLink: false,
-      payLink: '',
-    },
-    {
-      id: 'doc_202',
-      type: 'invoice',
-      number: 'INV-2026-002',
-      poNumber: 'VMS-Q4-12',
-      clientId: 'cl_mumbai',
-      placeOfSupply: '27',
-      issueDate: daysAgo(29),
-      dueDate: daysAgo(15),
-      status: 'sent',
-      currency: 'INR',
-      taxMode: 'gst_inter',
-      taxLabel: 'GST',
-      taxRate: 18,
-      discountType: 'percent',
-      discountValue: 0,
-      template: 'modern',
-      accentColor: '#0284c7',
-      items: [
-        { id: 'it_3', description: 'Custom Analytics Dashboard Build', hsn: '998314', qty: 1, rate: 65000, discountPct: 0, taxRate: '' },
-        { id: 'it_4', description: 'Staff Training Session', hsn: '999293', qty: 1, rate: 10000, discountPct: 0, taxRate: 18 },
-      ],
-      payments: [{ id: 'pay_2', date: daysAgo(24), amount: 30000, method: 'Bank Transfer', note: 'Advance deposit' }],
-      notes: 'Inter-state supply from Karnataka to Maharashtra (IGST 18%).',
-      terms: 'Balance due within 14 days.',
-      showUpiQr: true,
-      showPayLink: true,
-      payLink: '',
-    },
-    {
-      id: 'doc_203',
-      type: 'invoice',
-      number: 'INV-2026-003',
-      poNumber: '',
-      clientId: 'cl_kiran',
-      placeOfSupply: '29',
-      issueDate: daysAgo(6),
-      dueDate: daysAhead(8),
-      status: 'sent',
-      currency: 'INR',
-      taxMode: 'gst_intra',
-      taxLabel: 'GST',
-      taxRate: 18,
-      discountType: 'percent',
-      discountValue: 0,
-      template: 'studio',
-      accentColor: '#059669',
-      items: [
-        { id: 'it_5', description: 'Digital Marketing & SEO Retainer', hsn: '998361', qty: 1, rate: 25000, discountPct: 0, taxRate: 18 },
-        { id: 'it_6', description: 'Printed Campaign Collateral', hsn: '4911', qty: 1, rate: 8000, discountPct: 0, taxRate: 12 },
-      ],
-      payments: [],
-      notes: 'Mixed GST slabs (18% services + 12% print) calculated line by line.',
-      terms: 'Net 14 days via UPI or NEFT.',
-      showUpiQr: true,
-      showPayLink: false,
-      payLink: '',
-    },
-    {
-      id: 'doc_204',
-      type: 'quote',
-      number: 'QT-2026-001',
-      poNumber: '',
-      clientId: 'cl_acme',
-      placeOfSupply: '',
-      issueDate: daysAgo(3),
-      dueDate: daysAhead(27),
-      status: 'sent',
-      currency: 'USD',
-      taxMode: 'none',
-      taxLabel: 'Tax',
-      taxRate: 0,
-      discountType: 'percent',
-      discountValue: 0,
-      template: 'classic',
-      accentColor: '#0f172a',
-      items: [
-        { id: 'it_7', description: 'Product Design & Frontend Sprint', hsn: '998314', qty: 1, rate: 2800, discountPct: 0, taxRate: '' },
-      ],
-      payments: [],
-      notes: 'Zero-rated export of services quote. Valid for 30 days.',
-      terms: '50% upfront, 50% upon delivery.',
-      showUpiQr: false,
-      showPayLink: false,
-      payLink: '',
-    },
-  ];
-
-  const expenses = [
-    { id: 'exp_1', date: daysAgo(45), category: 'Software & SaaS', vendor: 'Figma / Adobe CC', amount: 4200, currency: 'INR', note: 'Monthly design software' },
-    { id: 'exp_2', date: daysAgo(22), category: 'Office & Internet', vendor: 'Airtel Fiber + Coworking', amount: 6500, currency: 'INR', note: 'Studio internet & desk' },
-    { id: 'exp_3', date: daysAgo(11), category: 'Contractors', vendor: 'Freelance Copywriter', amount: 9000, currency: 'INR', note: 'Landing page copy' },
-  ];
-
-  const recurring = [
-    {
-      id: 'rec_1',
-      title: 'Kiran Monthly SEO Retainer',
-      clientId: 'cl_kiran',
-      interval: 'monthly',
-      nextDate: daysAhead(12),
-      currency: 'INR',
-      taxMode: 'gst_intra',
-      taxLabel: 'GST',
-      taxRate: 18,
-      items: [{ id: 'rit_1', description: 'Digital Marketing & SEO Retainer', hsn: '998361', qty: 1, rate: 25000, discountPct: 0, taxRate: 18 }],
-      notes: 'Monthly retainer invoice (CGST 9% + SGST 9%).',
-      active: true,
-    },
-  ];
-
-  return {
-    schemaVersion: 2,
-    isDemoData: true,
-    onboardingComplete: true,
-    ui: { theme: 'light', pricingCurrency: 'INR', pricingCycle: 'annual' },
-    business: {
-      ...defaultBusiness(),
-      name: 'CraftPixel Studio (Sample)',
-      ownerName: user?.name || '',
-      email: user?.email || '',
-      phone: '',
-      address: '',
-      city: 'Bengaluru',
-      state: 'Karnataka',
-      stateCode: '29',
-      country: 'India',
-      gstRegistered: true,
-      taxId: '',
-      pan: '',
-      showHsn: true,
-      bankHolder: '',
-      bankName: '',
-      bankAccount: '',
-      bankIfscOrRouting: '',
-      upiId: '',
-      signatureText: user?.name || '',
-      nextInvoiceSeq: 4,
-      nextQuoteSeq: 2,
-    },
-    clients,
-    catalog,
-    documents,
-    expenses,
-    recurring,
-  };
-}
-
 function normalizeState(parsed) {
   const base = createEmptyState();
   return {
@@ -3162,10 +2924,6 @@ function createCreditNoteFromInvoice(invoiceId) {
   return cnId;
 }
 
-function loadSampleData(user = null) {
-  replaceState(createSeedState(user));
-}
-
 function clearAllData(user = null) {
   replaceState(createEmptyState(user));
 }
@@ -3278,7 +3036,6 @@ Object.defineProperty(__exp, "LICENSE_KEY", { get: () => LICENSE_KEY, enumerable
 Object.defineProperty(__exp, "defaultBusiness", { get: () => defaultBusiness, enumerable: true });
 Object.defineProperty(__exp, "defaultAutomations", { get: () => defaultAutomations, enumerable: true });
 Object.defineProperty(__exp, "createEmptyState", { get: () => createEmptyState, enumerable: true });
-Object.defineProperty(__exp, "createSeedState", { get: () => createSeedState, enumerable: true });
 Object.defineProperty(__exp, "listBusinesses", { get: () => listBusinesses, enumerable: true });
 Object.defineProperty(__exp, "getActiveBusinessId", { get: () => getActiveBusinessId, enumerable: true });
 Object.defineProperty(__exp, "createBusinessWorkspace", { get: () => createBusinessWorkspace, enumerable: true });
@@ -3300,7 +3057,6 @@ Object.defineProperty(__exp, "saveDocument", { get: () => saveDocument, enumerab
 Object.defineProperty(__exp, "convertDocToInvoice", { get: () => convertDocToInvoice, enumerable: true });
 Object.defineProperty(__exp, "convertQuoteToInvoice", { get: () => convertQuoteToInvoice, enumerable: true });
 Object.defineProperty(__exp, "createCreditNoteFromInvoice", { get: () => createCreditNoteFromInvoice, enumerable: true });
-Object.defineProperty(__exp, "loadSampleData", { get: () => loadSampleData, enumerable: true });
 Object.defineProperty(__exp, "clearAllData", { get: () => clearAllData, enumerable: true });
 Object.defineProperty(__exp, "shouldRemindBackup", { get: () => shouldRemindBackup, enumerable: true });
 Object.defineProperty(__exp, "exportJsonBackup", { get: () => exportJsonBackup, enumerable: true });
@@ -7420,7 +7176,7 @@ const { getCurrentUser } = __req("src/lib/auth.js");
 const { renderCashflowChart, renderStatusDonut } = __req("src/lib/charts.js");
 const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, monthKey, todayIso } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
-const { getClientById, loadSampleData } = __req("src/lib/store.js");
+const { getClientById } = __req("src/lib/store.js");
 function renderDashboardView(state) {
   const defaultCur = state.business.defaultCurrency || 'INR';
   const invoices = state.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
@@ -7498,7 +7254,7 @@ function renderDashboardView(state) {
         <div>
           <h1 class="bc-page-title">Overview</h1>
           <p class="bc-page-sub">
-            ${state.isDemoData ? 'Viewing sample Indian GST agency data.' : `Welcome${user?.name ? ', ' + esc(user.name) : ''}! Financial summary in ${esc(defaultCur)} as of ${formatDate(todayIso())}.`}
+            Welcome${user?.name ? ', ' + esc(user.name) : ''}! Financial summary in ${esc(defaultCur)} as of ${formatDate(todayIso())}.
           </p>
         </div>
         <div class="bc-head-actions">
@@ -7515,7 +7271,6 @@ function renderDashboardView(state) {
                 <p>Add your company name, GSTIN, state (for auto CGST/SGST vs IGST), UPI ID, and signature before sending your first invoice.</p>
               </div>
               <div class="bc-inline-group">
-                <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="load-sample">Load Sample Data</button>
                 <a href="#/setup" class="bc-btn bc-btn-primary">${icon('arrowRight', 15)} Start Setup Wizard</a>
               </div>
             </div>`
@@ -7645,7 +7400,6 @@ function renderDashboardView(state) {
                 <p>No invoices yet. Set up your company & GST details or create your first invoice now.</p>
                 <div class="bc-inline-group" style="justify-content:center;">
                   <a href="${needsSetup ? '#/setup' : '#/builder?type=invoice'}" class="bc-btn bc-btn-primary">Make First Invoice</a>
-                  <button type="button" class="bc-btn bc-btn-secondary" data-action="load-sample">Load Sample Data</button>
                 </div>
               </div>`
         }
@@ -7657,12 +7411,6 @@ function renderDashboardView(state) {
 function bindDashboardEvents(root, ctx) {
   root.querySelectorAll('[data-action="remind-doc"]').forEach((b) =>
     b.addEventListener('click', () => ctx.openReminderModal(b.dataset.id)),
-  );
-  root.querySelectorAll('[data-action="load-sample"]').forEach((b) =>
-    b.addEventListener('click', () => {
-      loadSampleData(getCurrentUser());
-      ctx.toast('Sample Indian GST agency data loaded!', 'success');
-    }),
   );
 }
 
@@ -10316,7 +10064,7 @@ const { downloadFile } = __req("src/lib/exports.js");
 const { esc, formatDate, safeUrl } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, validateGstin } = __req("src/lib/india.js");
-const { clearAllData, createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, importJsonBackup, listBusinesses, loadSampleData, logAudit, parseBackupJson, switchBusinessWorkspace } = __req("src/lib/store.js");
+const { clearAllData, createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, importJsonBackup, listBusinesses, logAudit, parseBackupJson, switchBusinessWorkspace } = __req("src/lib/store.js");
 const { canUseCloudSync, FIRESTORE_RULES_SNIPPET, getSyncStatus, isAutoSyncEnabled, pullWorkspaceFromCloud, pushWorkspaceToCloud, setAutoSyncEnabled, syncWorkspaceSmart } = __req("src/lib/cloud_sync.js");
 const { INVOICE_TEMPLATES, PRINT_FORMATS } = __req("src/lib/templates.js");
 const { resetWizard } = __req("src/views/wizard.js");
@@ -10569,7 +10317,6 @@ function renderSettingsView(state) {
             <div class="bc-btn-stack">
               <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Export Full Backup (.json)</button>
               <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Import / Restore Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
-              <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-action="load-demo">Load Sample Indian GST Data</button>
               <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" data-action="clear-all">${icon('trash', 15)} Clear Profile Data</button>
             </div>
           </div>
@@ -10815,13 +10562,6 @@ function bindSettingsEvents(root, ctx) {
     }
   });
 
-  root.querySelector('[data-action="load-demo"]')?.addEventListener('click', () => {
-    ctx.confirm('Load sample Indian GST data?', 'This replaces your current profile data with sample INR/GST invoices, clients, and catalog.', () => {
-      loadSampleData(getCurrentUser());
-      ctx.toast('Sample data loaded.', 'success');
-    });
-  });
-
   root.querySelector('#cloud-autosync-toggle')?.addEventListener('change', (e) => {
     setAutoSyncEnabled(e.target.checked);
     ctx.toast(e.target.checked ? 'Auto-sync enabled.' : 'Auto-sync paused (local only).', 'info');
@@ -10884,7 +10624,6 @@ const { buildUpiUri, esc, safeUrl, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, resolveGstMode, validateGstin } = __req("src/lib/india.js");
 const { qrSvg } = __req("src/lib/qr.js");
-const { loadSampleData } = __req("src/lib/store.js");
 const { INVOICE_TEMPLATES } = __req("src/lib/templates.js");
 let step = 1;
 let draftBiz = null;
@@ -11219,7 +10958,6 @@ function renderWizardView(state) {
       <div class="bc-wiz-top">
         <a href="#/" class="bc-brand"><span class="bc-brand-icon">${icon('logo', 18)}</span><span>${esc(APP_CONFIG.brandName)}</span></a>
         <div class="bc-inline-group">
-          <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" id="wiz-load-sample">Explore with Sample Data</button>
           <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="wiz-skip-btn">Skip to Dashboard</button>
         </div>
       </div>
@@ -11420,13 +11158,6 @@ function bindWizardEvents(root, ctx) {
       s.business = { ...s.business, ...draftBiz };
       s.onboardingComplete = true;
     });
-    window.location.hash = '#/dashboard';
-  });
-
-  root.querySelector('#wiz-load-sample')?.addEventListener('click', () => {
-    loadSampleData(getCurrentUser());
-    resetWizard();
-    ctx.toast('Sample Indian GST agency data loaded!', 'success');
     window.location.hash = '#/dashboard';
   });
 

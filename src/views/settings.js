@@ -11,7 +11,6 @@ import {
   getActiveBusinessId,
   importJsonBackup,
   listBusinesses,
-  loadSampleData,
   logAudit,
   parseBackupJson,
   switchBusinessWorkspace,
@@ -278,7 +277,6 @@ export function renderSettingsView(state) {
             <div class="bc-btn-stack">
               <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Export Full Backup (.json)</button>
               <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Import / Restore Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
-              <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-action="load-demo">Load Sample Indian GST Data</button>
               <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" data-action="clear-all">${icon('trash', 15)} Clear Profile Data</button>
             </div>
           </div>
@@ -522,13 +520,6 @@ export function bindSettingsEvents(root, ctx) {
     } finally {
       e.target.value = '';
     }
-  });
-
-  root.querySelector('[data-action="load-demo"]')?.addEventListener('click', () => {
-    ctx.confirm('Load sample Indian GST data?', 'This replaces your current profile data with sample INR/GST invoices, clients, and catalog.', () => {
-      loadSampleData(getCurrentUser());
-      ctx.toast('Sample data loaded.', 'success');
-    });
   });
 
   root.querySelector('#cloud-autosync-toggle')?.addEventListener('change', (e) => {

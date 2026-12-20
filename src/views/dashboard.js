@@ -2,7 +2,7 @@ import { getCurrentUser } from '../lib/auth.js';
 import { renderCashflowChart, renderStatusDonut } from '../lib/charts.js';
 import { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, monthKey, todayIso } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
-import { getClientById, loadSampleData } from '../lib/store.js';
+import { getClientById } from '../lib/store.js';
 
 export function renderDashboardView(state) {
   const defaultCur = state.business.defaultCurrency || 'INR';
@@ -81,7 +81,7 @@ export function renderDashboardView(state) {
         <div>
           <h1 class="bc-page-title">Overview</h1>
           <p class="bc-page-sub">
-            ${state.isDemoData ? 'Viewing sample Indian GST agency data.' : `Welcome${user?.name ? ', ' + esc(user.name) : ''}! Financial summary in ${esc(defaultCur)} as of ${formatDate(todayIso())}.`}
+            Welcome${user?.name ? ', ' + esc(user.name) : ''}! Financial summary in ${esc(defaultCur)} as of ${formatDate(todayIso())}.
           </p>
         </div>
         <div class="bc-head-actions">
@@ -98,7 +98,6 @@ export function renderDashboardView(state) {
                 <p>Add your company name, GSTIN, state (for auto CGST/SGST vs IGST), UPI ID, and signature before sending your first invoice.</p>
               </div>
               <div class="bc-inline-group">
-                <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-action="load-sample">Load Sample Data</button>
                 <a href="#/setup" class="bc-btn bc-btn-primary">${icon('arrowRight', 15)} Start Setup Wizard</a>
               </div>
             </div>`
@@ -228,7 +227,6 @@ export function renderDashboardView(state) {
                 <p>No invoices yet. Set up your company & GST details or create your first invoice now.</p>
                 <div class="bc-inline-group" style="justify-content:center;">
                   <a href="${needsSetup ? '#/setup' : '#/builder?type=invoice'}" class="bc-btn bc-btn-primary">Make First Invoice</a>
-                  <button type="button" class="bc-btn bc-btn-secondary" data-action="load-sample">Load Sample Data</button>
                 </div>
               </div>`
         }
@@ -240,11 +238,5 @@ export function renderDashboardView(state) {
 export function bindDashboardEvents(root, ctx) {
   root.querySelectorAll('[data-action="remind-doc"]').forEach((b) =>
     b.addEventListener('click', () => ctx.openReminderModal(b.dataset.id)),
-  );
-  root.querySelectorAll('[data-action="load-sample"]').forEach((b) =>
-    b.addEventListener('click', () => {
-      loadSampleData(getCurrentUser());
-      ctx.toast('Sample Indian GST agency data loaded!', 'success');
-    }),
   );
 }

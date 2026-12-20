@@ -4,7 +4,6 @@ import { buildUpiUri, esc, safeUrl, todayIso, uid } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, resolveGstMode, validateGstin } from '../lib/india.js';
 import { qrSvg } from '../lib/qr.js';
-import { loadSampleData } from '../lib/store.js';
 import { INVOICE_TEMPLATES } from '../lib/templates.js';
 
 let step = 1;
@@ -340,7 +339,6 @@ export function renderWizardView(state) {
       <div class="bc-wiz-top">
         <a href="#/" class="bc-brand"><span class="bc-brand-icon">${icon('logo', 18)}</span><span>${esc(APP_CONFIG.brandName)}</span></a>
         <div class="bc-inline-group">
-          <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" id="wiz-load-sample">Explore with Sample Data</button>
           <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="wiz-skip-btn">Skip to Dashboard</button>
         </div>
       </div>
@@ -541,13 +539,6 @@ export function bindWizardEvents(root, ctx) {
       s.business = { ...s.business, ...draftBiz };
       s.onboardingComplete = true;
     });
-    window.location.hash = '#/dashboard';
-  });
-
-  root.querySelector('#wiz-load-sample')?.addEventListener('click', () => {
-    loadSampleData(getCurrentUser());
-    resetWizard();
-    ctx.toast('Sample Indian GST agency data loaded!', 'success');
     window.location.hash = '#/dashboard';
   });
 

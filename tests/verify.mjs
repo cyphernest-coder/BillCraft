@@ -49,7 +49,7 @@ import {
   convertDocToInvoice,
   createBusinessWorkspace,
   createCreditNoteFromInvoice,
-  createSeedState,
+  createEmptyState,
   exportJsonBackup,
   generateNextNumber,
   getState,
@@ -337,12 +337,13 @@ await testAsync('Firebase auth & EmailJS are configured, welcome email sends onc
   }
 });
 
-// 9. Seed state & dist build check
-test('Seed state uses INR/GST & production dist bundle compiles cleanly', () => {
-  const seed = createSeedState({ name: 'Test', email: 't@example.in' });
-  assert.equal(seed.business.defaultCurrency, 'INR');
-  assert.equal(seed.business.defaultTaxMode, 'gst_intra');
-  assert.ok(seed.catalog.length >= 3);
+// 9. Empty state & dist build check
+test('Empty state uses INR/GST & production dist bundle compiles cleanly', () => {
+  const empty = createEmptyState({ name: 'Test', email: 't@example.in' });
+  assert.equal(empty.business.defaultCurrency, 'INR');
+  assert.equal(empty.business.defaultTaxMode, 'gst_intra');
+  assert.equal(empty.documents.length, 0);
+  assert.equal(empty.clients.length, 0);
 
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   for (const file of ['index.html', 'app.js', 'styles.css', 'billcraft-standalone.html']) {
@@ -438,7 +439,11 @@ test('CSV parser and bulk Client/Catalog importers flag invalid GSTINs and dupli
 // 13. FY numbering, doc conversion, credit notes, stock auto-decrement, backup v2.0, GSTR-1 JSON, multi-business & AI assistant
 test('FY numbering, conversions, credit notes, stock tracking, backup v2.0, GSTR-1 JSON, multi-biz & AI assistant', () => {
   setActiveUser({ uid: 'test_plat', name: 'Tester', email: 'test@example.in' });
-  replaceState(createSeedState({ name: 'Tester', email: 'test@example.in' }));
+  const base = createEmptyState({ name: 'Tester', email: 'test@example.in' });
+  base.business.stateCode = '29';
+  base.clients.push({ id: 'cl_t1', name: 'Test Client', state: 'Karnataka', stateCode: '29', taxId: '', currency: 'INR' });
+  base.documents.push({ id: 'qt_t1', type: 'quote', number: 'QT/26-27/001', clientId: 'cl_t1', issueDate: '2026-12-20', dueDate: '2027-01-19', status: 'sent', currency: 'INR', taxMode: 'gst_intra', taxRate: 18, items: [{ description: 'Design', qty: 1, rate: 10000 }], payments: [] });
+  replaceState(base);
   assert.equal(getIndianFYShort('2026-12-20'), '26-27');
   assert.ok(generateNextNumber('invoice', '2026-12-20').startsWith('INV/26-27/'));
   assert.ok(generateNextNumber('credit_note', '2026-12-20').startsWith('CN/26-27/'));
