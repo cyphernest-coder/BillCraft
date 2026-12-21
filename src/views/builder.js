@@ -70,7 +70,10 @@ export function initBuilderDraft(state, queryParams) {
   const id = queryParams.get('id') || '';
   const type = queryParams.get('type') || 'invoice';
   const clientId = queryParams.get('clientId') || '';
-  const key = `${id}|${type}|${clientId}`;
+  const tplParam = queryParams.get('template') || '';
+  const accentParam = queryParams.get('accent') || '';
+  const fmtParam = queryParams.get('format') || '';
+  const key = `${id}|${type}|${clientId}|${tplParam}|${accentParam}|${fmtParam}`;
 
   if (draft && draftKey === key) return;
   draftKey = key;
@@ -86,6 +89,9 @@ export function initBuilderDraft(state, queryParams) {
     }
   }
   draft = makeNewDraft(state, type, clientId);
+  if (tplParam) draft.template = tplParam;
+  if (/^#[0-9a-fA-F]{6}$/.test(accentParam)) draft.accentColor = accentParam;
+  if (['a4', 'a5', 'thermal'].includes(fmtParam)) draft.printFormat = fmtParam;
   draftIsNew = true;
 }
 

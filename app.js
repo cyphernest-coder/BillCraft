@@ -17,6 +17,8 @@ const { icon } = __req("src/lib/icons.js");
 const { buildReminderTemplates, mailtoUrl, whatsappUrl } = __req("src/lib/reminders.js");
 const { createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, getClientById, getDocumentById, getState, listBusinesses, setActiveUser, shouldRemindBackup, subscribe, switchBusinessWorkspace, updateState } = __req("src/lib/store.js");
 const { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } = __req("src/lib/cloud_sync.js");
+const { setPageMeta } = __req("src/components/seo.js");
+const { getArticleBySlug } = __req("src/data/articles.js");
 const { bindAssistantEvents, renderAssistantView } = __req("src/views/assistant.js");
 const { bindAuthEvents, renderAuthView } = __req("src/views/auth.js");
 const { bindAutomationEvents, renderAutomationView } = __req("src/views/automation.js");
@@ -31,11 +33,14 @@ const { renderHelpView } = __req("src/views/help.js");
 const { bindLandingEvents, renderLandingView } = __req("src/views/landing.js");
 const { bindPaymentsEvents, renderPaymentsView } = __req("src/views/payments.js");
 const { bindPublicPayEvents, renderPublicPayView } = __req("src/views/pay_view.js");
+const { bindPublicPageEvents, renderAboutPage, renderArticlePage, renderLearnHubPage, renderPrivacyPage, renderProductPage, renderReferralPage, renderSnapshotPage, renderSolutionsPage } = __req("src/views/public_pages.js");
 const { bindRecurringEvents, renderRecurringView } = __req("src/views/recurring.js");
 const { bindReportsEvents, renderReportsView } = __req("src/views/reports.js");
 const { bindSettingsEvents, renderSettingsView } = __req("src/views/settings.js");
 const { bindSuppliersEvents, renderSuppliersView } = __req("src/views/suppliers.js");
+const { bindTemplatesGalleryEvents, renderTemplatesGalleryView } = __req("src/views/templates_gallery.js");
 const { bindTimeTrackerEvents, renderTimeTrackerView } = __req("src/views/time_tracker.js");
+const { bindToolsEvents, getToolMeta, renderToolsView } = __req("src/views/tools.js");
 const { bindWizardEvents, renderWizardView, resetWizard } = __req("src/views/wizard.js");
 let mobileNavOpen = false;
 let verifyBannerDismissed = false;
@@ -61,7 +66,11 @@ function getStatelessPayToken() {
 }
 
 function parseRoute() {
-  const raw = window.location.hash || '#/';
+  let raw = window.location.hash || '';
+  if (!raw && typeof window.__BC_INITIAL_ROUTE__ === 'string' && window.__BC_INITIAL_ROUTE__) {
+    raw = `#${window.__BC_INITIAL_ROUTE__}`;
+  }
+  if (!raw) raw = '#/';
   const stripped = raw.startsWith('#') ? raw.slice(1) : raw;
   const [pathPart, queryPart = ''] = stripped.split('?');
   const path = pathPart || '/';
@@ -371,9 +380,14 @@ function render() {
   const root = document.getElementById('app');
   if (!root) return;
 
-  // Stateless public "?pay=<base64>" View & Pay link (bypasses auth gate completely)
+  // Stateless public "?pay=<base64>" View & Pay link (bypasses auth gate completely, strictly noindex)
   const payToken = getStatelessPayToken();
   if (payToken) {
+    setPageMeta({
+      title: 'Payment Request — BillCraft',
+      description: 'Stateless UPI payment view.',
+      noindex: true,
+    });
     root.innerHTML = renderPublicPayView(payToken);
     bindPublicPayEvents(root, showToast);
     return;
@@ -383,16 +397,148 @@ function render() {
 
   // Public routes
   if (path === '/' || path === '/home' || path === '/pricing') {
+    setPageMeta({
+      title: 'BillCraft — Everything Your Business Needs. Free.',
+      description: 'Create professional GST invoices, manage payments, track inventory and understand your business finances — all in one simple, privacy-conscious workspace.',
+      canonicalPath: '',
+    });
     root.innerHTML = renderLandingView(getState());
     bindLandingEvents(root, ctx);
     return;
   }
 
+  if (path === '/product') {
+    setPageMeta({
+      title: 'Product Features — GST Billing, Inventory & Reports | BillCraft',
+      description: 'Explore every working module in BillCraft: 6 document types, GST & GSTR-1 JSON, live inventory, payments, time tracker, bank CSV matching, and optional Cloud Sync.',
+      canonicalPath: 'product',
+    });
+    root.innerHTML = renderProductPage(getState());
+    bindPublicPageEvents(root, ctx, 'product');
+    return;
+  }
+
+  if (path === '/solutions') {
+    setPageMeta({
+      title: 'Business Solutions — Freelancers, Retail, Agencies & SMEs | BillCraft',
+      description: 'See how freelancers, retail shops, agencies, and Indian small businesses streamline GST invoicing, inventory, and cash flow with BillCraft.',
+      canonicalPath: 'solutions',
+    });
+    root.innerHTML = renderSolutionsPage(getState());
+    bindPublicPageEvents(root, ctx, 'solutions');
+    return;
+  }
+
+  if (path === '/templates') {
+    setPageMeta({
+      title: 'Free Invoice Template Gallery — Minimal, GST, Agency & 80mm Retail | BillCraft',
+      description: 'Preview and compare 7 watermark-free invoice templates including Minimal, Professional, GST Boxed (CA), Freelancer, Agency, 80mm Thermal POS, and Service.',
+      canonicalPath: 'templates',
+    });
+    root.innerHTML = renderTemplatesGalleryView(getState());
+    bindTemplatesGalleryEvents(root, ctx);
+    return;
+  }
+
+  if (path === '/tools' || path.startsWith('/tools/')) {
+    const slug = path.startsWith('/tools/') ? path.slice('/tools/'.length).replace(/\/+$/, '') : '';
+    const tMeta = slug ? getToolMeta(slug) : null;
+    setPageMeta({
+      title: tMeta ? tMeta.seoTitle : 'Free Business & GST Tools — Calculators, Generators & Validators | BillCraft',
+      description: tMeta
+        ? tMeta.seoDesc
+        : '10 free browser-based business tools for India: GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator, HSN/SAC Lookup, and more.',
+      canonicalPath: tMeta ? `tools/${tMeta.slug}` : 'tools',
+    });
+    root.innerHTML = renderToolsView(getState(), tMeta ? tMeta.slug : '');
+    bindToolsEvents(root, ctx, tMeta ? tMeta.slug : '');
+    return;
+  }
+
+  if (path === '/learn' || path.startsWith('/learn/')) {
+    const slug = path.startsWith('/learn/') ? path.slice('/learn/'.length).replace(/\/+$/, '') : '';
+    const art = slug ? getArticleBySlug(slug) : null;
+    if (art) {
+      setPageMeta({
+        title: `${art.title} | BillCraft Business School`,
+        description: art.summary,
+        canonicalPath: `learn/${art.slug}`,
+      });
+      root.innerHTML = renderArticlePage(getState(), art.slug);
+      bindPublicPageEvents(root, ctx, 'article');
+    } else {
+      setPageMeta({
+        title: 'BillCraft Business School — Free Guides on GST, Invoicing & Profits',
+        description: 'Practical guides covering Indian GST basics, tax invoices, expense tracking, UPI payments, freelancer finances, profit margins, and inventory control.',
+        canonicalPath: 'learn',
+      });
+      root.innerHTML = renderLearnHubPage(getState());
+      bindPublicPageEvents(root, ctx, 'learn');
+    }
+    return;
+  }
+
+  if (path === '/about') {
+    setPageMeta({
+      title: 'About BillCraft — Simplicity, Freedom & Trust',
+      description: 'Learn why BillCraft builds free, privacy-conscious GST billing and business productivity tools designed for India and global freelancers.',
+      canonicalPath: 'about',
+    });
+    root.innerHTML = renderAboutPage(getState());
+    bindPublicPageEvents(root, ctx, 'about');
+    return;
+  }
+
+  if (path === '/privacy') {
+    setPageMeta({
+      title: 'Privacy & Data Ownership — Your Business Data Belongs to You | BillCraft',
+      description: 'Plain-language documentation on BillCraft localStorage storage, optional Firebase Cloud Sync, JSON v2.0 backups, external services, and shared link privacy.',
+      canonicalPath: 'privacy',
+    });
+    root.innerHTML = renderPrivacyPage(getState());
+    bindPublicPageEvents(root, ctx, 'privacy');
+    return;
+  }
+
+  if (path === '/snapshot') {
+    setPageMeta({
+      title: 'Monthly Business Snapshot — Printable Financial Summary | BillCraft',
+      description: 'Generate a clean monthly summary of revenue, expenses, outstanding dues, and net cash flow from your BillCraft workspace.',
+      canonicalPath: 'snapshot',
+    });
+    root.innerHTML = renderSnapshotPage(getState());
+    bindPublicPageEvents(root, ctx, 'snapshot');
+    return;
+  }
+
+  if (path === '/referral') {
+    setPageMeta({
+      title: 'Share BillCraft — Referral Information',
+      description: 'Share BillCraft with fellow freelancers and small business owners using a clean link.',
+      canonicalPath: 'referral',
+    });
+    root.innerHTML = renderReferralPage(getState());
+    bindPublicPageEvents(root, ctx, 'referral');
+    return;
+  }
+
   if (path === '/auth' || path === '/login' || path === '/signup') {
+    setPageMeta({
+      title: 'Sign In or Create Free Profile — BillCraft',
+      description: 'Access your private BillCraft workspace.',
+      noindex: true,
+    });
     root.innerHTML = renderAuthView(params);
     bindAuthEvents(root, ctx, params);
     return;
   }
+
+  // Protected routes require login / profile (always noindex)
+  setPageMeta({
+    title: 'BillCraft Workspace',
+    description: 'Private business invoicing and accounting workspace.',
+    noindex: true,
+  });
 
   // Protected routes require login / profile
   if (!isAuthenticated()) {
@@ -3130,6 +3276,17 @@ const PATHS = {
   history: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
   layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
   database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+  chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+  calculator: '<rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="16" y1="14" x2="16" y2="18"/><path d="M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M8 18h.01M12 18h.01"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+  palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+  briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
+  store: '<path d="M3 9l1.5-5h15L21 9"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/>',
+  gift: '<polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
+  fileMinus: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/>',
+  filePlus: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/>',
+  layout: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/>',
 };
 
 let logoSeq = 0;
@@ -3530,6 +3687,327 @@ Object.defineProperty(__exp, "pushWorkspaceToCloud", { get: () => pushWorkspaceT
 Object.defineProperty(__exp, "pullWorkspaceFromCloud", { get: () => pullWorkspaceFromCloud, enumerable: true });
 Object.defineProperty(__exp, "syncWorkspaceSmart", { get: () => syncWorkspaceSmart, enumerable: true });
 Object.defineProperty(__exp, "FIRESTORE_RULES_SNIPPET", { get: () => FIRESTORE_RULES_SNIPPET, enumerable: true });
+
+  };
+  __mods["src/components/seo.js"] = function(__exp, __req) {
+/**
+ * Dynamic per-route SEO metadata updater for the SPA.
+ * Also protects private authenticated workspaces and ?pay= links from indexing.
+ */
+const SITE_URL = 'https://cyphernest-coder.github.io/BillCraft/';
+
+function upsertMeta(attr, key, content) {
+  let el = document.head.querySelector(`meta[${attr}="${key}"]`);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
+function upsertCanonical(href) {
+  let el = document.head.querySelector('link[rel="canonical"]');
+  if (!el) {
+    el = document.createElement('link');
+    el.setAttribute('rel', 'canonical');
+    document.head.appendChild(el);
+  }
+  el.setAttribute('href', href);
+}
+
+function setPageMeta({ title, description, canonicalPath = '', noindex = false }) {
+  if (typeof document === 'undefined') return;
+  const fullTitle = title || 'BillCraft — Everything Your Business Needs. Free.';
+  document.title = fullTitle;
+  const desc =
+    description ||
+    'Create professional GST invoices, manage payments, track inventory and understand your business finances — all in one simple, privacy-conscious workspace.';
+  upsertMeta('name', 'description', desc);
+  upsertMeta('property', 'og:title', fullTitle);
+  upsertMeta('property', 'og:description', desc);
+  upsertMeta('name', 'twitter:title', fullTitle);
+  upsertMeta('name', 'twitter:description', desc);
+  upsertMeta('name', 'robots', noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large');
+  const cleanRel = String(canonicalPath || '').replace(/^\/+/, '');
+  const canonicalUrl = cleanRel ? `${SITE_URL}${cleanRel}${cleanRel.endsWith('/') ? '' : '/'}` : SITE_URL;
+  upsertCanonical(canonicalUrl);
+  upsertMeta('property', 'og:url', canonicalUrl);
+}
+
+Object.defineProperty(__exp, "setPageMeta", { get: () => setPageMeta, enumerable: true });
+
+  };
+  __mods["src/data/articles.js"] = function(__exp, __req) {
+/**
+ * BillCraft Business School — Practical, India-first educational guides.
+ * Written accurately without unverified tax filing claims.
+ */
+const BUSINESS_SCHOOL_ARTICLES = [
+  {
+    slug: 'gst-basics-for-small-businesses',
+    category: 'GST Basics',
+    readTime: '6 min read',
+    updated: 'Dec 2026',
+    title: 'GST Basics for Freelancers & Small Businesses in India',
+    summary: 'Understand CGST, SGST, IGST, registration thresholds, HSN/SAC codes, and how to prepare cleaner monthly records without confusion.',
+    relatedTools: [
+      { label: 'GST Calculator', href: '#/tools/gst-calculator' },
+      { label: 'GSTIN Validator', href: '#/tools/gstin-validator' },
+      { label: 'HSN/SAC Lookup', href: '#/tools/hsn-sac-lookup' },
+    ],
+    sections: [
+      {
+        id: 'cgst-sgst-igst',
+        heading: 'CGST + SGST vs IGST: How to Pick the Right Tax',
+        paragraphs: [
+          'Under Indian GST, the tax split depends on the seller’s registered state and the Place of Supply (typically the buyer’s state for most B2B supplies).',
+          'If both are in the same state (intra-state supply), an 18% GST slab splits equally into 9% CGST and 9% SGST. If the supply crosses state borders (inter-state supply), the full 18% is charged as IGST.',
+        ],
+        callout: 'Example: A ₹50,000 software invoice from Karnataka (29) to Karnataka (29) charges ₹4,500 CGST + ₹4,500 SGST = ₹9,000 total GST. If billed to Maharashtra (27), it charges ₹9,000 IGST instead.',
+      },
+      {
+        id: 'gstin-structure',
+        heading: 'Understanding the 15-Character GSTIN',
+        paragraphs: [
+          'Every GSTIN encodes three key facts: digits 1–2 are the state code (e.g. 24 for Gujarat, 27 for Maharashtra, 29 for Karnataka), characters 3–12 are the business PAN, and the 15th character is an official Mod-36 checksum digit.',
+          'Validating a client’s GSTIN before issuing an invoice prevents typos that cause GSTR-1 mismatches later.',
+        ],
+      },
+      {
+        id: 'hsn-sac',
+        heading: 'Why HSN and SAC Codes Matter',
+        paragraphs: [
+          'Goods are classified using HSN (Harmonized System of Nomenclature) codes, while services use SAC (Services Accounting Codes, usually starting with 99). Including accurate codes ensures clean HSN summaries during return preparation.',
+        ],
+      },
+      {
+        id: 'monthly-prep',
+        heading: 'Preparing Clean Monthly Records',
+        paragraphs: [
+          'Keep separate sequential numbering per Indian Financial Year (for example, INV/26-27/001), track purchase bills with supplier GSTINs for Input Tax Credit (ITC) review, and issue linked Credit Notes instead of deleting issued tax invoices.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'how-to-prepare-a-gst-invoice',
+    category: 'Invoicing',
+    readTime: '5 min read',
+    updated: 'Dec 2026',
+    title: 'How to Prepare a Compliant, Professional GST Invoice',
+    summary: 'A practical checklist of every essential field on an Indian tax invoice — from FY numbering to Place of Supply, UPI QR codes, and payment terms.',
+    relatedTools: [
+      { label: 'GST Invoice Generator', href: '#/tools/gst-invoice-generator' },
+      { label: 'Invoice Template Gallery', href: '#/templates' },
+    ],
+    sections: [
+      {
+        id: 'mandatory-fields',
+        heading: 'Essential Fields Every Tax Invoice Needs',
+        paragraphs: [
+          'A clear tax invoice should list your business legal name, address, GSTIN (if registered), unique consecutive invoice number for the financial year, issue date, customer details, Place of Supply, line-item description, HSN/SAC code, quantity, taxable value, tax rate, CGST/SGST/IGST split, total in words, and authorized signature.',
+        ],
+        bullets: [
+          'Consecutive series unique to the FY (e.g. INV/26-27/001)',
+          'Taxable value shown separately from GST amount',
+          'Reverse Charge (RCM) indicator when applicable',
+          'Bank details or scannable UPI QR code to speed up collection',
+        ],
+      },
+      {
+        id: 'inclusive-vs-exclusive',
+        heading: 'Tax-Inclusive vs Tax-Exclusive Pricing',
+        paragraphs: [
+          'Retail counters often quote MRP/tax-inclusive prices (e.g. ₹1,180 including 18% GST). The base taxable value is ₹1,180 ÷ 1.18 = ₹1,000, and GST is ₹180. B2B agencies typically quote tax-exclusive rates (₹1,000 + 18% GST = ₹1,180).',
+        ],
+      },
+      {
+        id: 'corrections',
+        heading: 'Never Silently Delete Issued Invoices',
+        paragraphs: [
+          'Once a GST invoice is shared with a customer, use a linked Credit Note (for reductions/returns) or Debit Note (for additional charges) to preserve a clean audit trail.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'business-expense-tracking-guide',
+    category: 'Expenses & P&L',
+    readTime: '5 min read',
+    updated: 'Dec 2026',
+    title: 'Simple Business Expense Tracking That Actually Sticks',
+    summary: 'Separate operating expenses from supplier purchase bills, categorize recurring software costs, and understand true net profit.',
+    relatedTools: [
+      { label: 'Profit Margin Calculator', href: '#/tools/profit-margin-calculator' },
+      { label: 'Open BillCraft Workspace', href: '#/auth?next=/expenses' },
+    ],
+    sections: [
+      {
+        id: 'why-separate',
+        heading: 'Operating Expenses vs Supplier Purchase Bills',
+        paragraphs: [
+          'Operating expenses (rent, software subscriptions, internet, bank fees, marketing) reduce your net profit directly. Supplier purchase bills with valid vendor GSTINs also help track potential Input Tax Credit (ITC) when preparing GSTR-3B summaries with your CA.',
+        ],
+      },
+      {
+        id: 'consistent-categories',
+        heading: 'Use 6–9 Consistent Categories',
+        paragraphs: [
+          'Over-categorizing slows bookkeeping down. Stick to broad, practical buckets like Software & SaaS, Hardware & Gear, Marketing & Ads, Contractors, Travel & Meals, Office & Internet, and Bank & Payment Fees.',
+        ],
+      },
+      {
+        id: 'cash-vs-accrual',
+        heading: 'Cash Profit vs Accrual Profit',
+        paragraphs: [
+          'Accrual profit counts invoices when they are issued. Cash profit counts only money that has actually arrived in your bank account (after TDS deductions). Reviewing both helps avoid running short on cash even during a "profitable" month.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'getting-paid-faster-upi-reminders',
+    category: 'Payments',
+    readTime: '4 min read',
+    updated: 'Dec 2026',
+    title: 'Getting Paid Faster: UPI QR, Payment Terms & Polite Follow-Ups',
+    summary: 'Reduce overdue invoices using clear net terms, embedded UPI QR codes, TDS tracking, and structured WhatsApp/Email reminders.',
+    relatedTools: [
+      { label: 'UPI QR Generator', href: '#/tools/upi-qr-generator' },
+      { label: 'GST Invoice Generator', href: '#/tools/gst-invoice-generator' },
+    ],
+    sections: [
+      {
+        id: 'remove-friction',
+        heading: 'Remove Payment Friction on Day One',
+        paragraphs: [
+          'When clients have to type a 16-digit account number and IFSC code manually, payments get delayed. Including a pre-filled UPI QR code with the exact amount and invoice reference lets Indian customers pay in under 15 seconds.',
+        ],
+      },
+      {
+        id: 'tds-tracking',
+        heading: 'Record TDS Separately from Cash Received',
+        paragraphs: [
+          'If a B2B client deducts 2% or 10% TDS on a ₹1,00,000 service fee, record the cash received and the TDS receivable separately so the invoice closes cleanly while your Form 26AS claim stays accurate.',
+        ],
+      },
+      {
+        id: 'follow-up-cadence',
+        heading: 'A Respectful Reminder Cadence',
+        paragraphs: [
+          'Send a friendly heads-up 2 days before the due date, a polite reminder on the due date with the payment link, and a concise escalation after 7 days overdue.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'freelancer-finances-india',
+    category: 'Freelancers',
+    readTime: '6 min read',
+    updated: 'Dec 2026',
+    title: 'Freelancer Financial Basics in India: Pricing, Retainers & Records',
+    summary: 'How independent developers, designers, writers, and consultants organize client quotes, time tracking, export invoices, and tax reserves.',
+    relatedTools: [
+      { label: 'Quotation Generator', href: '#/tools/quotation-generator' },
+      { label: 'Profit Margin Calculator', href: '#/tools/profit-margin-calculator' },
+    ],
+    sections: [
+      {
+        id: 'quotes-first',
+        heading: 'Start Every Project with a Clear Quote',
+        paragraphs: [
+          'Written quotations protect both you and your client by documenting deliverables, revision limits, payment milestones (e.g. 50% advance), validity date, and whether GST applies.',
+        ],
+      },
+      {
+        id: 'domestic-vs-export',
+        heading: 'Domestic INR vs Foreign Export Invoices',
+        paragraphs: [
+          'Domestic projects are billed in INR with applicable GST (once registered). Export of services billed in USD/EUR/GBP generally uses zero-rated treatment when conditions such as LUT are met — confirm specifics with your CA.',
+        ],
+      },
+      {
+        id: 'track-time',
+        heading: 'Track Billable Hours Even on Fixed Projects',
+        paragraphs: [
+          'Logging actual hours reveals your true effective hourly rate so you can price your next retainer or fixed-scope quote with confidence.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'profit-margin-vs-markup-explained',
+    category: 'Profit & Pricing',
+    readTime: '4 min read',
+    updated: 'Dec 2026',
+    title: 'Profit Margin vs Markup: Calculations Every Business Owner Must Know',
+    summary: 'Stop underpricing products and services. Learn the exact difference between gross margin, markup percentage, and GST impact.',
+    relatedTools: [
+      { label: 'Profit Margin Calculator', href: '#/tools/profit-margin-calculator' },
+      { label: 'GST Calculator', href: '#/tools/gst-calculator' },
+    ],
+    sections: [
+      {
+        id: 'core-formulas',
+        heading: 'The Two Formulas Side by Side',
+        paragraphs: [
+          'Profit Margin = (Selling Price − Cost) ÷ Selling Price × 100. Markup = (Selling Price − Cost) ÷ Cost × 100.',
+        ],
+        callout: 'Example: You buy an item for ₹800 and sell it for ₹1,000 (before GST). Your profit is ₹200. Your Markup is 25% (₹200 ÷ ₹800), while your Profit Margin is 20% (₹200 ÷ ₹1,000).',
+      },
+      {
+        id: 'gst-is-not-profit',
+        heading: 'Never Count GST Collected as Profit',
+        paragraphs: [
+          'GST collected on sales is held on behalf of the government, not revenue. Always calculate profit margin on taxable (ex-GST) selling price minus your ex-GST landed cost.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'inventory-management-fundamentals',
+    category: 'Inventory',
+    readTime: '5 min read',
+    updated: 'Dec 2026',
+    title: 'Inventory Management Fundamentals for Retail Shops & Traders',
+    summary: 'Prevent stockouts and dead stock with SKUs, reorder thresholds, movement logs, and accurate stock valuation.',
+    relatedTools: [
+      { label: 'Credit Note Generator', href: '#/tools/credit-note-generator' },
+      { label: 'Debit Note Generator', href: '#/tools/debit-note-generator' },
+    ],
+    sections: [
+      {
+        id: 'sku-discipline',
+        heading: 'Separate Physical Products from Services',
+        paragraphs: [
+          'Assign short, consistent SKUs to physical goods so sales deduct stock automatically while service lines (like installation or delivery fees) never create false negative inventory.',
+        ],
+      },
+      {
+        id: 'reorder-points',
+        heading: 'Set Practical Low-Stock Alerts',
+        paragraphs: [
+          'Set your minimum stock level slightly above average sales during supplier delivery lead time. Reorder proactively before best-sellers run dry.',
+        ],
+      },
+      {
+        id: 'valuation',
+        heading: 'Track Inventory Valuation at Purchase Cost',
+        paragraphs: [
+          'Valuing stock on hand at purchase cost rather than selling price prevents overstating business assets and gives a realistic picture of cash tied up in shelves.',
+        ],
+      },
+    ],
+  },
+];
+
+function getArticleBySlug(slug) {
+  return BUSINESS_SCHOOL_ARTICLES.find((a) => a.slug === slug) || null;
+}
+
+Object.defineProperty(__exp, "getArticleBySlug", { get: () => getArticleBySlug, enumerable: true });
+Object.defineProperty(__exp, "BUSINESS_SCHOOL_ARTICLES", { get: () => BUSINESS_SCHOOL_ARTICLES, enumerable: true });
 
   };
   __mods["src/views/assistant.js"] = function(__exp, __req) {
@@ -4353,7 +4831,10 @@ function initBuilderDraft(state, queryParams) {
   const id = queryParams.get('id') || '';
   const type = queryParams.get('type') || 'invoice';
   const clientId = queryParams.get('clientId') || '';
-  const key = `${id}|${type}|${clientId}`;
+  const tplParam = queryParams.get('template') || '';
+  const accentParam = queryParams.get('accent') || '';
+  const fmtParam = queryParams.get('format') || '';
+  const key = `${id}|${type}|${clientId}|${tplParam}|${accentParam}|${fmtParam}`;
 
   if (draft && draftKey === key) return;
   draftKey = key;
@@ -4369,6 +4850,9 @@ function initBuilderDraft(state, queryParams) {
     }
   }
   draft = makeNewDraft(state, type, clientId);
+  if (tplParam) draft.template = tplParam;
+  if (/^#[0-9a-fA-F]{6}$/.test(accentParam)) draft.accentColor = accentParam;
+  if (['a4', 'a5', 'thermal'].includes(fmtParam)) draft.printFormat = fmtParam;
   draftIsNew = true;
 }
 
@@ -8538,7 +9022,7 @@ function renderHelpView() {
               <tr><td><strong>Firebase Auth (Google + Email/Password)</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isFirebaseConfigured() ? 'Configured' : 'Needs Keys'}</span></td><td>Public client config in <code>src/config/pricing.js</code>.</td></tr>
               <tr><td><strong>EmailJS Welcome Emails</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isEmailJsConfigured() ? 'Configured' : 'Needs Keys'}</span></td><td>Triggers on new Google / Email signups.</td></tr>
               <tr><td><strong>Direct GST Portal Filing (GSP API)</strong></td><td><span class="bc-badge bc-badge-neutral">Prep Only</span></td><td>Requires licensed GST Suvidha Provider backend.</td></tr>
-              <tr><td><strong>Cloud Multi-Device Sync (Firestore/DB)</strong></td><td><span class="bc-badge bc-badge-neutral">Local Only</span></td><td>Use Export/Import JSON v2.0 backups to move between devices.</td></tr>
+              <tr><td><strong>Cloud Multi-Device Sync (Firestore/DB)</strong></td><td><span class="bc-badge bc-badge-partial">Optional Opt-In</span></td><td>Available in Settings for Google / Cloud Email accounts when Firestore rules are enabled. Default is localStorage + JSON v2.0 backups.</td></tr>
               <tr><td><strong>External LLM AI API</strong></td><td><span class="bc-badge bc-badge-neutral">Deterministic Local</span></td><td>Assistant computes exact math locally — never sends data out.</td></tr>
               <tr><td><strong>Background Cron Reminders</strong></td><td><span class="bc-badge bc-badge-neutral">In-App Only</span></td><td>Use Automation Center when open; no server cron on GitHub Pages.</td></tr>
             </tbody>
@@ -8553,277 +9037,704 @@ Object.defineProperty(__exp, "renderHelpView", { get: () => renderHelpView, enum
 
   };
   __mods["src/views/landing.js"] = function(__exp, __req) {
-const { APP_CONFIG } = __req("src/config/pricing.js");
-const { getCurrentUser } = __req("src/lib/auth.js");
+const { bindPublicChrome, getStartFreeHref, renderPublicShell } = __req("src/components/public_chrome.js");
+const { BUSINESS_SCHOOL_ARTICLES } = __req("src/data/articles.js");
+const { buildExampleDoc, EXAMPLE_ACTIVITY, EXAMPLE_BUSINESS, EXAMPLE_CASHFLOW_SERIES, EXAMPLE_CLIENT, EXAMPLE_INVENTORY, TEMPLATE_GALLERY_ITEMS } = __req("src/data/sample_preview.js");
+const { getLang, t } = __req("src/i18n/messages.js");
+const { renderCashflowChart, renderStatusDonut } = __req("src/lib/charts.js");
 const { esc, formatMoney } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
-const { renderPricingCardsHtml } = __req("src/views/pricing_modal.js");
-function renderLandingView(state) {
-  const user = getCurrentUser();
-  const heroCurrency = state.ui.pricingCurrency === 'USD' ? 'USD' : 'INR';
-  const sampleItems =
-    heroCurrency === 'INR'
-      ? [
-          { name: 'Website Redesign & Launch (SAC 998391)', qty: 1, rate: 35000 },
-          { name: 'SEO & Analytics Setup (SAC 998361)', qty: 1, rate: 15000 },
-        ]
-      : [
-          { name: 'Product Design Sprint', qty: 1, rate: 1850 },
-          { name: 'Responsive Landing Build', qty: 1, rate: 950 },
-        ];
-  const subtotal = sampleItems.reduce((s, i) => s + i.qty * i.rate, 0);
-  const tax = heroCurrency === 'INR' ? subtotal * 0.18 : 0;
-  const total = subtotal + tax;
+const { renderDocumentHtml } = __req("src/lib/templates.js");
+let heroTab = 'overview';
+let showcaseIdx = 0;
 
-  const makeInvoiceHref = user ? (state.onboardingComplete ? '#/builder?type=invoice' : '#/setup') : '#/auth?next=/setup';
+const SHOWCASE_STEPS = [
+  {
+    id: 'invoice',
+    label: 'Create Invoice',
+    icon: 'fileText',
+    step: 'Step 01 · Invoicing',
+    title: 'Generate crisp GST tax invoices in under a minute.',
+    desc: 'Choose from 6 templates and 3 print sizes (A4, A5 Compact, 80mm Thermal POS). BillCraft calculates CGST + SGST vs IGST, mixed GST slabs, discounts, shipping, round-off, and totals in words automatically.',
+    bullets: [
+      'Separate Indian FY numbering series (INV/26-27/001)',
+      'Tax-inclusive or exclusive pricing per document',
+      'Optional Reverse Charge (RCM) notice & UPI QR embed',
+    ],
+    ctaLabel: 'Try Free Invoice Generator',
+    ctaHref: '#/tools/gst-invoice-generator',
+  },
+  {
+    id: 'quote',
+    label: 'Generate Quotation',
+    icon: 'filePlus',
+    step: 'Step 02 · Proposals',
+    title: 'Send clear quotations and convert them in one click.',
+    desc: 'Win projects faster with itemized quotes, validity dates, HSN/SAC codes, and payment terms. When approved, convert any Quote, Proforma, or Delivery Challan straight into a Tax Invoice inside the app.',
+    bullets: [
+      'Dedicated QT/ and PI/ FY numbering series',
+      'Track draft, sent, accepted, and declined statuses',
+      'Zero re-typing when converting to a Tax Invoice',
+    ],
+    ctaLabel: 'Try Free Quotation Generator',
+    ctaHref: '#/tools/quotation-generator',
+  },
+  {
+    id: 'payments',
+    label: 'Track Payments',
+    icon: 'creditCard',
+    step: 'Step 03 · Collections',
+    title: 'Track partial payments, TDS deductions and bank matches.',
+    desc: 'Record cash/UPI/NEFT receipts against invoices, separate TDS Receivable (1%, 2%, 5%, 10%) from cash received, share stateless ?pay= links on WhatsApp, and match bank statement CSV deposits.',
+    bullets: [
+      'Multi-payment ledger with printable receipts',
+      'Stateless ?pay= View & Pay links with scannable UPI QR',
+      'Bank CSV auto-matching (HDFC, ICICI, SBI, Axis, Kotak)',
+    ],
+    ctaLabel: 'Explore UPI QR Generator',
+    ctaHref: '#/tools/upi-qr-generator',
+  },
+  {
+    id: 'inventory',
+    label: 'Manage Inventory',
+    icon: 'box',
+    step: 'Step 04 · Stock',
+    title: 'Keep physical products and services neatly organized.',
+    desc: 'Add SKUs, purchase prices, tax slabs, and reorder thresholds. BillCraft automatically deducts stock when you create new invoices, flags low-stock items, and keeps a movement history.',
+    bullets: [
+      'Separate physical products from non-stock services',
+      'Low-stock reorder alerts right inside the sidebar',
+      'Bulk CSV import & export with validation',
+    ],
+    ctaLabel: 'See All Platform Features',
+    ctaHref: '#/product',
+  },
+  {
+    id: 'reports',
+    label: 'View Reports',
+    icon: 'barChart',
+    step: 'Step 05 · Insights',
+    title: 'Understand revenue, profit and GST readiness at a glance.',
+    desc: 'Review cash vs accrual Profit & Loss, Invoice Aging (0–30 / 31–60 / 60+), Customer Balances, Cashflow Estimates, GSTR-1 JSON exports, and GSTR-3B preparation summaries with purchase ITC.',
+    bullets: [
+      'Monthly, quarterly and Indian FY filters',
+      'GSTR-1 JSON (b2b, b2cs, cdnr, hsn) & CSV registers',
+      'Deterministic local AI assistant over your live data',
+    ],
+    ctaLabel: 'Preview Business Snapshot',
+    ctaHref: '#/snapshot',
+  },
+];
 
-  const faqs = [
-    {
-      q: 'Is BillCraft really free right now?',
-      a: 'Yes! Every feature is currently 100% free — unlimited invoices, quotes, credit/debit notes, delivery challans, inventory tracking, GSTR-1 JSON export, UPI QR codes, Time Tracker, Bank CSV matching, and zero watermarks.',
-    },
-    {
-      q: 'How does GST (CGST + SGST vs IGST), RCM & TDS work?',
-      a: 'Enter your company GSTIN once (validated with the official Mod-36 checksum). BillCraft automatically applies CGST + SGST or IGST from state codes, supports HSN/SAC, mixed GST slabs, tax-inclusive pricing, Reverse Charge (RCM), and TDS deduction presets (1%, 2%, 5%, 10%).',
-    },
-    {
-      q: 'Where is my business data stored — can I sync across devices?',
-      a: 'By default, data stays private in your browser localStorage with versioned JSON v2.0 backups (Merge or Overwrite). Signed-in Google / Cloud Email users can also turn on optional Firebase Cloud Firestore sync in Settings to sync across phone and laptop.',
-    },
-    {
-      q: 'Can I accept UPI payments & send payment links?',
-      a: 'Yes. Add your UPI ID to embed a real scannable GPay/PhonePe/Paytm QR directly on PDFs, or share a stateless "?pay=" View & Pay link via WhatsApp/Email with a 1-tap UPI app button.',
-    },
-    {
-      q: 'Does BillCraft support GSTR-1 JSON, thermal receipts & inventory?',
-      a: 'Yes! Export official GSTR-1 JSON (b2b, b2cs, cdnr, hsn) and GSTR-3B prep summaries with purchase ITC, print in A4 Standard, A5 Compact, or 80mm Thermal POS, and auto-deduct product stock with low-stock alerts.',
-    },
-    {
-      q: 'Does BillCraft directly file GST returns or run background cron emails?',
-      a: 'No — BillCraft is a preparation and invoicing platform. You export GSTR-1 JSON/CSV for the GST Offline Tool or your CA, and use 1-click WhatsApp/Email reminders inside the app. Direct IRP/E-Invoice filing requires a licensed GSP backend.',
-    },
-  ];
-
+function renderHeroPreviewContent() {
+  if (heroTab === 'invoices') {
+    return `
+      <div class="bc-frame-head">
+        <div><strong>Invoices &amp; Documents</strong><span>Illustrative example list</span></div>
+        <span class="bc-badge bc-badge-paid">4 Active</span>
+      </div>
+      <div class="bc-frame-activity">
+        ${EXAMPLE_ACTIVITY.map(
+          (a) => `
+          <div class="bc-frame-act-row">
+            <div><strong>${esc(a.number)}</strong><br/><span>${esc(a.client)} · ${esc(a.date)}</span></div>
+            <div style="text-align:right;">
+              <strong>${esc(formatMoney(a.amount, 'INR', { compact: true }))}</strong><br/>
+              <span class="bc-badge bc-badge-${a.status === 'paid' ? 'paid' : a.status === 'overdue' ? 'overdue' : 'neutral'}" style="font-size:10px;padding:2px 6px;">${esc(a.status.toUpperCase())}</span>
+            </div>
+          </div>`,
+        ).join('')}
+      </div>
+      <div class="bc-frame-kpis" style="grid-template-columns:repeat(2,minmax(0,1fr));">
+        <div class="bc-frame-kpi"><span>Outstanding</span><strong>₹1,18,590</strong><small class="is-warn">2 unpaid invoices</small></div>
+        <div class="bc-frame-kpi"><span>FY Series</span><strong>INV/26-27/</strong><small class="is-up">Auto-numbered</small></div>
+      </div>
+    `;
+  }
+  if (heroTab === 'inventory') {
+    return `
+      <div class="bc-frame-head">
+        <div><strong>Products &amp; Stock</strong><span>Illustrative inventory view</span></div>
+        <span class="bc-badge bc-badge-partial">1 Low Stock</span>
+      </div>
+      <div class="bc-frame-activity">
+        ${EXAMPLE_INVENTORY.map(
+          (it) => `
+          <div class="bc-frame-act-row">
+            <div><strong>${esc(it.name)}</strong><br/><span>${esc(it.sku)} · ${esc(formatMoney(it.rate, 'INR', { compact: true }))}</span></div>
+            <div style="text-align:right;">
+              <strong>${it.stock === null ? '—' : `${it.stock} units`}</strong><br/>
+              <span class="bc-badge ${it.status === 'Low Stock' ? 'bc-badge-overdue' : it.status === 'Service' ? 'bc-badge-neutral' : 'bc-badge-paid'}" style="font-size:10px;padding:2px 6px;">${esc(it.status)}</span>
+            </div>
+          </div>`,
+        ).join('')}
+      </div>
+    `;
+  }
+  if (heroTab === 'reports') {
+    return `
+      <div class="bc-frame-head">
+        <div><strong>Reports &amp; Status</strong><span>Illustrative summary</span></div>
+        <span class="bc-badge bc-badge-neutral">FY 2026-27</span>
+      </div>
+      <div class="bc-frame-chart-card">
+        <div class="bc-frame-chart-head"><span>Invoice Status Mix</span><span>Example</span></div>
+        ${renderStatusDonut([
+          { label: 'Paid', count: 14, color: '#059669' },
+          { label: 'Sent', count: 5, color: '#2563eb' },
+          { label: 'Overdue', count: 2, color: '#dc2626' },
+          { label: 'Draft', count: 3, color: '#94a3b8' },
+        ])}
+      </div>
+    `;
+  }
   return `
-    <div class="bc-landing">
-      <header class="bc-lp-nav">
-        <div class="bc-container bc-lp-nav-inner">
-          <a href="#/" class="bc-brand">
-            <span class="bc-brand-icon">${icon('logo', 20)}</span>
-            <span>${esc(APP_CONFIG.brandName)}</span>
-          </a>
-          <nav class="bc-lp-links">
-            <a href="#features" data-scroll-to="features">Features</a>
-            <a href="#how" data-scroll-to="how">How It Works</a>
-            <a href="#faq" data-scroll-to="faq">FAQ</a>
-          </nav>
-          <div class="bc-lp-actions">
-            ${
-              user
-                ? `<a href="#/dashboard" class="bc-btn bc-btn-ghost">Dashboard</a>`
-                : `<a href="#/auth?next=/dashboard" class="bc-btn bc-btn-ghost">Sign In</a>`
-            }
-            <a href="${makeInvoiceHref}" class="bc-btn bc-btn-primary">Make Invoice Free ${icon('arrowRight', 15)}</a>
-          </div>
-        </div>
-      </header>
-
-      <section class="bc-hero">
-        <div class="bc-container bc-hero-grid">
-          <div class="bc-hero-copy">
-            <div class="bc-hero-pill">${icon('sparkle', 14)} ${APP_CONFIG.freeForNow ? '100% Free · GST, Inventory, UPI QR & Cloud Sync Ready' : 'Built for Indian & Global Freelancers'}</div>
-            <h1 class="bc-hero-title">Complete GST billing &amp; business hub.<br><span class="bc-accent-text">Free. Private. Ready in 60s.</span></h1>
-            <p class="bc-hero-lead">
-              Create Tax Invoices, Proformas, Quotes, Credit/Debit Notes &amp; Delivery Challans in A4, A5, or 80mm Thermal POS — with auto CGST/SGST/IGST, live stock deduction, GSTR-1 JSON, UPI QR payment links, Time Tracker, and Bank CSV matching.
-            </p>
-            <div class="bc-hero-ctas">
-              <a href="${makeInvoiceHref}" class="bc-btn bc-btn-primary bc-btn-lg">Make Invoice Free ${icon('arrowRight', 16)}</a>
-              <a href="${user ? '#/dashboard' : '#/auth?next=/dashboard'}" class="bc-btn bc-btn-secondary bc-btn-lg">${user ? 'Open Dashboard' : 'Sign In / Create Profile'}</a>
+    <div class="bc-frame-head">
+      <div><strong>Business Overview</strong><span>Northstar Digital Studio (Example)</span></div>
+      <span class="bc-btn bc-btn-primary bc-btn-sm" style="pointer-events:none;font-size:11px;padding:5px 10px;">${icon('plus', 12)} New Invoice</span>
+    </div>
+    <div class="bc-frame-kpis">
+      <div class="bc-frame-kpi"><span>Collected (6 mo)</span><strong>₹9.43L</strong><small class="is-up">Illustrative</small></div>
+      <div class="bc-frame-kpi"><span>Pending Dues</span><strong>₹90,270</strong><small class="is-warn">1 sent</small></div>
+      <div class="bc-frame-kpi"><span>Overdue</span><strong>₹28,320</strong><small class="is-red">Follow up</small></div>
+    </div>
+    <div class="bc-frame-chart-card">
+      <div class="bc-frame-chart-head"><span>Revenue vs Expenses (INR)</span><span style="color:var(--bc-text-soft);font-weight:500;">Example 6-month view</span></div>
+      ${renderCashflowChart(EXAMPLE_CASHFLOW_SERIES, 'INR')}
+    </div>
+    <div class="bc-frame-activity">
+      ${EXAMPLE_ACTIVITY.slice(0, 2)
+        .map(
+          (a) => `
+          <div class="bc-frame-act-row">
+            <div><strong>${esc(a.number)}</strong> · <span>${esc(a.client)}</span></div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong>${esc(formatMoney(a.amount, 'INR', { compact: true }))}</strong>
+              <span class="bc-badge bc-badge-${a.status === 'paid' ? 'paid' : 'neutral'}" style="font-size:10px;padding:2px 6px;">${esc(a.status.toUpperCase())}</span>
             </div>
-            <div class="bc-hero-trust">
-              <span>${icon('shield', 15)} Local-first + optional Cloud Sync</span>
-              <span>${icon('tax', 15)} GSTR-1 JSON &amp; Mod-36 GSTIN</span>
-              <span>${icon('qr', 15)} UPI QR &amp; ?pay= links</span>
-            </div>
-          </div>
-
-          <div class="bc-hero-visual">
-            <div class="bc-preview-switch">
-              <button type="button" class="bc-mini-pill ${heroCurrency === 'INR' ? 'active' : ''}" data-action="set-pricing-currency" data-value="INR">₹ INR GST Invoice</button>
-              <button type="button" class="bc-mini-pill ${heroCurrency === 'USD' ? 'active' : ''}" data-action="set-pricing-currency" data-value="USD">$ USD Export</button>
-            </div>
-            <div class="bc-mock-invoice">
-              <div class="bc-mock-top"></div>
-              <div class="bc-mock-head">
-                <div>
-                  <div class="bc-mock-brand">CraftPixel Studio</div>
-                  <div class="bc-text-xs bc-text-muted">${heroCurrency === 'INR' ? 'GSTIN: Your GSTIN · Your City' : 'Export of Services · Zero Rated'}</div>
-                </div>
-                <div class="bc-text-right">
-                  <div class="bc-mock-kicker">${heroCurrency === 'INR' ? 'TAX INVOICE' : 'INVOICE'}</div>
-                  <div class="bc-mock-num">INV/26-27/042</div>
-                </div>
-              </div>
-              <div class="bc-mock-meta">
-                <div>
-                  <span class="bc-mock-lbl">BILL TO</span>
-                  <strong>${heroCurrency === 'INR' ? 'Kiran Growth Digital Pvt Ltd' : 'Acme Studio Labs Inc.'}</strong>
-                </div>
-                <div class="bc-text-right">
-                  <span class="bc-mock-lbl">TAX SPLIT</span>
-                  <span class="bc-badge bc-badge-paid">${heroCurrency === 'INR' ? 'CGST + SGST 18%' : '0% Export'}</span>
-                </div>
-              </div>
-              <div class="bc-mock-items">
-                ${sampleItems
-                  .map(
-                    (it) => `<div class="bc-mock-item">
-                      <span>${esc(it.name)}</span>
-                      <strong>${esc(formatMoney(it.rate, heroCurrency))}</strong>
-                    </div>`,
-                  )
-                  .join('')}
-              </div>
-              <div class="bc-mock-totals">
-                <div><span>Subtotal</span><span>${esc(formatMoney(subtotal, heroCurrency))}</span></div>
-                ${
-                  heroCurrency === 'INR'
-                    ? `<div><span>CGST (9%)</span><span>${esc(formatMoney(tax / 2, heroCurrency))}</span></div>
-                       <div><span>SGST (9%)</span><span>${esc(formatMoney(tax / 2, heroCurrency))}</span></div>`
-                    : ''
-                }
-                <div class="bc-mock-grand"><span>Total Due</span><span>${esc(formatMoney(total, heroCurrency))}</span></div>
-              </div>
-              <div class="bc-mock-foot">
-                <span>${icon('qr', 14)} ${heroCurrency === 'INR' ? 'Live UPI QR + Signature' : 'Pay link QR + Signature'}</span>
-                <span class="bc-accent-text">${icon('checkCircle', 14)} A4 / A5 / 80mm</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section id="how" class="bc-lp-strip">
-        <div class="bc-container bc-strip-grid">
-          <div><strong>1. Create Profile</strong><span>Google or Email &amp; Password</span></div>
-          <div><strong>2. Quick GST Setup</strong><span>Company, GSTIN, Bank &amp; UPI QR</span></div>
-          <div><strong>3. Bill &amp; Track Stock</strong><span>A4/A5/Thermal PDF &amp; FY series</span></div>
-          <div><strong>4. Reconcile &amp; File</strong><span>?pay= links, Bank CSV &amp; GSTR-1</span></div>
-        </div>
-      </section>
-
-      <section id="features" class="bc-lp-section">
-        <div class="bc-container">
-          <div class="bc-section-head">
-            <span class="bc-eyebrow">Complete Small Business Platform</span>
-            <h2>Everything you need — zero clutter, zero hidden fees</h2>
-            <p>Built for Indian freelancers, retail shops, agencies, consultants, and distributors — with multi-currency INR, USD, EUR, GBP, AUD &amp; CAD support.</p>
-          </div>
-          <div class="bc-feature-grid">
-            <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('fileText', 20)}</div>
-              <h3>6 Document Types &amp; 3 Print Sizes</h3>
-              <p>Tax Invoice, Proforma, Quote, Credit Note, Debit Note &amp; Delivery Challan with FY numbering (<code>INV/26-27/001</code>), 6 templates, A4, A5 Compact &amp; 80mm Thermal POS.</p>
-            </div>
-            <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('tax', 20)}</div>
-              <h3>Smart GST, RCM, TDS &amp; GSTR-1 JSON</h3>
-              <p>Mod-36 GSTIN check, auto CGST/SGST vs IGST, mixed slabs, tax-inclusive pricing, Reverse Charge, TDS splits, GSTR-1 JSON (<code>b2b</code>, <code>b2cs</code>, <code>cdnr</code>, <code>hsn</code>) &amp; GSTR-3B prep.</p>
-            </div>
-            <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('box', 20)}</div>
-              <h3>Live Inventory &amp; Suppliers (ITC)</h3>
-              <p>Separate products vs services, auto-decrement stock on new invoices, low-stock alerts, movement history, bulk CSV import, and purchase bills feeding ITC.</p>
-            </div>
-            <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('qr', 20)}</div>
-              <h3>UPI QR, ?pay= Links &amp; Bank CSV Match</h3>
-              <p>Embed scannable GPay/PhonePe QR codes, share zero-server View &amp; Pay links on WhatsApp, and upload bank statement CSVs to auto-match deposits to open invoices.</p>
-            </div>
-            <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('clock', 20)}</div>
-              <h3>Project Time Tracker &amp; Retainers</h3>
-              <p>Persistent live Start/Stop timer and billable hours log — convert unbilled work straight into a GST invoice in 1 click, plus recurring retainer automation.</p>
-            </div>
-            <div class="bc-feature-card">
-              <div class="bc-feat-icon">${icon('database', 20)}</div>
-              <h3>Local AI, Multi-Business &amp; Cloud Sync</h3>
-              <p>Deterministic private AI Assistant, P&amp;L/Aging/Forecast reports, isolated multi-business switcher, JSON v2.0 backups, and optional Firebase Firestore cross-device sync.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      ${
-        APP_CONFIG.freeForNow
-          ? `<section class="bc-lp-section bc-lp-alt">
-              <div class="bc-container bc-section-head" style="margin-bottom:0;">
-                <span class="bc-eyebrow">Early Access</span>
-                <h2>All features are 100% free right now</h2>
-                <p style="margin-bottom:24px;">No credit card, no invoice limits, no watermark. Just create your free profile and start billing in INR or USD.</p>
-                <a href="${makeInvoiceHref}" class="bc-btn bc-btn-primary bc-btn-lg">Start Free Setup Now ${icon('arrowRight', 16)}</a>
-              </div>
-            </section>`
-          : `<section id="pricing" class="bc-lp-section bc-lp-alt">
-              <div class="bc-container">
-                <div class="bc-section-head">
-                  <span class="bc-eyebrow">Simple Pricing</span>
-                  <h2>Start free. Upgrade only when it pays for itself.</h2>
-                </div>
-                ${renderPricingCardsHtml()}
-              </div>
-            </section>`
-      }
-
-      <section id="faq" class="bc-lp-section">
-        <div class="bc-container bc-faq-wrap">
-          <div class="bc-section-head">
-            <span class="bc-eyebrow">Questions</span>
-            <h2>Frequently asked questions</h2>
-          </div>
-          <div class="bc-faq-list">
-            ${faqs
-              .map(
-                (f) => `<details class="bc-faq-item"><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`,
-              )
-              .join('')}
-          </div>
-        </div>
-      </section>
-
-      <footer class="bc-lp-footer">
-        <div class="bc-container bc-lp-footer-inner">
-          <div class="bc-brand">
-            <span class="bc-brand-icon">${icon('logo', 18)}</span>
-            <span>${esc(APP_CONFIG.brandName)}</span>
-          </div>
-          <div class="bc-text-sm bc-text-muted">© ${new Date().getFullYear()} ${esc(APP_CONFIG.brandName)} · INR & India GST Invoicing.</div>
-          <div class="bc-lp-foot-links">
-            <a href="${makeInvoiceHref}">Make Invoice</a>
-            <a href="#/auth?next=/dashboard">Sign In</a>
-            <a href="#/dashboard">Dashboard</a>
-          </div>
-        </div>
-      </footer>
+          </div>`,
+        )
+        .join('')}
     </div>
   `;
 }
 
+function renderShowcaseVisual(step) {
+  if (step.id === 'invoice') {
+    const doc = buildExampleDoc({ template: 'studio', accentColor: '#2563eb' });
+    return `<div style="max-height:390px;overflow:auto;border-radius:12px;">
+      <div style="width:740px;transform:scale(0.68);transform-origin:top left;margin-bottom:-220px;">
+        ${renderDocumentHtml(doc, EXAMPLE_CLIENT, EXAMPLE_BUSINESS, { previewMode: true })}
+      </div>
+    </div>`;
+  }
+  if (step.id === 'quote') {
+    const doc = buildExampleDoc({
+      type: 'quote',
+      number: 'QT/26-27/019',
+      status: 'sent',
+      template: 'executive',
+      accentColor: '#0b192c',
+      terms: 'Quotation valid for 30 days. Convert to Tax Invoice upon approval.',
+    });
+    return `<div style="max-height:390px;overflow:auto;border-radius:12px;">
+      <div style="width:740px;transform:scale(0.68);transform-origin:top left;margin-bottom:-220px;">
+        ${renderDocumentHtml(doc, EXAMPLE_CLIENT, EXAMPLE_BUSINESS, { previewMode: true })}
+      </div>
+    </div>`;
+  }
+  if (step.id === 'payments') {
+    return `
+      <div class="bc-result-box" style="background:var(--bc-surface);">
+        <div class="bc-mini-row"><strong>Payment Ledger (Illustrative Example)</strong><span class="bc-badge bc-badge-paid">TDS-Aware</span></div>
+        <div class="bc-result-line"><span>Invoice Total (INV/26-27/041)</span><strong>₹44,840.00</strong></div>
+        <div class="bc-result-line"><span>Net Cash Received (NEFT / UPI)</span><strong style="color:var(--bc-emerald-text);">₹41,040.00</strong></div>
+        <div class="bc-result-line"><span>TDS Receivable (10% · Form 26AS)</span><strong>₹3,800.00</strong></div>
+        <div class="bc-result-line"><span>Balance Remaining</span><strong style="color:var(--bc-emerald-text);">₹0.00 (Paid)</strong></div>
+        <div class="bc-callout is-emerald" style="margin:8px 0 0;font-size:13px;">
+          Bank statement CSV auto-matcher identifies NEFT/UPI deposits by reference number and exact amount.
+        </div>
+      </div>
+    `;
+  }
+  if (step.id === 'inventory') {
+    return `
+      <div class="bc-result-box" style="background:var(--bc-surface);">
+        <div class="bc-mini-row"><strong>Live Inventory &amp; Alerts (Example)</strong><span class="bc-badge bc-badge-partial">1 Reorder</span></div>
+        ${EXAMPLE_INVENTORY.map(
+          (it) => `
+          <div class="bc-result-line">
+            <div><strong style="display:block;">${esc(it.name)}</strong><span class="bc-text-xs">${esc(it.sku)} · ${esc(formatMoney(it.rate, 'INR', { compact: true }))}</span></div>
+            <div style="text-align:right;">
+              <strong style="display:block;">${it.stock === null ? 'Unlimited' : `${it.stock} left`}</strong>
+              <span class="bc-badge ${it.status === 'Low Stock' ? 'bc-badge-overdue' : it.status === 'Service' ? 'bc-badge-neutral' : 'bc-badge-paid'}" style="font-size:10.5px;">${esc(it.status)}</span>
+            </div>
+          </div>`,
+        ).join('')}
+      </div>
+    `;
+  }
+  return `
+    <div class="bc-result-box" style="background:var(--bc-surface);">
+      <div class="bc-mini-row"><strong>6-Month Cashflow (Illustrative Example)</strong><span class="bc-badge bc-badge-neutral">INR</span></div>
+      ${renderCashflowChart(EXAMPLE_CASHFLOW_SERIES, 'INR')}
+      <div class="bc-frame-kpis" style="margin-top:8px;">
+        <div class="bc-frame-kpi"><span>Net Cash Profit</span><strong>₹6.35L</strong><small class="is-up">Excl. unpaid</small></div>
+        <div class="bc-frame-kpi"><span>GSTR-1 Export</span><strong>JSON</strong><small class="is-up">b2b/b2cs/hsn</small></div>
+        <div class="bc-frame-kpi"><span>ITC Ready</span><strong>3B Prep</strong><small class="is-up">From purchases</small></div>
+      </div>
+    </div>
+  `;
+}
+
+function renderLandingView(state) {
+  const lang = getLang(state);
+  const startHref = getStartFreeHref(state);
+  const activeShowcase = SHOWCASE_STEPS[showcaseIdx] || SHOWCASE_STEPS[0];
+
+  const ecoCategories = [
+    {
+      title: 'Invoicing & Documents',
+      icon: 'fileText',
+      items: ['GST tax invoices', 'Proforma invoices', 'Quotations & estimates', 'Credit & debit notes', 'Delivery challans', 'PDF / A4 / A5 / 80mm print', 'Recurring documents'],
+    },
+    {
+      title: 'Financial Management',
+      icon: 'wallet',
+      items: ['Income & operating expenses', 'Profit & loss (cash vs accrual)', 'Cash-flow estimates', 'TDS receivable tracking', 'Multi-payment ledger', 'Outstanding & aging reports'],
+    },
+    {
+      title: 'Inventory',
+      icon: 'box',
+      items: ['Physical products vs services', 'SKU, unit & purchase pricing', 'Automatic stock deduction', 'Low-stock reorder alerts', 'Stock movement history', 'Bulk CSV import & export'],
+    },
+    {
+      title: 'Business Management',
+      icon: 'briefcase',
+      items: ['Customer CRM & statements', 'Suppliers & purchase bills', 'Multi-business workspaces', 'Live project time tracker', '1-click hours to invoice', 'In-app automation checks'],
+    },
+    {
+      title: 'GST & Reporting',
+      icon: 'tax',
+      items: ['Auto CGST/SGST vs IGST', 'Mod-36 GSTIN validation', 'HSN/SAC & mixed slabs', 'GSTR-1 JSON export', 'GSTR-3B prep with ITC', 'Sales & tax CSV registers'],
+    },
+    {
+      title: 'Payments & Privacy',
+      icon: 'shield',
+      items: ['Offline scannable UPI QR', 'Stateless ?pay= share links', 'Bank statement CSV matching', 'WhatsApp & email reminders', 'JSON v2.0 backup & restore', 'Optional Firebase Cloud Sync'],
+    },
+  ];
+
+  const featuredTools = [
+    { slug: 'gst-calculator', name: 'GST Calculator', desc: 'Compute inclusive or exclusive GST with CGST, SGST, and IGST splits.', icon: 'calculator', tag: 'Popular' },
+    { slug: 'gst-invoice-generator', name: 'GST Invoice Generator', desc: 'Build and print a clean GST invoice directly in your browser without signup.', icon: 'fileText', tag: 'No Login' },
+    { slug: 'gstin-validator', name: 'GSTIN Validator', desc: 'Check any 15-character GSTIN with official Mod-36 checksum, state and PAN.', icon: 'shield', tag: 'Verified Math' },
+    { slug: 'quotation-generator', name: 'Quotation Generator', desc: 'Create itemized client quotes and print professional PDFs in seconds.', icon: 'filePlus', tag: 'Fast' },
+    { slug: 'profit-margin-calculator', name: 'Profit Margin Calculator', desc: 'Compare margin, markup percentage, and true profit excluding GST.', icon: 'trendingUp', tag: 'Pricing' },
+    { slug: 'upi-qr-generator', name: 'UPI QR Generator', desc: 'Generate offline scannable UPI payment QR codes with optional fixed amounts.', icon: 'qr', tag: 'Offline' },
+  ];
+
+  const previewTemplates = TEMPLATE_GALLERY_ITEMS.slice(0, 3);
+  const previewArticles = BUSINESS_SCHOOL_ARTICLES.slice(0, 3);
+
+  const faqs = [
+    {
+      q: 'Is BillCraft really free right now?',
+      a: 'Yes. Every implemented feature is currently 100% free — unlimited invoices, quotes, credit/debit notes, delivery challans, inventory tracking, GSTR-1 JSON export, UPI QR codes, Time Tracker, Bank CSV matching, and zero invoice watermarks.',
+    },
+    {
+      q: 'Do I need to create an account to use the Free Tools?',
+      a: 'No. All 10 utilities in the Free Tools directory — including the GST Calculator, GSTIN Validator, GST Invoice Generator, Quotation Generator, and UPI QR Generator — work immediately without signing in.',
+    },
+    {
+      q: 'Where is my business data stored?',
+      a: 'By default, all workspace records stay strictly in your browser localStorage with versioned JSON v2.0 backups (Merge or Overwrite). Signed-in Google or Cloud Email users can also optionally enable Firebase Cloud Firestore sync in Settings.',
+    },
+    {
+      q: 'Does BillCraft directly file GST returns with the government portal?',
+      a: 'No. BillCraft prepares clean GSTR-1 JSON/CSV exports and GSTR-3B preparation summaries for you or your Chartered Accountant to review and upload using the GST Offline Tool or portal. Direct GSP filing requires a licensed backend.',
+    },
+    {
+      q: 'Can I print receipts for retail counters and standard A4 invoices?',
+      a: 'Yes. Documents can be formatted in A4 Standard, A5 Compact, and 80mm Thermal POS layouts directly from the builder.',
+    },
+    {
+      q: 'Are there any invoice watermarks?',
+      a: 'No. Every invoice, quotation, credit note, debit note, and delivery challan prints cleanly with your own business branding and zero BillCraft watermarks.',
+    },
+  ];
+
+  const body = `
+    <!-- Hero Section -->
+    <section class="bc-hero-v2">
+      <div class="bc-container bc-hero-v2-grid">
+        <div class="bc-hero-v2-copy">
+          <h1 class="bc-hero-v2-title">${esc(t('hero.title', lang))}</h1>
+          <p class="bc-hero-v2-lead">${esc(t('hero.subtitle', lang))}</p>
+          <div class="bc-hero-v2-ctas">
+            <a href="${startHref}" class="bc-btn bc-btn-primary bc-btn-xl">${esc(t('hero.ctaPrimary', lang))} ${icon('arrowRight', 16)}</a>
+            <a href="#features" data-scroll-to="features" class="bc-btn bc-btn-secondary bc-btn-xl">${esc(t('hero.ctaSecondary', lang))}</a>
+          </div>
+          <div class="bc-hero-trust-row">
+            <span>${icon('checkCircle', 15)} ${esc(t('hero.trust1', lang))}</span>
+            <span>${icon('checkCircle', 15)} ${esc(t('hero.trust2', lang))}</span>
+            <span>${icon('shield', 15)} ${esc(t('hero.trust3', lang))}</span>
+          </div>
+        </div>
+
+        <div class="bc-app-frame-wrap">
+          <div class="bc-app-frame" role="region" aria-label="Interactive BillCraft Application Preview">
+            <div class="bc-app-frame-bar">
+              <span class="bc-frame-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="bc-frame-url">billcraft / #/${esc(heroTab === 'overview' ? 'dashboard' : heroTab)}</span>
+              <span class="bc-frame-tag">Example preview</span>
+            </div>
+            <div class="bc-frame-shell">
+              <div class="bc-frame-rail">
+                <div class="bc-frame-rail-brand">${icon('logo', 18)} <span>BillCraft</span></div>
+                <button type="button" class="bc-frame-nav-btn ${heroTab === 'overview' ? 'is-active' : ''}" data-hero-tab="overview">${icon('dashboard', 13)} Dashboard</button>
+                <button type="button" class="bc-frame-nav-btn ${heroTab === 'invoices' ? 'is-active' : ''}" data-hero-tab="invoices">${icon('fileText', 13)} Invoices</button>
+                <button type="button" class="bc-frame-nav-btn ${heroTab === 'inventory' ? 'is-active' : ''}" data-hero-tab="inventory">${icon('box', 13)} Inventory</button>
+                <button type="button" class="bc-frame-nav-btn ${heroTab === 'reports' ? 'is-active' : ''}" data-hero-tab="reports">${icon('barChart', 13)} Reports</button>
+              </div>
+              <div class="bc-frame-body" id="hero-preview-body">
+                ${renderHeroPreviewContent()}
+              </div>
+            </div>
+          </div>
+          <div class="bc-frame-caption">Interactive preview using clearly labeled illustrative example data.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Product Showcase -->
+    <section id="showcase" class="bc-sec bc-sec-alt">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal">
+          <span class="bc-sec-kicker">Interactive Walkthrough</span>
+          <h2>See how BillCraft handles your daily business workflow</h2>
+          <p>Explore all five core workflows below — no account required. Every preview renders using BillCraft’s actual document and chart engine.</p>
+        </div>
+
+        <div class="bc-showcase-tabs" role="tablist" aria-label="Product workflow demonstrations">
+          ${SHOWCASE_STEPS.map(
+            (st, idx) => `
+            <button type="button" role="tab" aria-selected="${idx === showcaseIdx}" class="bc-showcase-tab ${idx === showcaseIdx ? 'is-active' : ''}" data-showcase-idx="${idx}">
+              ${icon(st.icon, 15)}
+              <span>${idx + 1}. ${esc(st.label)}</span>
+            </button>`,
+          ).join('')}
+        </div>
+
+        <div class="bc-showcase-stage" id="showcase-stage" role="tabpanel">
+          <div class="bc-showcase-info">
+            <div class="bc-showcase-step">${esc(activeShowcase.step)}</div>
+            <h3>${esc(activeShowcase.title)}</h3>
+            <p>${esc(activeShowcase.desc)}</p>
+            <ul class="bc-check-list">
+              ${activeShowcase.bullets.map((b) => `<li>${icon('checkCircle', 16)} <span>${esc(b)}</span></li>`).join('')}
+            </ul>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;">
+              <a href="${activeShowcase.ctaHref}" class="bc-btn bc-btn-primary">${esc(activeShowcase.ctaLabel)} ${icon('arrowRight', 15)}</a>
+              <a href="${startHref}" class="bc-btn bc-btn-secondary">Open Full App</a>
+            </div>
+          </div>
+          <div class="bc-showcase-preview">
+            ${renderShowcaseVisual(activeShowcase)}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Four Major Benefits -->
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal">
+          <span class="bc-sec-kicker">Built on Simplicity, Freedom &amp; Trust</span>
+          <h2>Focused on what actually helps small businesses run smoothly</h2>
+          <p>BillCraft replaces scattered spreadsheets, messy Word templates, and clunky billing tools with one calm, fast workspace.</p>
+        </div>
+
+        <div class="bc-benefits-grid">
+          <article class="bc-benefit-card bc-reveal">
+            <span class="bc-benefit-icon">${icon('fileText', 22)}</span>
+            <h3>Professional invoicing</h3>
+            <p>Issue clean, watermark-free GST invoices, proformas, quotations, credit/debit notes, and delivery challans in A4, A5 Compact, or 80mm Thermal POS formats.</p>
+            <div class="bc-benefit-visual">
+              <div class="bc-mini-row"><span>Format options</span><strong>A4 · A5 · 80mm POS</strong></div>
+              <div class="bc-mini-row"><span>Watermark policy</span><strong style="color:var(--bc-emerald-text);">Zero watermarks</strong></div>
+            </div>
+          </article>
+
+          <article class="bc-benefit-card bc-reveal bc-reveal-delay-1">
+            <span class="bc-benefit-icon is-emerald">${icon('barChart', 22)}</span>
+            <h3>Complete business visibility</h3>
+            <p>See collected cash, overdue invoices, expenses, customer balances, inventory alerts, and net profit in one clear dashboard without exporting ten files.</p>
+            <div class="bc-benefit-visual">
+              <div class="bc-mini-row"><span>Reports included</span><strong>P&amp;L · Aging · Cashflow</strong></div>
+              <div class="bc-mini-row"><span>Tax preparation</span><strong>GSTR-1 JSON &amp; 3B Prep</strong></div>
+            </div>
+          </article>
+
+          <article class="bc-benefit-card bc-reveal bc-reveal-delay-2">
+            <span class="bc-benefit-icon is-amber">${icon('wallet', 22)}</span>
+            <h3>Simplified financial management</h3>
+            <p>Track partial payments, TDS deductions, supplier purchase bills for ITC, recurring retainers, billable hours, and bank statement CSV matching side by side.</p>
+            <div class="bc-benefit-visual">
+              <div class="bc-mini-row"><span>Supported currencies</span><strong>INR · USD · EUR · GBP · AUD · CAD</strong></div>
+              <div class="bc-mini-row"><span>Payment links</span><strong>UPI QR &amp; ?pay= links</strong></div>
+            </div>
+          </article>
+
+          <article class="bc-benefit-card bc-reveal bc-reveal-delay-3">
+            <span class="bc-benefit-icon is-navy">${icon('lock', 22)}</span>
+            <h3>Privacy-conscious business records</h3>
+            <p>Data stays in your browser by default with versioned JSON v2.0 backups (Merge or Overwrite). Cross-device Cloud Sync is strictly opt-in for signed-in users.</p>
+            <div class="bc-benefit-visual">
+              <div class="bc-mini-row"><span>Default storage</span><strong>Browser localStorage</strong></div>
+              <div class="bc-mini-row"><span>Portability</span><strong>Full JSON &amp; CSV exports</strong></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Feature Ecosystem -->
+    <section id="features" class="bc-sec bc-sec-alt">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal">
+          <span class="bc-sec-kicker">Feature Ecosystem</span>
+          <h2>Every module in BillCraft is built and working today</h2>
+          <p>No vaporware, no "coming soon" claims. Everything listed below runs directly in your BillCraft workspace.</p>
+        </div>
+        <div class="bc-eco-grid">
+          ${ecoCategories
+            .map(
+              (cat, i) => `
+              <div class="bc-eco-card bc-reveal bc-reveal-delay-${(i % 3) + 1}">
+                <div class="bc-eco-card-head">
+                  <span class="bc-eco-icon">${icon(cat.icon, 19)}</span>
+                  <h3>${esc(cat.title)}</h3>
+                </div>
+                <ul class="bc-eco-list">
+                  ${cat.items.map((item) => `<li>${icon('check', 14)} <span>${esc(item)}</span></li>`).join('')}
+                </ul>
+              </div>`,
+            )
+            .join('')}
+        </div>
+        <div style="text-align:center;margin-top:34px;">
+          <a href="#/product" class="bc-btn bc-btn-secondary bc-btn-lg">Explore Full Product Breakdown ${icon('arrowRight', 15)}</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Free Tools Spotlight -->
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal">
+          <span class="bc-sec-kicker">Free Browser Utilities</span>
+          <h2>Start solving a business task right now — no signup needed</h2>
+          <p>Use our fast, standalone GST, invoicing, QR, and profit calculators directly in your browser. Zero ads, zero paywalls.</p>
+        </div>
+        <div class="bc-tools-grid">
+          ${featuredTools
+            .map(
+              (tool, i) => `
+              <a href="#/tools/${tool.slug}" class="bc-tool-card bc-reveal bc-reveal-delay-${(i % 3) + 1}">
+                <div class="bc-tool-card-top">
+                  <span class="bc-tool-icon">${icon(tool.icon, 20)}</span>
+                  <span class="bc-tool-tag">${esc(tool.tag)}</span>
+                </div>
+                <h3>${esc(tool.name)}</h3>
+                <p>${esc(tool.desc)}</p>
+                <span class="bc-tool-cta">Open tool ${icon('arrowRight', 14)}</span>
+              </a>`,
+            )
+            .join('')}
+        </div>
+        <div style="text-align:center;margin-top:32px;">
+          <a href="#/tools" class="bc-btn bc-btn-navy bc-btn-lg">Browse All 10 Free Tools ${icon('arrowRight', 15)}</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Template Gallery Preview -->
+    <section class="bc-sec bc-sec-alt">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal">
+          <span class="bc-sec-kicker">Invoice Template Gallery</span>
+          <h2>Clean, print-ready designs built for real Indian businesses</h2>
+          <p>Preview minimal, professional, GST boxed, freelancer, agency, retail 80mm thermal, and service invoice layouts — then launch straight into the builder.</p>
+        </div>
+        <div class="bc-tpl-grid">
+          ${previewTemplates
+            .map((tpl) => {
+              const doc = buildExampleDoc({ template: tpl.templateId, accentColor: tpl.accent, printFormat: tpl.format });
+              return `
+                <article class="bc-tpl-card bc-reveal">
+                  <div class="bc-tpl-stage">
+                    <div class="bc-tpl-scaler">
+                      ${renderDocumentHtml(doc, EXAMPLE_CLIENT, { ...EXAMPLE_BUSINESS, accentColor: tpl.accent, template: tpl.templateId }, { previewMode: true })}
+                    </div>
+                  </div>
+                  <div class="bc-tpl-meta">
+                    <div class="bc-tpl-meta-head">
+                      <h3>${esc(tpl.name)}</h3>
+                      <span class="bc-badge bc-badge-neutral">${esc(tpl.badge)}</span>
+                    </div>
+                    <p>${esc(tpl.desc)}</p>
+                    <div class="bc-tpl-actions">
+                      <a href="#/templates" class="bc-btn bc-btn-secondary bc-btn-sm" style="flex:1;">Preview</a>
+                      <a href="#/builder?type=invoice&template=${encodeURIComponent(tpl.templateId)}&accent=${encodeURIComponent(tpl.accent)}&format=${encodeURIComponent(tpl.format)}" class="bc-btn bc-btn-primary bc-btn-sm" style="flex:1;">Use Template</a>
+                    </div>
+                  </div>
+                </article>`;
+            })
+            .join('')}
+        </div>
+        <div style="text-align:center;margin-top:32px;">
+          <a href="#/templates" class="bc-btn bc-btn-secondary bc-btn-lg">Compare All 7 Invoice Designs ${icon('arrowRight', 15)}</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Privacy & Trust Section -->
+    <section class="bc-sec bc-sec-navy">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal">
+          <span class="bc-sec-kicker">Privacy &amp; Data Ownership</span>
+          <h2>${esc(t('privacy.title', lang))}</h2>
+          <p>We explain honestly where your records live, which optional external services exist, and how you keep full portability at all times.</p>
+        </div>
+        <div class="bc-privacy-grid">
+          <div class="bc-privacy-card bc-reveal">
+            <span class="bc-icon-wrap">${icon('database', 19)}</span>
+            <h3>Local-First Storage</h3>
+            <p>Your invoices, clients, inventory, and expenses are stored inside your browser’s <code>localStorage</code> by default — never sold or shared with advertisers.</p>
+          </div>
+          <div class="bc-privacy-card bc-reveal bc-reveal-delay-1">
+            <span class="bc-icon-wrap">${icon('globe', 19)}</span>
+            <h3>Optional Cloud Sync</h3>
+            <p>Signed-in Google or Cloud Email accounts may optionally turn on Firebase Firestore sync in Settings to carry workspaces across devices.</p>
+          </div>
+          <div class="bc-privacy-card bc-reveal bc-reveal-delay-2">
+            <span class="bc-icon-wrap">${icon('download', 19)}</span>
+            <h3>Backup &amp; Portability</h3>
+            <p>Export versioned JSON v2.0 backups (Merge or Overwrite restore), GSTR-1 JSON, and CSV registers anytime with zero lock-in.</p>
+          </div>
+        </div>
+        <div style="text-align:center;margin-top:30px;">
+          <a href="#/privacy" class="bc-btn bc-btn-light bc-btn-lg">Read Full Privacy Architecture ${icon('arrowRight', 15)}</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Business School Preview -->
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal">
+          <span class="bc-sec-kicker">BillCraft Business School</span>
+          <h2>Practical guides for Indian business owners &amp; freelancers</h2>
+          <p>Clear, jargon-free articles on GST basics, invoice preparation, payment habits, pricing margins, and inventory control.</p>
+        </div>
+        <div class="bc-articles-grid">
+          ${previewArticles
+            .map(
+              (a, i) => `
+              <a href="#/learn/${a.slug}" class="bc-article-card bc-reveal bc-reveal-delay-${i + 1}">
+                <span class="bc-article-cat">${esc(a.category)}</span>
+                <h3>${esc(a.title)}</h3>
+                <p>${esc(a.summary)}</p>
+                <div class="bc-article-meta">
+                  <span>${esc(a.readTime)}</span>
+                  <span style="color:var(--bc-primary-text);font-weight:600;">Read guide →</span>
+                </div>
+              </a>`,
+            )
+            .join('')}
+        </div>
+        <div style="text-align:center;margin-top:32px;">
+          <a href="#/learn" class="bc-btn bc-btn-secondary bc-btn-lg">Visit Business School ${icon('arrowRight', 15)}</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="bc-sec bc-sec-alt">
+      <div class="bc-container bc-faq-wrap">
+        <div class="bc-sec-head bc-reveal">
+          <span class="bc-sec-kicker">Questions</span>
+          <h2>Clear, honest answers</h2>
+        </div>
+        <div class="bc-faq-list">
+          ${faqs.map((f) => `<details class="bc-faq-item"><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}
+        </div>
+      </div>
+    </section>
+
+    <!-- Final Conversion Band -->
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-cta-band bc-reveal">
+          <h2>${esc(t('final.title', lang))}</h2>
+          <p>${esc(t('final.subtitle', lang))}</p>
+          <div class="bc-cta-band-actions">
+            <a href="${startHref}" class="bc-btn bc-btn-light bc-btn-xl">${esc(t('final.cta', lang))} ${icon('arrowRight', 16)}</a>
+            <a href="#/tools" class="bc-btn bc-btn-secondary bc-btn-xl" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.28);">Explore Free Tools</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+
+  return renderPublicShell({ state, activePath: '/', contentHtml: body });
+}
+
 function bindLandingEvents(root, ctx) {
-  root.querySelectorAll('[data-scroll-to]').forEach((link) => {
-    link.addEventListener('click', (e) => {
-      e.preventDefault();
-      document.getElementById(link.dataset.scrollTo)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  bindPublicChrome(root, ctx);
+
+  root.querySelectorAll('[data-hero-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      heroTab = btn.dataset.heroTab;
+      root.querySelectorAll('[data-hero-tab]').forEach((b) => b.classList.toggle('is-active', b.dataset.heroTab === heroTab));
+      const body = root.querySelector('#hero-preview-body');
+      if (body) body.innerHTML = renderHeroPreviewContent();
+      const urlSpan = root.querySelector('.bc-frame-url');
+      if (urlSpan) urlSpan.textContent = `billcraft / #/${heroTab === 'overview' ? 'dashboard' : heroTab}`;
     });
   });
-  root.querySelectorAll('[data-action="set-pricing-currency"]').forEach((btn) => {
+
+  root.querySelectorAll('[data-showcase-idx]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      ctx.updateState((s) => (s.ui.pricingCurrency = btn.dataset.value));
-    });
-  });
-  root.querySelectorAll('[data-action="set-pricing-cycle"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ctx.updateState((s) => (s.ui.pricingCycle = btn.dataset.value));
+      showcaseIdx = Number(btn.dataset.showcaseIdx);
+      const step = SHOWCASE_STEPS[showcaseIdx];
+      root.querySelectorAll('[data-showcase-idx]').forEach((b, i) => {
+        b.classList.toggle('is-active', i === showcaseIdx);
+        b.setAttribute('aria-selected', String(i === showcaseIdx));
+      });
+      const stage = root.querySelector('#showcase-stage');
+      if (stage && step) {
+        const startHref = getStartFreeHref(ctx.getState());
+        stage.style.animation = 'none';
+        void stage.offsetWidth;
+        stage.style.animation = '';
+        stage.innerHTML = `
+          <div class="bc-showcase-info">
+            <div class="bc-showcase-step">${esc(step.step)}</div>
+            <h3>${esc(step.title)}</h3>
+            <p>${esc(step.desc)}</p>
+            <ul class="bc-check-list">
+              ${step.bullets.map((b) => `<li>${icon('checkCircle', 16)} <span>${esc(b)}</span></li>`).join('')}
+            </ul>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;">
+              <a href="${step.ctaHref}" class="bc-btn bc-btn-primary">${esc(step.ctaLabel)} ${icon('arrowRight', 15)}</a>
+              <a href="${startHref}" class="bc-btn bc-btn-secondary">Open Full App</a>
+            </div>
+          </div>
+          <div class="bc-showcase-preview">${renderShowcaseVisual(step)}</div>
+        `;
+      }
     });
   });
 }
@@ -8832,198 +9743,782 @@ Object.defineProperty(__exp, "renderLandingView", { get: () => renderLandingView
 Object.defineProperty(__exp, "bindLandingEvents", { get: () => bindLandingEvents, enumerable: true });
 
   };
-  __mods["src/views/pricing_modal.js"] = function(__exp, __req) {
+  __mods["src/components/public_chrome.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { esc, safeUrl } = __req("src/lib/format.js");
+const { getLang, SUPPORTED_LANGS, t } = __req("src/i18n/messages.js");
+const { getCurrentUser } = __req("src/lib/auth.js");
+const { esc } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
-const { activateLicenseKey, getLicense, isPreviewPro, isPro, setProPreview } = __req("src/lib/license.js");
-const { getState, updateState } = __req("src/lib/store.js");
-function renderPricingCardsHtml(opts = {}) {
-  const ui = getState().ui;
-  const cur = ui.pricingCurrency === 'INR' ? 'INR' : 'USD';
-  const cycle = ui.pricingCycle === 'monthly' ? 'monthly' : 'annual';
-  const p = APP_CONFIG.pricing[cur];
-  const proPrice = cycle === 'annual' ? p.proAnnual : p.proMonthly;
-  const perMonthEq = cycle === 'annual' ? Math.round(p.proAnnual / 12) : p.proMonthly;
-  const checkoutUrl = safeUrl(cycle === 'annual' ? p.annualCheckoutUrl : p.monthlyCheckoutUrl, false);
-  const lifetimeUrl = safeUrl(p.lifetimeCheckoutUrl, false);
-  const activePro = isPro();
-  const preview = isPreviewPro();
+const { bindNavScrollElevation, initScrollReveals } = __req("src/components/motion.js");
+function getStartFreeHref(state) {
+  const user = getCurrentUser();
+  if (!user) return '#/auth?next=/setup';
+  return state?.onboardingComplete ? '#/builder?type=invoice' : '#/setup';
+}
+
+function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
+  const user = getCurrentUser();
+  const isDark = state?.ui?.theme === 'dark';
+  const lang = getLang(state);
+  const startHref = getStartFreeHref(state);
+
+  const isActive = (p) => (activePath === p || (p !== '/' && activePath.startsWith(p)) ? 'is-active' : '');
 
   return `
-    <div class="bc-price-controls">
-      <div class="bc-seg">
-        <button type="button" class="bc-seg-btn ${cycle === 'monthly' ? 'active' : ''}" data-action="set-pricing-cycle" data-value="monthly">Monthly</button>
-        <button type="button" class="bc-seg-btn ${cycle === 'annual' ? 'active' : ''}" data-action="set-pricing-cycle" data-value="annual">Annual <span class="bc-save-pill">Save ~28%</span></button>
-      </div>
-      <div class="bc-seg">
-        <button type="button" class="bc-seg-btn ${cur === 'USD' ? 'active' : ''}" data-action="set-pricing-currency" data-value="USD">USD ($)</button>
-        <button type="button" class="bc-seg-btn ${cur === 'INR' ? 'active' : ''}" data-action="set-pricing-currency" data-value="INR">INR (₹)</button>
-      </div>
-    </div>
+    <div class="bc-site">
+      <a href="#bc-main-content" class="bc-skip-link">Skip to main content</a>
 
-    <div class="bc-pricing-grid ${opts.compact ? 'compact' : ''}">
-      <div class="bc-price-card">
-        <div class="bc-price-tier">Free Forever</div>
-        <div class="bc-price-val">${esc(p.symbol)}0<span>/mo</span></div>
-        <p class="bc-price-desc">Ideal for new freelancers sending their first invoices.</p>
-        <ul class="bc-price-list">
-          <li>${icon('check', 15)} Up to ${APP_CONFIG.freeLimits.maxClients} active clients</li>
-          <li>${icon('check', 15)} Up to ${APP_CONFIG.freeLimits.maxDocsPerMonth} invoices & quotes / month</li>
-          <li>${icon('check', 15)} Print-ready A4 PDF & UPI QR codes</li>
-          <li>${icon('check', 15)} Email & WhatsApp follow-up templates</li>
-          <li>${icon('check', 15)} Standard CSV export & JSON backup</li>
-        </ul>
-        <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="goto-app">
-          ${activePro ? 'Included in Your Plan' : 'Start Free'}
-        </button>
-      </div>
+      <header class="bc-nav bc-no-print" role="banner">
+        <div class="bc-container bc-nav-inner">
+          <div class="bc-nav-left">
+            <a href="#/" class="bc-brand" aria-label="BillCraft Home">
+              <span class="bc-nav-brand-icon">${icon('logo', 34)}</span>
+              <span class="bc-brand-wordmark">
+                <strong>${esc(APP_CONFIG.brandName)}</strong>
+                <small>${esc(t('brand.tagline', lang))}</small>
+              </span>
+            </a>
 
-      <div class="bc-price-card bc-price-featured">
-        <div class="bc-popular-tag">${icon('crown', 13)} Most Popular</div>
-        <div class="bc-price-tier">Pro Studio</div>
-        <div class="bc-price-val">${esc(p.symbol)}${esc(proPrice)}<span>/${cycle === 'annual' ? 'yr' : 'mo'}</span></div>
-        <div class="bc-price-sub">${cycle === 'annual' ? `Equals ${esc(p.symbol)}${perMonthEq}/mo billed annually` : 'Cancel anytime · zero hidden fees'}</div>
-        <ul class="bc-price-list">
-          <li>${icon('check', 15)} <strong>Unlimited</strong> clients, invoices & quotes</li>
-          <li>${icon('check', 15)} <strong>Remove</strong> "${esc(APP_CONFIG.brandName)}" PDF watermark</li>
-          <li>${icon('check', 15)} Upload your custom business logo</li>
-          <li>${icon('check', 15)} Recurring retainer generator</li>
-          <li>${icon('check', 15)} Expense tracker, profit & tax CSV reports</li>
-          <li>${icon('check', 15)} Priority email support & lifetime updates</li>
-        </ul>
-        ${
-          checkoutUrl
-            ? `<a class="bc-btn bc-btn-primary bc-btn-block" href="${esc(checkoutUrl)}" target="_blank" rel="noopener noreferrer">Upgrade to Pro ${icon('external', 15)}</a>`
-            : `<button type="button" class="bc-btn bc-btn-primary bc-btn-block" data-action="toggle-pro-preview">
-                ${preview ? 'Exit Pro Preview' : 'Try Pro Preview (Local Demo)'}
+            <nav class="bc-nav-menu" aria-label="Primary Navigation">
+              <!-- Product Dropdown -->
+              <div class="bc-nav-item-dd" data-dd="product">
+                <button type="button" class="bc-nav-trigger ${isActive('/product')}" aria-expanded="false" aria-haspopup="true">
+                  <span>${esc(t('nav.product', lang))}</span>
+                  ${icon('chevronDown', 14, 'bc-nav-caret')}
+                </button>
+                <div class="bc-nav-dropdown is-wide" role="menu">
+                  <a href="#/product" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('layers', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Platform Overview</strong><span>See every workspace module built into BillCraft</span></span>
+                  </a>
+                  <a href="#/product" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-emerald">${icon('fileText', 17)}</span>
+                    <span class="bc-dd-copy"><strong>GST Invoicing &amp; Docs</strong><span>Invoices, Proformas, Quotes, Credit/Debit Notes &amp; Challans</span></span>
+                  </a>
+                  <a href="#/product" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('box', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Inventory &amp; Stock</strong><span>Auto-deduction, low-stock alerts, SKUs &amp; CSV import</span></span>
+                  </a>
+                  <a href="#/product" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-amber">${icon('tax', 17)}</span>
+                    <span class="bc-dd-copy"><strong>GST &amp; Financial Reports</strong><span>GSTR-1 JSON, GSTR-3B prep, P&amp;L, Aging &amp; ITC tracking</span></span>
+                  </a>
+                  <div class="bc-dd-footer">
+                    <span>Core features are 100% free with zero watermarks.</span>
+                    <a href="#/snapshot">Business Snapshot ${icon('arrowRight', 13)}</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Free Tools Dropdown -->
+              <div class="bc-nav-item-dd" data-dd="tools">
+                <button type="button" class="bc-nav-trigger ${isActive('/tools')}" aria-expanded="false" aria-haspopup="true">
+                  <span>${esc(t('nav.tools', lang))}</span>
+                  ${icon('chevronDown', 14, 'bc-nav-caret')}
+                </button>
+                <div class="bc-nav-dropdown is-wide" role="menu">
+                  <a href="#/tools/gst-calculator" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('calculator', 17)}</span>
+                    <span class="bc-dd-copy"><strong>GST Calculator</strong><span>Inclusive &amp; exclusive CGST, SGST, IGST math</span></span>
+                  </a>
+                  <a href="#/tools/gst-invoice-generator" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-emerald">${icon('fileText', 17)}</span>
+                    <span class="bc-dd-copy"><strong>GST Invoice Generator</strong><span>Create &amp; print clean tax invoices without signup</span></span>
+                  </a>
+                  <a href="#/tools/gstin-validator" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('shield', 17)}</span>
+                    <span class="bc-dd-copy"><strong>GSTIN Validator</strong><span>Official Mod-36 checksum, state &amp; PAN check</span></span>
+                  </a>
+                  <a href="#/tools/quotation-generator" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-amber">${icon('filePlus', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Quotation Generator</strong><span>Build crisp client quotes &amp; estimates fast</span></span>
+                  </a>
+                  <a href="#/tools/upi-qr-generator" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-emerald">${icon('qr', 17)}</span>
+                    <span class="bc-dd-copy"><strong>UPI QR Generator</strong><span>Generate offline scannable payment QR codes</span></span>
+                  </a>
+                  <a href="#/tools/hsn-sac-lookup" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('search', 17)}</span>
+                    <span class="bc-dd-copy"><strong>HSN / SAC Lookup</strong><span>Search common Indian goods &amp; services codes</span></span>
+                  </a>
+                  <div class="bc-dd-footer">
+                    <span>10 free browser-based business utilities</span>
+                    <a href="#/tools">View All Free Tools ${icon('arrowRight', 13)}</a>
+                  </div>
+                </div>
+              </div>
+
+              <a href="#/templates" class="bc-nav-link ${isActive('/templates')}">${esc(t('nav.templates', lang))}</a>
+
+              <!-- Solutions Dropdown -->
+              <div class="bc-nav-item-dd" data-dd="solutions">
+                <button type="button" class="bc-nav-trigger ${isActive('/solutions')}" aria-expanded="false" aria-haspopup="true">
+                  <span>${esc(t('nav.solutions', lang))}</span>
+                  ${icon('chevronDown', 14, 'bc-nav-caret')}
+                </button>
+                <div class="bc-nav-dropdown" role="menu">
+                  <a href="#/solutions" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('user', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Freelancers &amp; Creators</strong><span>Quotes, time tracking, GST &amp; USD export bills</span></span>
+                  </a>
+                  <a href="#/solutions" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-emerald">${icon('store', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Retail &amp; Distributors</strong><span>80mm thermal POS, inventory &amp; supplier ITC</span></span>
+                  </a>
+                  <a href="#/solutions" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-amber">${icon('briefcase', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Agencies &amp; Studios</strong><span>Retainers, multi-business &amp; profit reports</span></span>
+                  </a>
+                </div>
+              </div>
+
+              <!-- Resources Dropdown -->
+              <div class="bc-nav-item-dd" data-dd="resources">
+                <button type="button" class="bc-nav-trigger ${isActive('/learn') || isActive('/privacy')}" aria-expanded="false" aria-haspopup="true">
+                  <span>${esc(t('nav.resources', lang))}</span>
+                  ${icon('chevronDown', 14, 'bc-nav-caret')}
+                </button>
+                <div class="bc-nav-dropdown" role="menu">
+                  <a href="#/learn" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('book', 17)}</span>
+                    <span class="bc-dd-copy"><strong>BillCraft Business School</strong><span>Practical guides on GST, invoicing &amp; profits</span></span>
+                  </a>
+                  <a href="#/privacy" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-emerald">${icon('lock', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Privacy &amp; Data Ownership</strong><span>How local storage, sync &amp; backups work</span></span>
+                  </a>
+                  <a href="#/referral" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon is-amber">${icon('gift', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Share BillCraft</strong><span>Invite fellow business owners &amp; program info</span></span>
+                  </a>
+                </div>
+              </div>
+
+              <a href="#/about" class="bc-nav-link ${isActive('/about')}">${esc(t('nav.about', lang))}</a>
+            </nav>
+          </div>
+
+          <div class="bc-nav-actions">
+            <button type="button" class="bc-nav-util-btn" id="pub-theme-btn" aria-label="Toggle ${isDark ? 'light' : 'dark'} theme" title="Toggle ${isDark ? 'light' : 'dark'} theme">
+              ${icon(isDark ? 'sun' : 'moon', 16)}
+            </button>
+            <a href="${user ? '#/dashboard' : '#/auth?next=/dashboard'}" class="bc-btn bc-btn-ghost bc-nav-hide-mobile">
+              ${esc(user ? t('nav.dashboard', lang) : t('nav.signIn', lang))}
+            </a>
+            <a href="${startHref}" class="bc-btn bc-btn-primary bc-btn-sm bc-nav-hide-mobile">
+              ${esc(t('nav.startFree', lang))}
+              ${icon('arrowRight', 14)}
+            </a>
+            <button type="button" class="bc-nav-util-btn bc-mobile-drawer-btn" id="pub-drawer-open" aria-label="Open navigation menu" aria-expanded="false" aria-controls="pub-mobile-drawer">
+              ${icon('menu', 19)}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Mobile Navigation Drawer -->
+      <div class="bc-drawer-backdrop bc-no-print" id="pub-drawer-backdrop"></div>
+      <aside class="bc-drawer bc-no-print" id="pub-mobile-drawer" role="dialog" aria-modal="true" aria-label="Site Navigation">
+        <div class="bc-drawer-head">
+          <a href="#/" class="bc-brand" data-drawer-close>
+            <span class="bc-nav-brand-icon">${icon('logo', 30)}</span>
+            <strong>${esc(APP_CONFIG.brandName)}</strong>
+          </a>
+          <button type="button" class="bc-nav-util-btn" id="pub-drawer-close" aria-label="Close navigation menu">
+            ${icon('x', 18)}
+          </button>
+        </div>
+        <div class="bc-drawer-body">
+          <div class="bc-drawer-group">
+            <div class="bc-drawer-group-title">Platform</div>
+            <a href="#/" class="bc-drawer-link" data-drawer-close>${icon('dashboard', 17)} Home</a>
+            <a href="#/product" class="bc-drawer-link" data-drawer-close>${icon('layers', 17)} Product Features</a>
+            <a href="#/templates" class="bc-drawer-link" data-drawer-close>${icon('layout', 17)} Invoice Templates</a>
+            <a href="#/solutions" class="bc-drawer-link" data-drawer-close>${icon('briefcase', 17)} Business Solutions</a>
+            <a href="#/snapshot" class="bc-drawer-link" data-drawer-close>${icon('barChart', 17)} Business Snapshot</a>
+          </div>
+          <div class="bc-drawer-group">
+            <div class="bc-drawer-group-title">Popular Free Tools</div>
+            <a href="#/tools" class="bc-drawer-link" data-drawer-close>${icon('calculator', 17)} All 10 Free Tools</a>
+            <a href="#/tools/gst-calculator" class="bc-drawer-link" data-drawer-close>${icon('tax', 17)} GST Calculator</a>
+            <a href="#/tools/gst-invoice-generator" class="bc-drawer-link" data-drawer-close>${icon('fileText', 17)} GST Invoice Generator</a>
+            <a href="#/tools/gstin-validator" class="bc-drawer-link" data-drawer-close>${icon('shield', 17)} GSTIN Validator</a>
+            <a href="#/tools/upi-qr-generator" class="bc-drawer-link" data-drawer-close>${icon('qr', 17)} UPI QR Generator</a>
+          </div>
+          <div class="bc-drawer-group">
+            <div class="bc-drawer-group-title">Resources &amp; Trust</div>
+            <a href="#/learn" class="bc-drawer-link" data-drawer-close>${icon('book', 17)} Business School</a>
+            <a href="#/privacy" class="bc-drawer-link" data-drawer-close>${icon('lock', 17)} Privacy &amp; Data</a>
+            <a href="#/about" class="bc-drawer-link" data-drawer-close>${icon('globe', 17)} About BillCraft</a>
+          </div>
+        </div>
+        <div class="bc-drawer-foot">
+          <div class="bc-drawer-utils">
+            <label for="drawer-lang-select" class="bc-text-xs bc-text-muted">Language</label>
+            <select id="drawer-lang-select" class="bc-lang-select" data-lang-select aria-label="Select language">
+              ${SUPPORTED_LANGS.map((l) => `<option value="${l.code}" ${l.code === lang ? 'selected' : ''}>${esc(l.native)}</option>`).join('')}
+            </select>
+          </div>
+          <a href="${user ? '#/dashboard' : '#/auth?next=/dashboard'}" class="bc-btn bc-btn-secondary bc-btn-block" data-drawer-close>
+            ${esc(user ? t('nav.dashboard', lang) : t('nav.signIn', lang))}
+          </a>
+          <a href="${startHref}" class="bc-btn bc-btn-primary bc-btn-block" data-drawer-close>
+            ${esc(t('nav.startFree', lang))} ${icon('arrowRight', 15)}
+          </a>
+        </div>
+      </aside>
+
+      <main id="bc-main-content" class="bc-site-main">
+        ${contentHtml}
+      </main>
+
+      <footer class="bc-footer bc-no-print" role="contentinfo">
+        <div class="bc-container">
+          <div class="bc-footer-grid">
+            <div class="bc-footer-brand">
+              <a href="#/" class="bc-brand">
+                <span class="bc-nav-brand-icon">${icon('logo', 32)}</span>
+                <span class="bc-brand-wordmark">
+                  <strong>${esc(APP_CONFIG.brandName)}</strong>
+                  <small>Built for India · Global Ready</small>
+                </span>
+              </a>
+              <p>Everything your business needs — GST invoicing, payments, inventory, documents, and financial clarity in one free, privacy-conscious workspace.</p>
+              <a href="${startHref}" class="bc-btn bc-btn-primary bc-btn-sm">${esc(t('nav.startFree', lang))} ${icon('arrowRight', 14)}</a>
+            </div>
+
+            <div class="bc-footer-col">
+              <h4>Product</h4>
+              <ul>
+                <li><a href="#/product">Platform Overview</a></li>
+                <li><a href="#/templates">Invoice Templates</a></li>
+                <li><a href="#/solutions">Business Solutions</a></li>
+                <li><a href="#/snapshot">Business Snapshot</a></li>
+                <li><a href="#/auth?next=/dashboard">Sign In / Workspace</a></li>
+              </ul>
+            </div>
+
+            <div class="bc-footer-col">
+              <h4>Free Tools</h4>
+              <ul>
+                <li><a href="#/tools/gst-calculator">GST Calculator</a></li>
+                <li><a href="#/tools/gst-invoice-generator">GST Invoice Generator</a></li>
+                <li><a href="#/tools/gstin-validator">GSTIN Validator</a></li>
+                <li><a href="#/tools/quotation-generator">Quotation Generator</a></li>
+                <li><a href="#/tools/upi-qr-generator">UPI QR Generator</a></li>
+                <li><a href="#/tools">View All 10 Tools</a></li>
+              </ul>
+            </div>
+
+            <div class="bc-footer-col">
+              <h4>Business School</h4>
+              <ul>
+                <li><a href="#/learn">All Guides</a></li>
+                <li><a href="#/learn/gst-basics-for-small-businesses">GST Basics</a></li>
+                <li><a href="#/learn/how-to-prepare-a-gst-invoice">Invoice Checklist</a></li>
+                <li><a href="#/learn/getting-paid-faster-upi-reminders">UPI &amp; Payments</a></li>
+                <li><a href="#/learn/profit-margin-vs-markup-explained">Margin vs Markup</a></li>
+              </ul>
+            </div>
+
+            <div class="bc-footer-col">
+              <h4>Trust &amp; Company</h4>
+              <ul>
+                <li><a href="#/about">About BillCraft</a></li>
+                <li><a href="#/privacy">Privacy &amp; Data Ownership</a></li>
+                <li><a href="#/referral">Share &amp; Referral Info</a></li>
+                <li><a href="#/auth?next=/help">Help &amp; Architecture</a></li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="bc-footer-bottom">
+            <div>© ${new Date().getFullYear()} ${esc(APP_CONFIG.brandName)} · Privacy-first business productivity platform.</div>
+            <div class="bc-footer-bottom-utils">
+              <label for="footer-lang-select" class="bc-text-xs bc-text-muted">Language:</label>
+              <select id="footer-lang-select" class="bc-lang-select" data-lang-select aria-label="Select site language">
+                ${SUPPORTED_LANGS.map((l) => `<option value="${l.code}" ${l.code === lang ? 'selected' : ''}>${esc(l.native)} (${l.code.toUpperCase()})</option>`).join('')}
+              </select>
+              <button type="button" class="bc-nav-util-btn" data-pub-theme-toggle aria-label="Switch color theme" title="Switch light / dark theme">
+                ${icon(isDark ? 'sun' : 'moon', 15)}
               </button>
-              <p class="bc-micro-note">Owner setup: paste your checkout link in <code>src/config/pricing.js</code> to accept live payments.</p>`
-        }
-      </div>
-
-      <div class="bc-price-card">
-        <div class="bc-price-tier">Lifetime Deal</div>
-        <div class="bc-price-val">${esc(p.symbol)}${esc(p.lifetime)}<span> once</span></div>
-        <p class="bc-price-desc">Pay once, keep every Pro feature for your solo business forever.</p>
-        <ul class="bc-price-list">
-          <li>${icon('check', 15)} Everything in Pro Studio</li>
-          <li>${icon('check', 15)} No recurring subscription</li>
-          <li>${icon('check', 15)} Perfect for agencies & consultants</li>
-          <li>${icon('check', 15)} Full offline-first data ownership</li>
-        </ul>
-        ${
-          lifetimeUrl
-            ? `<a class="bc-btn bc-btn-secondary bc-btn-block" href="${esc(lifetimeUrl)}" target="_blank" rel="noopener noreferrer">Buy Lifetime Pass ${icon('external', 15)}</a>`
-            : `<button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="open-settings-plan">Configure Checkout Link</button>`
-        }
-      </div>
+            </div>
+          </div>
+        </div>
+      </footer>
     </div>
   `;
 }
 
-function openUpgradeModal({ reason = '', onToast, onDone } = {}) {
-  const host = document.getElementById('modal-host');
-  if (!host) return;
-  const lic = getLicense();
+function bindPublicChrome(root, ctx) {
+  bindNavScrollElevation(root);
+  initScrollReveals(root);
 
-  const render = () => {
-    host.innerHTML = `
-      <div class="bc-modal-backdrop" data-modal-close>
-        <div class="bc-modal bc-modal-xl" role="dialog" aria-modal="true" aria-label="Upgrade to Pro">
-          <div class="bc-modal-head">
-            <div>
-              <h2 class="bc-modal-title">${icon('crown', 20)} Upgrade to ${esc(APP_CONFIG.brandName)} Pro</h2>
-              ${reason ? `<p class="bc-modal-sub">${esc(reason)}</p>` : `<p class="bc-modal-sub">Unlock unlimited billing, custom branding, recurring retainers, and profit reports.</p>`}
-            </div>
-            <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
-          </div>
-          <div class="bc-modal-body">
-            ${renderPricingCardsHtml({ compact: true })}
-
-            <div class="bc-license-bar">
-              <div>
-                <strong>Already purchased a license key?</strong>
-                <div class="bc-text-muted bc-text-sm">
-                  ${
-                    lic.plan === 'pro_verified'
-                      ? `Verified license active${lic.customerEmail ? ' (' + esc(lic.customerEmail) + ')' : ''}.`
-                      : APP_CONFIG.licensing.mode === 'custom_worker'
-                        ? 'Enter your key to unlock Pro instantly.'
-                        : 'Live verification endpoint not yet connected (see MONETIZATION.md).'
-                  }
-                </div>
-              </div>
-              <form class="bc-license-form" id="modal-license-form">
-                <input type="text" name="licenseKey" class="bc-input" placeholder="XXXX-XXXX-XXXX-XXXX" value="${esc(lic.key || '')}" />
-                <button type="submit" class="bc-btn bc-btn-secondary">Activate</button>
-              </form>
-            </div>
-          </div>
-        </div>
-      </div>`;
-
-    host.querySelectorAll('[data-modal-close]').forEach((el) => {
-      el.addEventListener('click', (e) => {
-        if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
-      });
-    });
-
-    host.querySelectorAll('[data-action="set-pricing-cycle"]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        updateState((s) => (s.ui.pricingCycle = btn.dataset.value));
-        render();
-      });
-    });
-
-    host.querySelectorAll('[data-action="set-pricing-currency"]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        updateState((s) => (s.ui.pricingCurrency = btn.dataset.value));
-        render();
-      });
-    });
-
-    host.querySelectorAll('[data-action="toggle-pro-preview"]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const next = !isPreviewPro();
-        setProPreview(next);
-        onToast?.(next ? 'Pro Preview enabled locally (demo mode, not a live purchase).' : 'Switched back to Free plan.', 'info');
-        host.innerHTML = '';
-        onDone?.();
-      });
-    });
-
-    host.querySelectorAll('[data-action="goto-app"]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        host.innerHTML = '';
-      });
-    });
-
-    host.querySelectorAll('[data-action="open-settings-plan"]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        host.innerHTML = '';
-        window.location.hash = '#/settings';
-      });
-    });
-
-    const form = host.querySelector('#modal-license-form');
-    form?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const key = form.elements.licenseKey.value;
-      const result = await activateLicenseKey(key);
-      onToast?.(result.message, result.ok ? 'success' : 'warning');
-      if (result.ok) {
-        host.innerHTML = '';
-        onDone?.();
-      }
+  // Desktop accessible dropdowns
+  const ddItems = Array.from(root.querySelectorAll('.bc-nav-item-dd'));
+  const closeAllDropdowns = () => {
+    ddItems.forEach((item) => {
+      item.classList.remove('is-open');
+      item.querySelector('.bc-nav-trigger')?.setAttribute('aria-expanded', 'false');
     });
   };
 
-  render();
+  ddItems.forEach((item) => {
+    const trigger = item.querySelector('.bc-nav-trigger');
+    let hoverTimer = null;
+    trigger?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !item.classList.contains('is-open');
+      closeAllDropdowns();
+      if (willOpen) {
+        item.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+      }
+    });
+    item.addEventListener('mouseenter', () => {
+      clearTimeout(hoverTimer);
+      closeAllDropdowns();
+      item.classList.add('is-open');
+      trigger?.setAttribute('aria-expanded', 'true');
+    });
+    item.addEventListener('mouseleave', () => {
+      hoverTimer = setTimeout(() => {
+        item.classList.remove('is-open');
+        trigger?.setAttribute('aria-expanded', 'false');
+      }, 140);
+    });
+    item.querySelectorAll('a').forEach((a) => a.addEventListener('click', closeAllDropdowns));
+  });
+
+  if (window.__bcDocClickHandler) {
+    document.removeEventListener('click', window.__bcDocClickHandler);
+  }
+  window.__bcDocClickHandler = (e) => {
+    if (!e.target.closest('.bc-nav-item-dd')) closeAllDropdowns();
+  };
+  document.addEventListener('click', window.__bcDocClickHandler);
+
+  // Mobile drawer
+  const drawer = root.querySelector('#pub-mobile-drawer');
+  const backdrop = root.querySelector('#pub-drawer-backdrop');
+  const openBtn = root.querySelector('#pub-drawer-open');
+  const closeDrawer = () => {
+    drawer?.classList.remove('is-open');
+    backdrop?.classList.remove('is-open');
+    openBtn?.setAttribute('aria-expanded', 'false');
+    document.body.style.overflow = '';
+  };
+  const openDrawer = () => {
+    drawer?.classList.add('is-open');
+    backdrop?.classList.add('is-open');
+    openBtn?.setAttribute('aria-expanded', 'true');
+    document.body.style.overflow = 'hidden';
+    drawer?.querySelector('#pub-drawer-close')?.focus();
+  };
+  openBtn?.addEventListener('click', openDrawer);
+  root.querySelector('#pub-drawer-close')?.addEventListener('click', closeDrawer);
+  backdrop?.addEventListener('click', closeDrawer);
+  root.querySelectorAll('[data-drawer-close]').forEach((el) => el.addEventListener('click', closeDrawer));
+
+  if (window.__bcEscHandler) {
+    document.removeEventListener('keydown', window.__bcEscHandler);
+  }
+  window.__bcEscHandler = (e) => {
+    if (e.key === 'Escape') {
+      closeAllDropdowns();
+      closeDrawer();
+    }
+  };
+  document.addEventListener('keydown', window.__bcEscHandler);
+
+  // Theme toggles
+  const toggleTheme = () => {
+    ctx.updateState((s) => {
+      s.ui.theme = s.ui.theme === 'dark' ? 'light' : 'dark';
+    });
+  };
+  root.querySelector('#pub-theme-btn')?.addEventListener('click', toggleTheme);
+  root.querySelectorAll('[data-pub-theme-toggle]').forEach((btn) => btn.addEventListener('click', toggleTheme));
+
+  // Language switcher (structured i18n)
+  root.querySelectorAll('[data-lang-select]').forEach((sel) => {
+    sel.addEventListener('change', (e) => {
+      const next = e.target.value;
+      ctx.updateState((s) => {
+        s.ui.lang = next;
+      });
+      const meta = SUPPORTED_LANGS.find((l) => l.code === next);
+      ctx.toast?.(`Language switched to ${meta?.label || next}. Core UI translated; long guides remain in English.`, 'info');
+    });
+  });
+
+  // Smooth scroll links
+  root.querySelectorAll('[data-scroll-to]').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      document.getElementById(link.dataset.scrollTo)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
 }
 
-Object.defineProperty(__exp, "renderPricingCardsHtml", { get: () => renderPricingCardsHtml, enumerable: true });
-Object.defineProperty(__exp, "openUpgradeModal", { get: () => openUpgradeModal, enumerable: true });
+Object.defineProperty(__exp, "getStartFreeHref", { get: () => getStartFreeHref, enumerable: true });
+Object.defineProperty(__exp, "renderPublicShell", { get: () => renderPublicShell, enumerable: true });
+Object.defineProperty(__exp, "bindPublicChrome", { get: () => bindPublicChrome, enumerable: true });
+
+  };
+  __mods["src/i18n/messages.js"] = function(__exp, __req) {
+/**
+ * Structured multilingual dictionary for BillCraft public site.
+ * Translations are kept completely separate from UI/business logic.
+ * Currently full copy is authored in English (en), with localized core navigation,
+ * hero, trust signals, and primary CTAs for Hindi (hi) and Gujarati (gu).
+ */
+
+const SUPPORTED_LANGS = [
+  { code: 'en', label: 'English', native: 'English' },
+  { code: 'hi', label: 'Hindi', native: 'हिन्दी' },
+  { code: 'gu', label: 'Gujarati', native: 'ગુજરાતી' },
+];
+
+const MESSAGES = {
+  en: {
+    'nav.product': 'Product',
+    'nav.tools': 'Free Tools',
+    'nav.templates': 'Templates',
+    'nav.solutions': 'Business Solutions',
+    'nav.resources': 'Resources',
+    'nav.about': 'About',
+    'nav.signIn': 'Sign in',
+    'nav.dashboard': 'Dashboard',
+    'nav.startFree': 'Start Free',
+    'hero.title': 'Everything Your Business Needs. Free.',
+    'hero.subtitle': 'Create GST invoices, manage payments, track inventory and understand your business finances — all in one simple, privacy-conscious workspace.',
+    'hero.ctaPrimary': 'Start Using BillCraft — Free',
+    'hero.ctaSecondary': 'Explore Features',
+    'hero.trust1': 'Free core features',
+    'hero.trust2': 'No invoice watermarks',
+    'hero.trust3': 'Data ownership and privacy controls',
+    'privacy.title': 'Your Business Data Belongs to You.',
+    'final.title': 'Your Business Deserves Better Tools.',
+    'final.subtitle': 'Start managing your business with professional tools designed to make everyday work simpler.',
+    'final.cta': 'Start Using BillCraft — Free',
+    'brand.tagline': 'Business Workspace',
+  },
+  hi: {
+    'nav.product': 'प्रोडक्ट',
+    'nav.tools': 'फ्री टूल्स',
+    'nav.templates': 'टेम्प्लेट्स',
+    'nav.solutions': 'बिज़नेस सॉल्यूशंस',
+    'nav.resources': 'संसाधन',
+    'nav.about': 'हमारे बारे में',
+    'nav.signIn': 'साइन इन',
+    'nav.dashboard': 'डैशबोर्ड',
+    'nav.startFree': 'मुफ़्त शुरू करें',
+    'hero.title': 'आपके बिज़नेस की हर ज़रूरत। बिल्कुल मुफ़्त।',
+    'hero.subtitle': 'GST इनवॉइस बनाएं, पेमेंट ट्रैक करें, इन्वेंट्री मैनेज करें और अपने बिज़नेस के फाइनेंस समझें — एक सरल और प्राइवेट वर्कस्पेस में।',
+    'hero.ctaPrimary': 'BillCraft मुफ़्त शुरू करें',
+    'hero.ctaSecondary': 'फीचर्स देखें',
+    'hero.trust1': 'मुख्य फीचर्स मुफ़्त',
+    'hero.trust2': 'इनवॉइस पर कोई वॉटरमार्क नहीं',
+    'hero.trust3': 'डेटा पर पूरा आपका नियंत्रण',
+    'privacy.title': 'आपके बिज़नेस का डेटा सिर्फ आपका है।',
+    'final.title': 'आपका बिज़नेस बेहतर टूल्स का हकदार है।',
+    'final.subtitle': 'रोज़मर्रा के काम को आसान बनाने वाले प्रोफेशनल टूल्स के साथ अपने बिज़नेस को संभालें।',
+    'final.cta': 'BillCraft मुफ़्त शुरू करें',
+    'brand.tagline': 'बिज़नेस वर्कस्पेस',
+  },
+  gu: {
+    'nav.product': 'પ્રોડક્ટ',
+    'nav.tools': 'ફ્રી ટૂલ્સ',
+    'nav.templates': 'ટેમ્પલેટ્સ',
+    'nav.solutions': 'બિઝનેસ સોલ્યુશન્સ',
+    'nav.resources': 'માહિતી',
+    'nav.about': 'અમારા વિશે',
+    'nav.signIn': 'સાઇન ઇન',
+    'nav.dashboard': 'ડેશબોર્ડ',
+    'nav.startFree': 'ફ્રી શરૂ કરો',
+    'hero.title': 'તમારા બિઝનેસની દરેક જરૂરિયાત. તદ્દન ફ્રી.',
+    'hero.subtitle': 'GST ઇનવોઇસ બનાવો, પેમેન્ટ મેનેજ કરો, ઇન્વેન્ટરી ટ્રેક કરો અને તમારા બિઝનેસના હિસાબ સરળતાથી સમજો — એક પ્રાઇવેટ વર્કસ્પેસમાં.',
+    'hero.ctaPrimary': 'BillCraft ફ્રી શરૂ કરો',
+    'hero.ctaSecondary': 'ફીચર્સ જુઓ',
+    'hero.trust1': 'મુખ્ય ફીચર્સ ફ્રી',
+    'hero.trust2': 'ઇનવોઇસ પર વોટરમાર્ક નહીં',
+    'hero.trust3': 'ડેટા પર સંપૂર્ણ તમારો હક',
+    'privacy.title': 'તમારા બિઝનેસનો ડેટા તમારો જ છે.',
+    'final.title': 'તમારો બિઝનેસ વધુ સારા ટૂલ્સને લાયક છે.',
+    'final.subtitle': 'રોજિંદા કામને સરળ બનાવતા પ્રોફેશનલ ટૂલ્સ સાથે તમારા બિઝનેસનું સંચાલન શરૂ કરો.',
+    'final.cta': 'BillCraft ફ્રી શરૂ કરો',
+    'brand.tagline': 'બિઝનેસ વર્કસ્પેસ',
+  },
+};
+
+function getLang(state) {
+  const code = state?.ui?.lang || 'en';
+  return MESSAGES[code] ? code : 'en';
+}
+
+function t(key, stateOrLang = 'en') {
+  const lang = typeof stateOrLang === 'string' ? stateOrLang : getLang(stateOrLang);
+  return MESSAGES[lang]?.[key] || MESSAGES.en[key] || key;
+}
+
+Object.defineProperty(__exp, "getLang", { get: () => getLang, enumerable: true });
+Object.defineProperty(__exp, "t", { get: () => t, enumerable: true });
+Object.defineProperty(__exp, "SUPPORTED_LANGS", { get: () => SUPPORTED_LANGS, enumerable: true });
+Object.defineProperty(__exp, "MESSAGES", { get: () => MESSAGES, enumerable: true });
+
+  };
+  __mods["src/components/motion.js"] = function(__exp, __req) {
+/**
+ * Lightweight scroll-reveal animation observer with reduced-motion respect.
+ * Content stays visible immediately if IntersectionObserver is unavailable
+ * or user prefers reduced motion.
+ */
+let activeObserver = null;
+
+function initScrollReveals(root = document) {
+  if (typeof window === 'undefined') return;
+  const els = root.querySelectorAll('.bc-reveal');
+  if (!els.length) return;
+
+  const prefersReduced =
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (prefersReduced || typeof IntersectionObserver === 'undefined') {
+    els.forEach((el) => el.classList.add('is-visible'));
+    return;
+  }
+
+  if (activeObserver) {
+    activeObserver.disconnect();
+  }
+
+  activeObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          activeObserver.unobserve(entry.target);
+        }
+      }
+    },
+    { threshold: 0.08, rootMargin: '0px 0px -40px 0px' },
+  );
+
+  els.forEach((el) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.top < window.innerHeight * 0.96) {
+      el.classList.add('is-visible');
+    } else {
+      activeObserver.observe(el);
+    }
+  });
+}
+
+function bindNavScrollElevation(root = document) {
+  if (typeof window === 'undefined') return;
+  const nav = root.querySelector('.bc-nav');
+  if (!nav) return;
+  const onScroll = () => {
+    if (window.scrollY > 12) nav.classList.add('is-scrolled');
+    else nav.classList.remove('is-scrolled');
+  };
+  onScroll();
+  window.removeEventListener('scroll', window.__bcNavScrollFn || onScroll);
+  window.__bcNavScrollFn = onScroll;
+  window.addEventListener('scroll', onScroll, { passive: true });
+}
+
+Object.defineProperty(__exp, "initScrollReveals", { get: () => initScrollReveals, enumerable: true });
+Object.defineProperty(__exp, "bindNavScrollElevation", { get: () => bindNavScrollElevation, enumerable: true });
+
+  };
+  __mods["src/data/sample_preview.js"] = function(__exp, __req) {
+/**
+ * Clearly labeled illustrative example data used EXCLUSIVELY for public-facing
+ * website demonstrations (hero workspace preview, product showcase, and public
+ * template gallery). Never written into user localStorage or real workspaces.
+ */
+
+const EXAMPLE_BUSINESS = {
+  name: 'Northstar Digital Studio',
+  ownerName: 'Example Signatory',
+  tagline: 'Product Design & Engineering',
+  address: 'Example Business Park, Indiranagar',
+  city: 'Bengaluru',
+  state: 'Karnataka',
+  stateCode: '29',
+  country: 'India',
+  email: 'billing@example-studio.test',
+  phone: '',
+  taxId: '', // Intentionally blank (no fabricated GSTINs)
+  pan: '',
+  gstRegistered: true,
+  defaultCurrency: 'INR',
+  defaultTaxMode: 'gst_intra',
+  accentColor: '#2563eb',
+  template: 'studio',
+  signatureText: 'Authorized Signatory (Example)',
+  upiId: '',
+  bankName: '',
+  bankAccount: '',
+  bankIfsc: '',
+  showHsn: true,
+};
+
+const EXAMPLE_CLIENT = {
+  id: 'example_cli_1',
+  name: 'Verma Retail Solutions Pvt Ltd (Example)',
+  address: 'Example Commercial Complex, MG Road',
+  state: 'Karnataka',
+  stateCode: '29',
+  email: 'accounts@example-client.test',
+  phone: '',
+  taxId: '',
+};
+
+function buildExampleDoc(overrides = {}) {
+  return {
+    id: 'example_doc',
+    type: 'invoice',
+    number: 'INV/26-27/042',
+    issueDate: '2026-12-18',
+    dueDate: '2027-01-01',
+    status: 'sent',
+    currency: 'INR',
+    taxMode: 'gst_intra',
+    taxRate: 18,
+    pricingMode: 'exclusive',
+    placeOfSupply: '29',
+    discountType: 'none',
+    discountValue: 0,
+    shippingCharge: 0,
+    roundOffEnabled: true,
+    rcm: false,
+    showUpiQr: false,
+    showPayLink: false,
+    notes: 'Illustrative example invoice generated by BillCraft. Replace with your own business details inside the app.',
+    terms: 'Payment due within 14 days of invoice date.',
+    items: [
+      { description: 'Web Application Architecture & UI Design', hsn: '998314', qty: 1, rate: 48000, discountPct: 0, taxRate: 18 },
+      { description: 'Monthly Technical SEO & Analytics Setup', hsn: '998361', qty: 1, rate: 16500, discountPct: 0, taxRate: 18 },
+      { description: 'Cloud Performance Audit & Optimization', hsn: '998313', qty: 1, rate: 12000, discountPct: 0, taxRate: 18 },
+    ],
+    payments: [],
+    ...overrides,
+  };
+}
+
+const EXAMPLE_CASHFLOW_SERIES = [
+  { label: 'Jul', revenue: 118000, expenses: 42000 },
+  { label: 'Aug', revenue: 146000, expenses: 51000 },
+  { label: 'Sep', revenue: 132000, expenses: 48500 },
+  { label: 'Oct', revenue: 174000, expenses: 56000 },
+  { label: 'Nov', revenue: 168500, expenses: 49000 },
+  { label: 'Dec', revenue: 204500, expenses: 61500 },
+];
+
+const EXAMPLE_ACTIVITY = [
+  { number: 'INV/26-27/042', client: 'Verma Retail (Example)', amount: 90270, status: 'sent', date: '18 Dec' },
+  { number: 'INV/26-27/041', client: 'Shree Traders (Example)', amount: 44840, status: 'paid', date: '14 Dec' },
+  { number: 'QT/26-27/019', client: 'Apex Agency (Example)', amount: 65000, status: 'draft', date: '11 Dec' },
+  { number: 'INV/26-27/039', client: 'Kiran Foods (Example)', amount: 28320, status: 'overdue', date: '29 Nov' },
+];
+
+const EXAMPLE_INVENTORY = [
+  { sku: 'PRD-101', name: '80mm Thermal Receipt Printer', stock: 14, min: 5, rate: 4850, status: 'In Stock' },
+  { sku: 'PRD-104', name: 'USB Barcode Scanner (2D)', stock: 3, min: 5, rate: 2600, status: 'Low Stock' },
+  { sku: 'PRD-109', name: 'Thermal Paper Roll Pack (10s)', stock: 42, min: 10, rate: 590, status: 'In Stock' },
+  { sku: 'SVC-201', name: 'Annual Website Maintenance', stock: null, min: 0, rate: 18000, status: 'Service' },
+];
+
+const TEMPLATE_GALLERY_ITEMS = [
+  {
+    id: 'minimal',
+    templateId: 'minimal',
+    format: 'a4',
+    accent: '#0b192c',
+    name: 'Minimal Invoice',
+    category: 'Minimal',
+    badge: 'Swiss Clean',
+    desc: 'Ultra-clean typographic hierarchy with generous whitespace. Ideal for modern studios, architects and consultants.',
+    bestFor: 'Consultants, Designers',
+  },
+  {
+    id: 'professional',
+    templateId: 'executive',
+    format: 'a4',
+    accent: '#2563eb',
+    name: 'Professional Invoice',
+    category: 'Professional',
+    badge: 'Corporate',
+    desc: 'Structured navy-slate header band with clear payment summary and balanced grid suitable for B2B clients.',
+    bestFor: 'B2B Firms, IT Companies',
+  },
+  {
+    id: 'gst',
+    templateId: 'gst_boxed',
+    format: 'a4',
+    accent: '#0f172a',
+    name: 'GST Invoice (CA Boxed)',
+    category: 'GST',
+    badge: 'India GST',
+    desc: 'Classic bordered Indian tax invoice format familiar to Chartered Accountants with HSN/SAC, Place of Supply and tax breakdown.',
+    bestFor: 'Distributors, Traders, SMEs',
+  },
+  {
+    id: 'freelancer',
+    templateId: 'studio',
+    format: 'a4',
+    accent: '#059669',
+    name: 'Freelancer Invoice',
+    category: 'Freelancer',
+    badge: 'Popular',
+    desc: 'Crisp accent top rule with clean service rows, payment instructions and UPI/signature area for independent pros.',
+    bestFor: 'Freelancers, Solo Creators',
+  },
+  {
+    id: 'agency',
+    templateId: 'modern',
+    format: 'a4',
+    accent: '#2563eb',
+    name: 'Agency Invoice',
+    category: 'Agency',
+    badge: 'Bold Header',
+    desc: 'Full-width branded header banner that puts your agency identity front and center with crisp line-item readability.',
+    bestFor: 'Marketing & Dev Agencies',
+  },
+  {
+    id: 'retail',
+    templateId: 'studio',
+    format: 'thermal',
+    accent: '#0b192c',
+    name: 'Retail Invoice (80mm Thermal)',
+    category: 'Retail',
+    badge: '80mm POS',
+    desc: 'Compact receipt layout engineered for 80mm thermal POS printers in retail shops, cafes and electronics counters.',
+    bestFor: 'Retail Stores, Counters',
+  },
+  {
+    id: 'service',
+    templateId: 'classic',
+    format: 'a4',
+    accent: '#1a355a',
+    name: 'Service Invoice',
+    category: 'Service',
+    badge: 'Editorial',
+    desc: 'Timeless serif ledger aesthetic crafted for advisory, legal, accounting, coaching and professional service practices.',
+    bestFor: 'CA Firms, Coaches, Advisors',
+  },
+];
+
+Object.defineProperty(__exp, "buildExampleDoc", { get: () => buildExampleDoc, enumerable: true });
+Object.defineProperty(__exp, "EXAMPLE_BUSINESS", { get: () => EXAMPLE_BUSINESS, enumerable: true });
+Object.defineProperty(__exp, "EXAMPLE_CLIENT", { get: () => EXAMPLE_CLIENT, enumerable: true });
+Object.defineProperty(__exp, "EXAMPLE_CASHFLOW_SERIES", { get: () => EXAMPLE_CASHFLOW_SERIES, enumerable: true });
+Object.defineProperty(__exp, "EXAMPLE_ACTIVITY", { get: () => EXAMPLE_ACTIVITY, enumerable: true });
+Object.defineProperty(__exp, "EXAMPLE_INVENTORY", { get: () => EXAMPLE_INVENTORY, enumerable: true });
+Object.defineProperty(__exp, "TEMPLATE_GALLERY_ITEMS", { get: () => TEMPLATE_GALLERY_ITEMS, enumerable: true });
 
   };
   __mods["src/views/payments.js"] = function(__exp, __req) {
@@ -9689,6 +11184,484 @@ function bindPublicPayEvents(root, toast) {
 
 Object.defineProperty(__exp, "renderPublicPayView", { get: () => renderPublicPayView, enumerable: true });
 Object.defineProperty(__exp, "bindPublicPayEvents", { get: () => bindPublicPayEvents, enumerable: true });
+
+  };
+  __mods["src/views/public_pages.js"] = function(__exp, __req) {
+const { bindPublicChrome, getStartFreeHref, renderPublicShell } = __req("src/components/public_chrome.js");
+const { APP_CONFIG } = __req("src/config/pricing.js");
+const { BUSINESS_SCHOOL_ARTICLES, getArticleBySlug } = __req("src/data/articles.js");
+const { EXAMPLE_CASHFLOW_SERIES } = __req("src/data/sample_preview.js");
+const { getCurrentUser, isEmailJsConfigured, isFirebaseConfigured } = __req("src/lib/auth.js");
+const { renderCashflowChart } = __req("src/lib/charts.js");
+const { computeDocumentTotals, esc, formatMoney, getEffectiveStatus, monthKey, todayIso } = __req("src/lib/format.js");
+const { icon } = __req("src/lib/icons.js");
+let activeLearnCat = 'All';
+let referralTag = '';
+
+function renderProductPage(state) {
+  const startHref = getStartFreeHref(state);
+  const modules = [
+    { icon: 'fileText', title: 'Document Suite (6 Types)', desc: 'Tax Invoices, Proforma Invoices, Quotations, Credit Notes (linked to invoices), Debit Notes, and Delivery Challans — with separate FY numbering series, 6 templates, and A4 / A5 / 80mm Thermal POS print layouts.' },
+    { icon: 'tax', title: 'India GST & Taxation Center', desc: 'Mod-36 GSTIN validation, automatic CGST+SGST vs IGST from state codes, mixed GST slabs, tax-inclusive pricing, Reverse Charge (RCM), TDS tracking, GSTR-1 JSON export (b2b, b2cs, cdnr, hsn), and GSTR-3B preparation summaries.' },
+    { icon: 'box', title: 'Products & Live Inventory', desc: 'Separate physical goods from services, track SKUs, purchase prices, low-stock alerts, stock adjustments, movement logs, auto-deduction on new invoices, and validated bulk CSV import/export.' },
+    { icon: 'creditCard', title: 'Payments, TDS & Bank CSV Match', desc: 'Multi-payment ledger separating net cash received from TDS receivable, printable payment receipts, stateless ?pay= View & Pay links with scannable UPI QR, and bank statement CSV deposit auto-matching.' },
+    { icon: 'clock', title: 'Time Tracker & Recurring Retainers', desc: 'Persistent live Start/Stop timer and billable project log with 1-click conversion to GST invoices, plus recurring retainer scheduling drafts.' },
+    { icon: 'users', title: 'Customer CRM, Suppliers & ITC', desc: 'Customer profiles, B2B balance filters, Account Statements PDF, validated CSV import, operating expense tracking, and supplier purchase bills feeding Input Tax Credit summaries.' },
+    { icon: 'barChart', title: 'Reports & Financial Clarity', desc: 'Cash vs Accrual Profit & Loss, Invoice Aging (0–30 / 31–60 / 60+), Customer Balances, Product Performance, and clearly labeled Cashflow Estimates.' },
+    { icon: 'bot', title: 'Local Assistant & Multi-Business', desc: 'Deterministic math assistant that answers questions over your local workspace without external LLM uploads, plus completely isolated multi-business workspaces.' },
+  ];
+
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Product</span></nav>
+        <h1>One workspace for invoicing, inventory, GST and financial clarity.</h1>
+        <p>Every feature below is genuinely implemented in BillCraft and currently free to use — with zero invoice watermarks.</p>
+      </div>
+    </section>
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-benefits-grid">
+          ${modules
+            .map(
+              (m) => `
+              <article class="bc-benefit-card">
+                <span class="bc-benefit-icon">${icon(m.icon, 21)}</span>
+                <h3>${esc(m.title)}</h3>
+                <p>${esc(m.desc)}</p>
+              </article>`,
+            )
+            .join('')}
+        </div>
+        <div class="bc-cta-band" style="margin-top:56px;">
+          <h2>Try the full BillCraft workspace today.</h2>
+          <p>Create your free profile and finish GST setup in about 60 seconds.</p>
+          <div class="bc-cta-band-actions">
+            <a href="${startHref}" class="bc-btn bc-btn-light bc-btn-lg">Start Using BillCraft — Free ${icon('arrowRight', 15)}</a>
+            <a href="#/tools" class="bc-btn bc-btn-secondary bc-btn-lg" style="background:rgba(255,255,255,0.1);color:#fff;border-color:rgba(255,255,255,0.28);">Try Free Tools First</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/product', contentHtml: body });
+}
+
+function renderSolutionsPage(state) {
+  const startHref = getStartFreeHref(state);
+  const solutions = [
+    {
+      icon: 'user',
+      title: 'Freelancers & Independent Professionals',
+      desc: 'Send clean quotes, log billable hours with the built-in Time Tracker, invoice Indian clients in INR with GST or global clients in USD/EUR/GBP, and accept UPI payments without friction.',
+      points: ['Live timer → 1-click GST invoice', 'TDS deduction tracking (26AS ready)', 'Zero-watermark PDFs & UPI QR codes', 'Multi-currency export support'],
+    },
+    {
+      icon: 'store',
+      title: 'Retail Shops, Traders & Distributors',
+      desc: 'Print compact 80mm thermal POS receipts or A5/A4 GST bills, track SKU stock quantities with automatic deduction and low-stock alerts, and manage supplier purchase bills for ITC review.',
+      points: ['80mm Thermal POS & A5 Compact layouts', 'Tax-inclusive (MRP) GST pricing mode', 'Live inventory & movement logs', 'Bulk CSV import for products & customers'],
+    },
+    {
+      icon: 'briefcase',
+      title: 'Agencies, Studios & Consultancies',
+      desc: 'Manage multiple client retainers, separate business workspaces if you run more than one entity, compare cash vs accrual P&L, and match incoming NEFT/UPI deposits from bank CSVs.',
+      points: ['Isolated multi-business switcher', 'Recurring retainer drafting', 'Bank statement CSV auto-reconciliation', 'Customer account statements & aging'],
+    },
+    {
+      icon: 'tax',
+      title: 'Small Businesses Preparing Monthly GST',
+      desc: 'Stay organized before handing records to your Chartered Accountant. Validate GSTINs, track HSN/SAC summaries, separate Credit/Debit Notes, and export GSTR-1 JSON in seconds.',
+      points: ['Mod-36 GSTIN checksum validation', 'GSTR-1 JSON export (b2b, b2cs, cdnr, hsn)', 'GSTR-3B preparation summary with ITC', 'Sales & tax CSV registers'],
+    },
+  ];
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Business Solutions</span></nav>
+        <h1>Tailored workflows for how you actually work.</h1>
+        <p>Whether you bill hourly as a solo developer, run a retail counter, or manage an agency — BillCraft keeps everyday finance calm and structured.</p>
+      </div>
+    </section>
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-solutions-grid">
+          ${solutions
+            .map(
+              (s) => `
+              <article class="bc-solution-card">
+                <span class="bc-benefit-icon">${icon(s.icon, 21)}</span>
+                <h2 style="font-size:21px;margin:0;">${esc(s.title)}</h2>
+                <p style="font-size:14.5px;line-height:1.65;color:var(--bc-text-muted);margin:0;">${esc(s.desc)}</p>
+                <ul class="bc-check-list" style="margin:6px 0 10px;">
+                  ${s.points.map((pt) => `<li>${icon('checkCircle', 15)} <span>${esc(pt)}</span></li>`).join('')}
+                </ul>
+                <a href="${startHref}" class="bc-btn bc-btn-primary bc-btn-sm" style="align-self:flex-start;">Start Free ${icon('arrowRight', 14)}</a>
+              </article>`,
+            )
+            .join('')}
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/solutions', contentHtml: body });
+}
+
+function renderLearnHubPage(state) {
+  const cats = ['All', ...Array.from(new Set(BUSINESS_SCHOOL_ARTICLES.map((a) => a.category)))];
+  const visible = BUSINESS_SCHOOL_ARTICLES.filter((a) => activeLearnCat === 'All' || a.category === activeLearnCat);
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Business School</span></nav>
+        <h1>BillCraft Business School</h1>
+        <p>Practical, jargon-free guides on Indian GST basics, invoicing best practices, payment collection, profit math, freelancer finances, and inventory fundamentals.</p>
+      </div>
+    </section>
+    <section class="bc-sec" style="padding-top:36px;">
+      <div class="bc-container">
+        <div class="bc-chip-row" style="margin-bottom:28px;">
+          ${cats.map((c) => `<button type="button" class="bc-chip ${activeLearnCat === c ? 'is-active' : ''}" data-learn-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+        </div>
+        <div class="bc-articles-grid">
+          ${visible
+            .map(
+              (a) => `
+              <a href="#/learn/${a.slug}" class="bc-article-card">
+                <span class="bc-article-cat">${esc(a.category)}</span>
+                <h3>${esc(a.title)}</h3>
+                <p>${esc(a.summary)}</p>
+                <div class="bc-article-meta">
+                  <span>${esc(a.readTime)} · ${esc(a.updated)}</span>
+                  <span style="color:var(--bc-primary-text);font-weight:600;">Read →</span>
+                </div>
+              </a>`,
+            )
+            .join('')}
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/learn', contentHtml: body });
+}
+
+function renderArticlePage(state, slug) {
+  const article = getArticleBySlug(slug);
+  if (!article) return renderLearnHubPage(state);
+  const others = BUSINESS_SCHOOL_ARTICLES.filter((a) => a.slug !== slug).slice(0, 3);
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs">
+          <a href="#/">Home</a><span>/</span><a href="#/learn">Business School</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">${esc(article.category)}</span>
+        </nav>
+        <div style="font-size:12.5px;font-weight:700;color:var(--bc-primary-text);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:10px;">
+          ${esc(article.category)} · ${esc(article.readTime)} · Updated ${esc(article.updated)}
+        </div>
+        <h1>${esc(article.title)}</h1>
+        <p>${esc(article.summary)}</p>
+      </div>
+    </section>
+    <section class="bc-sec" style="padding-top:42px;">
+      <div class="bc-container bc-reader-layout">
+        <aside class="bc-toc" aria-label="Table of contents">
+          <h4>On this page</h4>
+          ${article.sections.map((s) => `<a href="#sec-${esc(s.id)}" data-scroll-to="sec-${esc(s.id)}">${esc(s.heading)}</a>`).join('')}
+          ${
+            article.relatedTools?.length
+              ? `<h4 style="margin-top:20px;">Related free tools</h4>
+                 ${article.relatedTools.map((tl) => `<a href="${tl.href}" style="color:var(--bc-primary-text);font-weight:600;">${esc(tl.label)} →</a>`).join('')}`
+              : ''
+          }
+        </aside>
+        <article class="bc-prose">
+          ${article.sections
+            .map(
+              (s) => `
+              <section id="sec-${esc(s.id)}">
+                <h2>${esc(s.heading)}</h2>
+                ${s.paragraphs.map((p) => `<p>${esc(p)}</p>`).join('')}
+                ${s.bullets ? `<ul>${s.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+                ${s.callout ? `<div class="bc-callout is-emerald">${esc(s.callout)}</div>` : ''}
+              </section>`,
+            )
+            .join('')}
+          <div class="bc-callout" style="margin-top:36px;">
+            <strong>Educational Note:</strong> This guide is provided for general business literacy and is not formal tax or legal advice. Always verify current GST rules, HSN/SAC rates, and compliance obligations with your Chartered Accountant or official CBIC notifications.
+          </div>
+          <div style="margin-top:36px;padding-top:24px;border-top:1px solid var(--bc-border);">
+            <h3 style="margin-top:0;">Continue learning</h3>
+            <div style="display:flex;flex-wrap:wrap;gap:12px;">
+              ${others.map((o) => `<a href="#/learn/${o.slug}" class="bc-btn bc-btn-secondary bc-btn-sm">${esc(o.title)}</a>`).join('')}
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: `/learn/${slug}`, contentHtml: body });
+}
+
+function renderAboutPage(state) {
+  const startHref = getStartFreeHref(state);
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">About</span></nav>
+        <h1>Built to make essential business tools calm, honest and free.</h1>
+        <p>BillCraft started with a straightforward goal: independent professionals, small businesses, agencies, and retailers in India deserve clean, trustworthy software without confusing bloat or paywalls blocking basic invoices.</p>
+      </div>
+    </section>
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-eco-grid">
+          <article class="bc-eco-card">
+            <div class="bc-eco-card-head"><span class="bc-eco-icon">${icon('wand', 19)}</span><h3>1. Simplicity</h3></div>
+            <p class="bc-text-muted" style="font-size:14.5px;line-height:1.65;margin:0;">Business management should not feel complicated. Every workflow — from GST setup to printing an 80mm receipt or exporting GSTR-1 JSON — is designed for clarity first.</p>
+          </article>
+          <article class="bc-eco-card">
+            <div class="bc-eco-card-head"><span class="bc-eco-icon">${icon('gift', 19)}</span><h3>2. Freedom</h3></div>
+            <p class="bc-text-muted" style="font-size:14.5px;line-height:1.65;margin:0;">Essential business functionality should remain free. Right now, every implemented feature in BillCraft is unlocked with zero invoice watermarks.</p>
+          </article>
+          <article class="bc-eco-card">
+            <div class="bc-eco-card-head"><span class="bc-eco-icon">${icon('shield', 19)}</span><h3>3. Trust</h3></div>
+            <p class="bc-text-muted" style="font-size:14.5px;line-height:1.65;margin:0;">Business data belongs to the user. We explain clearly where data lives, never fabricate statistics or testimonials, and give full JSON/CSV portability.</p>
+          </article>
+        </div>
+
+        <div class="bc-tool-panel" style="margin-top:36px;">
+          <h2 style="font-size:22px;margin:0 0 12px;">India First, Global Ready</h2>
+          <p class="bc-text-muted" style="font-size:15px;line-height:1.7;margin:0 0 16px;">BillCraft is crafted around real Indian business needs — Indian Financial Year numbering, Mod-36 GSTIN validation, CGST/SGST vs IGST, HSN/SAC codes, TDS splits, UPI QR codes, and GSTR preparation — while supporting USD, EUR, GBP, AUD, and CAD for international client billing.</p>
+          <a href="${startHref}" class="bc-btn bc-btn-primary">Start Using BillCraft — Free ${icon('arrowRight', 15)}</a>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/about', contentHtml: body });
+}
+
+function renderPrivacyPage(state) {
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Privacy &amp; Data Ownership</span></nav>
+        <h1>Your Business Data Belongs to You.</h1>
+        <p>Plain-language documentation explaining exactly how BillCraft stores, backs up, syncs, and shares information — with no vague security buzzwords.</p>
+      </div>
+    </section>
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-benefits-grid">
+          <article class="bc-benefit-card">
+            <span class="bc-benefit-icon">${icon('database', 20)}</span>
+            <h3>Local Storage (Default)</h3>
+            <p>All invoices, quotes, customers, suppliers, inventory items, expenses, and time entries are saved strictly inside your own browser’s <code>localStorage</code> by default. If you clear browser data without a backup, local records are deleted.</p>
+          </article>
+          <article class="bc-benefit-card">
+            <span class="bc-benefit-icon is-emerald">${icon('globe', 20)}</span>
+            <h3>Optional Cloud Synchronisation</h3>
+            <p>Signed-in Google or Cloud Email users may optionally enable Firebase Cloud Firestore sync in Settings. When enabled, workspace data is stored under your isolated account path (<code>users/{uid}/workspaces/{bizId}</code>) subject to Firebase security rules.</p>
+          </article>
+          <article class="bc-benefit-card">
+            <span class="bc-benefit-icon is-amber">${icon('download', 20)}</span>
+            <h3>Backup, Restore &amp; Portability</h3>
+            <p>Export a complete versioned JSON v2.0 backup anytime and restore it on any device using Merge or Overwrite. You can also export CSV registers and GSTR-1 JSON with zero lock-in.</p>
+          </article>
+          <article class="bc-benefit-card">
+            <span class="bc-benefit-icon is-navy">${icon('link', 20)}</span>
+            <h3>Shared Document Privacy (?pay= Links)</h3>
+            <p>Stateless View &amp; Pay links encode minimal payment fields (business name, UPI ID, invoice #, amount due, due date) in URL Base64 — never sent to a BillCraft database. Pages carrying <code>?pay=</code> automatically emit <code>noindex, nofollow</code>. Note: because stateless links carry no server state, anyone with the exact link URL can view those encoded fields until paid or ignored; revocable server-managed links require a future backend.</p>
+          </article>
+        </div>
+
+        <div class="bc-tool-panel" style="margin-top:32px;">
+          <h2 style="font-size:20px;margin:0 0 14px;">External Services Used by BillCraft</h2>
+          <div class="bc-table-wrap">
+            <table class="bc-table">
+              <thead><tr><th>Service</th><th>Status</th><th>Purpose &amp; Data Scope</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Firebase Authentication</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isFirebaseConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Optional Google Sign-In &amp; Cloud Email/Password accounts. Public client config lives in <code>src/config/pricing.js</code>.</td></tr>
+                <tr><td><strong>Firebase Cloud Firestore</strong></td><td><span class="bc-badge bc-badge-neutral">Opt-in Only</span></td><td>Optional cross-device sync only when you explicitly turn it on in Settings. Requires your Firebase project rules to be active.</td></tr>
+                <tr><td><strong>EmailJS</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isEmailJsConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Sends one-time welcome email on new account signup (name, email, app URL). Never receives invoice contents.</td></tr>
+                <tr><td><strong>Google Tag (GTM-PVPF2HDN)</strong></td><td><span class="bc-badge bc-badge-neutral">Loaded in Head</span></td><td>Site-level tag configured in the repository HTML header. BillCraft never pushes invoice records, GSTINs, or client financial values to analytics.</td></tr>
+                <tr><td><strong>Google Fonts</strong></td><td><span class="bc-badge bc-badge-neutral">Optional CDN</span></td><td>Loads Inter, Plus Jakarta Sans &amp; JetBrains Mono with automatic system font fallbacks if offline.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/privacy', contentHtml: body });
+}
+
+function renderSnapshotPage(state) {
+  const user = getCurrentUser();
+  const isReal = Boolean(user && state?.documents?.length > 0);
+  const cur = state?.business?.defaultCurrency || 'INR';
+
+  let monthLabel = new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  let revenue = 204500;
+  let expenses = 61500;
+  let outstanding = 90270;
+  let invCount = 12;
+  let series = EXAMPLE_CASHFLOW_SERIES;
+
+  if (isReal) {
+    const mk = monthKey(todayIso());
+    const invs = state.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
+    invCount = invs.filter((d) => monthKey(d.issueDate) === mk).length;
+    revenue = 0;
+    outstanding = 0;
+    for (const inv of invs) {
+      const t = computeDocumentTotals(inv);
+      for (const p of inv.payments || []) {
+        if (monthKey(p.date) === mk) revenue += Number(p.amount || 0);
+      }
+      if (!inv.payments?.length && inv.status === 'paid' && monthKey(inv.issueDate) === mk) revenue += t.total;
+      if (getEffectiveStatus(inv) !== 'paid' && getEffectiveStatus(inv) !== 'draft') outstanding += t.balanceDue;
+    }
+    expenses = (state.expenses || [])
+      .filter((e) => (e.currency || cur) === cur && monthKey(e.date) === mk)
+      .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+    const now = new Date();
+    series = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const lbl = d.toLocaleDateString('en-US', { month: 'short' });
+      let rev = 0;
+      for (const inv of invs) {
+        for (const p of inv.payments || []) if (monthKey(p.date) === k) rev += Number(p.amount || 0);
+      }
+      const exp = (state.expenses || []).filter((e) => monthKey(e.date) === k).reduce((s, e) => s + Number(e.amount || 0), 0);
+      series.push({ label: lbl, revenue: rev, expenses: exp });
+    }
+  }
+
+  const net = revenue - expenses;
+  const body = `
+    <section class="bc-sub-hero bc-no-print">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Business Snapshot</span></nav>
+        <h1>Monthly Business Snapshot</h1>
+        <p>${
+          isReal
+            ? `Generated live from your BillCraft workspace (${esc(state.business.name || 'Your Business')}). Print or save as PDF anytime.`
+            : 'See a clean monthly summary of revenue, expenses, outstanding dues, and net cash flow — clearly labeled example shown below until you sign in.'
+        }</p>
+      </div>
+    </section>
+    <section class="bc-sec" style="padding-top:36px;">
+      <div class="bc-container">
+        <div class="bc-tool-panel" style="max-width:860px;margin:0 auto;">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid var(--bc-border);">
+            <div>
+              <span class="bc-badge ${isReal ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="margin-bottom:6px;">
+                ${isReal ? 'Live Workspace Report' : 'Illustrative Example Preview'}
+              </span>
+              <h2 style="margin:4px 0 0;font-size:24px;">${esc(isReal ? state.business.name || 'Your Business' : 'Northstar Digital Studio (Example)')}</h2>
+              <span class="bc-text-sm bc-text-muted">Period: ${esc(monthLabel)} · Currency: ${esc(cur)}</span>
+            </div>
+            <div class="bc-no-print" style="display:flex;gap:10px;">
+              <button type="button" class="bc-btn bc-btn-primary" id="snap-print-btn">${icon('printer', 15)} Download PDF / Print</button>
+              ${!isReal ? `<a href="${getStartFreeHref(state)}" class="bc-btn bc-btn-secondary">Use Your Real Data</a>` : ''}
+            </div>
+          </div>
+
+          <div class="bc-frame-kpis" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:22px;">
+            <div class="bc-frame-kpi"><span>Revenue Collected</span><strong>${esc(formatMoney(revenue, cur, { compact: true }))}</strong><small class="is-up">${invCount} invoices</small></div>
+            <div class="bc-frame-kpi"><span>Operating Expenses</span><strong>${esc(formatMoney(expenses, cur, { compact: true }))}</strong><small class="is-warn">Recorded this month</small></div>
+            <div class="bc-frame-kpi"><span>Net Cash Flow</span><strong style="color:${net >= 0 ? 'var(--bc-emerald-text)' : 'var(--bc-danger-text)'};">${esc(formatMoney(net, cur, { compact: true }))}</strong><small class="is-up">Revenue − Expenses</small></div>
+            <div class="bc-frame-kpi"><span>Total Outstanding</span><strong>${esc(formatMoney(outstanding, cur, { compact: true }))}</strong><small class="is-red">Awaiting payment</small></div>
+          </div>
+
+          <div class="bc-frame-chart-card">
+            <div class="bc-frame-chart-head"><span>6-Month Revenue vs Expenses Trend</span><span>${esc(cur)}</span></div>
+            ${renderCashflowChart(series, cur)}
+          </div>
+          <p class="bc-text-xs bc-text-muted" style="margin:14px 0 0;">Generated client-side by BillCraft. ${isReal ? 'No financial numbers left your device.' : 'Sign in and record real invoices to generate your personal PDF snapshot.'}</p>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/snapshot', contentHtml: body });
+}
+
+function renderReferralPage(state) {
+  const cleanTag = referralTag.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '').slice(0, 24);
+  const shareUrl = `${APP_CONFIG.websiteUrl}${cleanTag ? `?ref=${encodeURIComponent(cleanTag)}` : ''}`;
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Share &amp; Referral</span></nav>
+        <h1>Share BillCraft with fellow business owners</h1>
+        <p>Help freelancers, shopkeepers, and agencies switch to clean, watermark-free GST billing and free business tools.</p>
+      </div>
+    </section>
+    <section class="bc-sec" style="padding-top:36px;">
+      <div class="bc-container" style="max-width:760px;">
+        <div class="bc-tool-panel bc-form-stack">
+          <label class="bc-field">
+            <span>Create your custom share link tag (optional)</span>
+            <input type="text" class="bc-input" id="ref-tag-input" value="${esc(referralTag)}" placeholder="e.g. yourname-studio" />
+          </label>
+          <div class="bc-result-box" style="padding:16px;">
+            <span class="bc-text-xs bc-text-muted">Your Shareable Link</span>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+              <code id="ref-link-out" style="flex:1;padding:10px 12px;font-size:13px;word-break:break-all;">${esc(shareUrl)}</code>
+              <button type="button" class="bc-btn bc-btn-primary" id="ref-copy-btn">${icon('copy', 15)} Copy Link</button>
+            </div>
+          </div>
+          <div class="bc-callout" style="font-size:13.5px;margin:0;">
+            <strong>Transparent Program Status:</strong> Because BillCraft currently unlocks all core features for free with no paid plans active and no custom referral backend server, referral links do <em>not</em> automatically track signups or issue monetary/credit rewards yet. Participation is completely optional and exists purely for sharing.
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/referral', contentHtml: body });
+}
+
+function bindPublicPageEvents(root, ctx, pageKey = '') {
+  bindPublicChrome(root, ctx);
+  if (pageKey === 'learn') {
+    root.querySelectorAll('[data-learn-cat]').forEach((btn) =>
+      btn.addEventListener('click', () => { activeLearnCat = btn.dataset.learnCat; ctx.rerender(); }),
+    );
+  }
+  if (pageKey === 'snapshot') {
+    root.querySelector('#snap-print-btn')?.addEventListener('click', () => window.print());
+  }
+  if (pageKey === 'referral') {
+    root.querySelector('#ref-tag-input')?.addEventListener('input', (e) => {
+      referralTag = e.target.value;
+      const clean = referralTag.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '').slice(0, 24);
+      const out = root.querySelector('#ref-link-out');
+      if (out) out.textContent = `${APP_CONFIG.websiteUrl}${clean ? `?ref=${encodeURIComponent(clean)}` : ''}`;
+    });
+    root.querySelector('#ref-copy-btn')?.addEventListener('click', async () => {
+      const txt = root.querySelector('#ref-link-out')?.textContent || APP_CONFIG.websiteUrl;
+      try {
+        await navigator.clipboard.writeText(txt);
+        ctx.toast?.('Share link copied!', 'success');
+      } catch {
+        ctx.toast?.('Select the link and press Ctrl+C.', 'info');
+      }
+    });
+  }
+}
+
+Object.defineProperty(__exp, "renderProductPage", { get: () => renderProductPage, enumerable: true });
+Object.defineProperty(__exp, "renderSolutionsPage", { get: () => renderSolutionsPage, enumerable: true });
+Object.defineProperty(__exp, "renderLearnHubPage", { get: () => renderLearnHubPage, enumerable: true });
+Object.defineProperty(__exp, "renderArticlePage", { get: () => renderArticlePage, enumerable: true });
+Object.defineProperty(__exp, "renderAboutPage", { get: () => renderAboutPage, enumerable: true });
+Object.defineProperty(__exp, "renderPrivacyPage", { get: () => renderPrivacyPage, enumerable: true });
+Object.defineProperty(__exp, "renderSnapshotPage", { get: () => renderSnapshotPage, enumerable: true });
+Object.defineProperty(__exp, "renderReferralPage", { get: () => renderReferralPage, enumerable: true });
+Object.defineProperty(__exp, "bindPublicPageEvents", { get: () => bindPublicPageEvents, enumerable: true });
 
   };
   __mods["src/views/recurring.js"] = function(__exp, __req) {
@@ -11527,6 +13500,219 @@ Object.defineProperty(__exp, "renderSuppliersView", { get: () => renderSuppliers
 Object.defineProperty(__exp, "bindSuppliersEvents", { get: () => bindSuppliersEvents, enumerable: true });
 
   };
+  __mods["src/views/templates_gallery.js"] = function(__exp, __req) {
+const { bindPublicChrome, renderPublicShell } = __req("src/components/public_chrome.js");
+const { buildExampleDoc, EXAMPLE_BUSINESS, EXAMPLE_CLIENT, TEMPLATE_GALLERY_ITEMS } = __req("src/data/sample_preview.js");
+const { esc } = __req("src/lib/format.js");
+const { icon } = __req("src/lib/icons.js");
+const { renderDocumentHtml } = __req("src/lib/templates.js");
+let activeCategory = 'All';
+let selectedAccent = '';
+let compareIds = ['minimal', 'gst'];
+
+const CATEGORIES = ['All', 'Minimal', 'Professional', 'GST', 'Freelancer', 'Agency', 'Retail', 'Service'];
+
+function renderTemplateCard(tpl) {
+  const accent = selectedAccent || tpl.accent;
+  const doc = buildExampleDoc({
+    template: tpl.templateId,
+    accentColor: accent,
+    printFormat: tpl.format,
+  });
+  const isComparing = compareIds.includes(tpl.id);
+  const useHref = `#/builder?type=invoice&template=${encodeURIComponent(tpl.templateId)}&accent=${encodeURIComponent(accent)}&format=${encodeURIComponent(tpl.format)}`;
+  return `
+    <article class="bc-tpl-card">
+      <div class="bc-tpl-stage">
+        <div class="bc-tpl-scaler ${tpl.format === 'thermal' ? 'is-thermal' : ''}">
+          ${renderDocumentHtml(
+            doc,
+            EXAMPLE_CLIENT,
+            { ...EXAMPLE_BUSINESS, accentColor: accent, template: tpl.templateId },
+            { previewMode: true, printFormat: tpl.format },
+          )}
+        </div>
+      </div>
+      <div class="bc-tpl-meta">
+        <div class="bc-tpl-meta-head">
+          <h3>${esc(tpl.name)}</h3>
+          <span class="bc-badge bc-badge-neutral">${esc(tpl.badge)}</span>
+        </div>
+        <p>${esc(tpl.desc)}</p>
+        <div class="bc-text-xs bc-text-muted"><strong>Best for:</strong> ${esc(tpl.bestFor)}</div>
+        <div class="bc-tpl-actions">
+          <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-tpl-preview="${esc(tpl.id)}">${icon('eye', 14)} Preview</button>
+          <button type="button" class="bc-btn ${isComparing ? 'bc-btn-navy' : 'bc-btn-ghost'} bc-btn-sm" data-tpl-compare="${esc(tpl.id)}">${isComparing ? 'Compared' : 'Compare'}</button>
+          <a href="${useHref}" class="bc-btn bc-btn-primary bc-btn-sm" style="margin-left:auto;">Use</a>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderTemplatesGalleryView(state) {
+  const visible = TEMPLATE_GALLERY_ITEMS.filter((t) => activeCategory === 'All' || t.category === activeCategory);
+  const swatches = ['#2563eb', '#0b192c', '#059669', '#4f46e5', '#b45309', '#be123c'];
+
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs" aria-label="Breadcrumb">
+          <a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Invoice Templates</span>
+        </nav>
+        <h1>Invoice Template Gallery</h1>
+        <p>Preview 7 clean, watermark-free designs engineered for Indian GST compliance — from minimal studio layouts to CA-boxed tax invoices and 80mm retail thermal receipts.</p>
+      </div>
+    </section>
+
+    <section class="bc-sec" style="padding-top:36px;">
+      <div class="bc-container">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin-bottom:28px;">
+          <div class="bc-chip-row" role="tablist" aria-label="Filter templates by style">
+            ${CATEGORIES.map((c) => `<button type="button" class="bc-chip ${activeCategory === c ? 'is-active' : ''}" data-tpl-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+          </div>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;">
+            <div class="bc-swatch-row" aria-label="Preview accent color">
+              <span class="bc-text-xs bc-text-muted">Color:</span>
+              <button type="button" class="bc-chip ${selectedAccent === '' ? 'is-active' : ''}" data-tpl-swatch="" style="padding:4px 10px;font-size:11.5px;">Default</button>
+              ${swatches.map((hex) => `<button type="button" class="bc-swatch ${selectedAccent === hex ? 'is-active' : ''}" data-tpl-swatch="${hex}" style="background:${hex};" aria-label="Preview color ${hex}"></button>`).join('')}
+            </div>
+            <button type="button" class="bc-btn bc-btn-navy bc-btn-sm" id="tpl-open-compare">Compare Selected (${compareIds.length}/2)</button>
+          </div>
+        </div>
+
+        <div class="bc-tpl-grid">
+          ${visible.map(renderTemplateCard).join('')}
+        </div>
+
+        <p class="bc-text-xs bc-text-muted" style="text-align:center;margin-top:26px;">
+          All previews show illustrative example data. Clicking “Use” launches the selected layout, color, and print format directly inside the BillCraft Invoice Builder.
+        </p>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/templates', contentHtml: body });
+}
+
+function openPreviewModal(tpl) {
+  const host = document.getElementById('modal-host');
+  if (!host) return;
+  const accent = selectedAccent || tpl.accent;
+  const doc = buildExampleDoc({ template: tpl.templateId, accentColor: accent, printFormat: tpl.format });
+  const useHref = `#/builder?type=invoice&template=${encodeURIComponent(tpl.templateId)}&accent=${encodeURIComponent(accent)}&format=${encodeURIComponent(tpl.format)}`;
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-xl" role="dialog" aria-modal="true" aria-label="${esc(tpl.name)} preview">
+        <div class="bc-modal-head">
+          <div>
+            <h2 class="bc-modal-title">${esc(tpl.name)}</h2>
+            <p class="bc-modal-sub">${esc(tpl.desc)} · Illustrative example preview</p>
+          </div>
+          <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body">
+          <div class="bc-tool-doc-preview" style="max-height:66vh;overflow:auto;">
+            ${renderDocumentHtml(doc, EXAMPLE_CLIENT, { ...EXAMPLE_BUSINESS, accentColor: accent, template: tpl.templateId }, { previewMode: true, printFormat: tpl.format })}
+          </div>
+          <div class="bc-modal-foot">
+            <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Close</button>
+            <a href="${useHref}" class="bc-btn bc-btn-primary" data-modal-close>Use This Template ${icon('arrowRight', 15)}</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]') || el.tagName === 'A') host.innerHTML = '';
+    }),
+  );
+}
+
+function openCompareModal() {
+  const host = document.getElementById('modal-host');
+  if (!host) return;
+  const items = compareIds.map((id) => TEMPLATE_GALLERY_ITEMS.find((t) => t.id === id)).filter(Boolean);
+  if (items.length < 2) return;
+  host.innerHTML = `
+    <div class="bc-modal-backdrop" data-modal-close>
+      <div class="bc-modal bc-modal-xl" role="dialog" aria-modal="true" aria-label="Compare invoice templates">
+        <div class="bc-modal-head">
+          <div>
+            <h2 class="bc-modal-title">Compare Invoice Designs</h2>
+            <p class="bc-modal-sub">Side-by-side comparison using the exact same illustrative invoice data.</p>
+          </div>
+          <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+        </div>
+        <div class="bc-modal-body">
+          <div class="bc-compare-grid">
+            ${items
+              .map((tpl) => {
+                const accent = selectedAccent || tpl.accent;
+                const doc = buildExampleDoc({ template: tpl.templateId, accentColor: accent, printFormat: tpl.format });
+                const useHref = `#/builder?type=invoice&template=${encodeURIComponent(tpl.templateId)}&accent=${encodeURIComponent(accent)}&format=${encodeURIComponent(tpl.format)}`;
+                return `
+                  <div class="bc-compare-col">
+                    <h4><span>${esc(tpl.name)}</span><a href="${useHref}" class="bc-btn bc-btn-primary bc-btn-sm" data-modal-close>Use</a></h4>
+                    <div style="overflow:hidden;border-radius:10px;">
+                      <div class="bc-compare-scale">
+                        ${renderDocumentHtml(doc, EXAMPLE_CLIENT, { ...EXAMPLE_BUSINESS, accentColor: accent, template: tpl.templateId }, { previewMode: true, printFormat: tpl.format === 'thermal' ? 'a4' : tpl.format })}
+                      </div>
+                    </div>
+                  </div>`;
+              })
+              .join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  host.querySelectorAll('[data-modal-close]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if (e.target === el || el.closest('button[data-modal-close]') || el.tagName === 'A') host.innerHTML = '';
+    }),
+  );
+}
+
+function bindTemplatesGalleryEvents(root, ctx) {
+  bindPublicChrome(root, ctx);
+
+  root.querySelectorAll('[data-tpl-cat]').forEach((btn) =>
+    btn.addEventListener('click', () => { activeCategory = btn.dataset.tplCat; ctx.rerender(); }),
+  );
+  root.querySelectorAll('[data-tpl-swatch]').forEach((btn) =>
+    btn.addEventListener('click', () => { selectedAccent = btn.dataset.tplSwatch; ctx.rerender(); }),
+  );
+  root.querySelectorAll('[data-tpl-preview]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const tpl = TEMPLATE_GALLERY_ITEMS.find((t) => t.id === btn.dataset.tplPreview);
+      if (tpl) openPreviewModal(tpl);
+    }),
+  );
+  root.querySelectorAll('[data-tpl-compare]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.tplCompare;
+      if (compareIds.includes(id)) {
+        if (compareIds.length > 1) compareIds = compareIds.filter((x) => x !== id);
+      } else {
+        compareIds = [compareIds[compareIds.length - 1] || 'minimal', id].slice(-2);
+      }
+      ctx.rerender();
+    }),
+  );
+  root.querySelector('#tpl-open-compare')?.addEventListener('click', () => {
+    if (compareIds.length < 2) {
+      ctx.toast?.('Pick two designs to compare side by side.', 'info');
+      return;
+    }
+    openCompareModal();
+  });
+}
+
+Object.defineProperty(__exp, "renderTemplatesGalleryView", { get: () => renderTemplatesGalleryView, enumerable: true });
+Object.defineProperty(__exp, "bindTemplatesGalleryEvents", { get: () => bindTemplatesGalleryEvents, enumerable: true });
+
+  };
   __mods["src/views/time_tracker.js"] = function(__exp, __req) {
 const { addDaysIso, esc, formatDate, formatMoney, round2, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
@@ -11847,6 +14033,1035 @@ function bindTimeTrackerEvents(root, ctx) {
 
 Object.defineProperty(__exp, "renderTimeTrackerView", { get: () => renderTimeTrackerView, enumerable: true });
 Object.defineProperty(__exp, "bindTimeTrackerEvents", { get: () => bindTimeTrackerEvents, enumerable: true });
+
+  };
+  __mods["src/views/tools.js"] = function(__exp, __req) {
+const { bindPublicChrome, getStartFreeHref, renderPublicShell } = __req("src/components/public_chrome.js");
+const { HSN_SAC_DATABASE } = __req("src/data/hsn_sac.js");
+const { buildExampleDoc, EXAMPLE_BUSINESS, EXAMPLE_CLIENT } = __req("src/data/sample_preview.js");
+const { amountInWords, buildUpiUri, computeDocumentTotals, esc, formatMoney, round2, todayIso } = __req("src/lib/format.js");
+const { icon } = __req("src/lib/icons.js");
+const { computeGstinCheckDigit, INDIAN_STATES, validateGstin } = __req("src/lib/india.js");
+const { qrSvg } = __req("src/lib/qr.js");
+const { INVOICE_TEMPLATES, PRINT_FORMATS, renderDocumentHtml } = __req("src/lib/templates.js");
+const FREE_TOOLS = [
+  {
+    slug: 'gst-calculator',
+    name: 'GST Calculator',
+    category: 'GST & Tax',
+    badge: 'Most Used',
+    icon: 'calculator',
+    shortDesc: 'Calculate inclusive or exclusive Indian GST with CGST, SGST, and IGST splits and amount in words.',
+    seoTitle: 'Free GST Calculator India — Inclusive & Exclusive CGST/SGST/IGST | BillCraft',
+    seoDesc: 'Free Indian GST calculator for 5%, 12%, 18%, and 28% slabs. Instantly split CGST + SGST vs IGST for tax-inclusive or tax-exclusive amounts.',
+  },
+  {
+    slug: 'gst-invoice-generator',
+    name: 'GST Invoice Generator',
+    category: 'Documents',
+    badge: 'No Signup',
+    icon: 'fileText',
+    shortDesc: 'Create, preview, and print a clean watermark-free GST tax invoice directly in your browser.',
+    seoTitle: 'Free GST Invoice Generator (No Login, No Watermark) | BillCraft',
+    seoDesc: 'Generate professional Indian GST tax invoices online for free. Auto CGST/SGST/IGST, HSN/SAC, amounts in words, and A4 PDF printing with zero watermarks.',
+  },
+  {
+    slug: 'gstin-validator',
+    name: 'GSTIN Validator',
+    category: 'GST & Tax',
+    badge: 'Mod-36 Check',
+    icon: 'shield',
+    shortDesc: 'Verify any 15-character Indian GSTIN format, state code, embedded PAN, and Mod-36 checksum digit.',
+    seoTitle: 'Free GSTIN Validator (Mod-36 Checksum, State & PAN) | BillCraft',
+    seoDesc: 'Validate Indian 15-character GSTIN numbers offline with the official Mod-36 checksum algorithm. Extract state name, state code, and PAN instantly.',
+  },
+  {
+    slug: 'quotation-generator',
+    name: 'Quotation Generator',
+    category: 'Documents',
+    badge: 'Fast',
+    icon: 'filePlus',
+    shortDesc: 'Prepare itemized client quotations with validity terms, GST calculation, and print-ready PDF output.',
+    seoTitle: 'Free Quotation Generator Online (India GST Ready) | BillCraft',
+    seoDesc: 'Create clean business quotes and estimates online for free with itemized GST, validity terms, and print-ready A4 PDF output.',
+  },
+  {
+    slug: 'profit-margin-calculator',
+    name: 'Profit Margin Calculator',
+    category: 'Finance',
+    badge: 'Pricing',
+    icon: 'trendingUp',
+    shortDesc: 'Calculate gross profit margin, markup percentage, selling price, and ex-GST net profit.',
+    seoTitle: 'Free Profit Margin & Markup Calculator (Ex-GST) | BillCraft',
+    seoDesc: 'Compare profit margin vs markup percentage accurately excluding GST. Find optimal selling prices for products and services in INR.',
+  },
+  {
+    slug: 'invoice-template-generator',
+    name: 'Invoice Template Generator',
+    category: 'Design',
+    badge: 'Customizer',
+    icon: 'palette',
+    shortDesc: 'Customize BillCraft’s 6 templates, 6 accent colors, and A4/A5/80mm thermal sizes with live preview.',
+    seoTitle: 'Free Invoice Template Generator & Customizer | BillCraft',
+    seoDesc: 'Customize professional GST invoice templates across 6 layouts, accent colors, and A4, A5, or 80mm thermal POS formats.',
+  },
+  {
+    slug: 'credit-note-generator',
+    name: 'Credit Note Generator',
+    category: 'Documents',
+    badge: 'GST Linked',
+    icon: 'fileMinus',
+    shortDesc: 'Draft a formatted GST credit note linked to an original invoice number with tax split and print preview.',
+    seoTitle: 'Free GST Credit Note Generator Online | BillCraft',
+    seoDesc: 'Create and print clean Indian GST credit notes linked to original invoices for returns, discounts, or billing corrections.',
+  },
+  {
+    slug: 'debit-note-generator',
+    name: 'Debit Note Generator',
+    category: 'Documents',
+    badge: 'GST Linked',
+    icon: 'filePlus',
+    shortDesc: 'Generate a clean GST debit note for additional charges or upward price adjustments.',
+    seoTitle: 'Free GST Debit Note Generator Online | BillCraft',
+    seoDesc: 'Generate printable GST debit notes referencing an original invoice for supplementary charges or price revisions.',
+  },
+  {
+    slug: 'upi-qr-generator',
+    name: 'UPI QR Generator',
+    category: 'Payments',
+    badge: 'Offline QR',
+    icon: 'qr',
+    shortDesc: 'Create a scannable GPay/PhonePe/Paytm UPI QR code entirely offline in your browser and download SVG or PNG.',
+    seoTitle: 'Free UPI QR Code Generator (Offline, Download SVG/PNG) | BillCraft',
+    seoDesc: 'Generate scannable UPI payment QR codes offline with optional fixed INR amount and note. Works with GPay, PhonePe, Paytm, and BHIM.',
+  },
+  {
+    slug: 'hsn-sac-lookup',
+    name: 'HSN / SAC Lookup',
+    category: 'GST & Tax',
+    badge: 'Searchable',
+    icon: 'search',
+    shortDesc: 'Quickly search common Indian HSN (goods) and SAC (services) codes with typical GST slab rates.',
+    seoTitle: 'Free HSN & SAC Code Lookup (India GST Rates) | BillCraft',
+    seoDesc: 'Search common Indian HSN codes for goods and SAC codes for services with typical GST slabs. Copy codes in one click for your invoices.',
+  },
+];
+
+function getToolMeta(slug) {
+  return FREE_TOOLS.find((tool) => tool.slug === slug) || null;
+}
+
+// Local transient state for tools (never touches user workspace localStorage)
+const calcState = { amount: 10000, rate: 18, mode: 'exclusive', supply: 'intra' };
+const marginState = { cost: 800, sell: 1000, gstRate: 18, gstIncluded: false };
+let gstinInput = '';
+const upiState = { upiId: '', payeeName: '', amount: '', note: '' };
+let hsnQuery = '';
+let hsnFilter = 'all';
+const tplCustom = { template: 'studio', accent: '#2563eb', format: 'a4', type: 'invoice' };
+
+function makeToolDocState(type = 'invoice') {
+  return {
+    type,
+    number: type === 'quote' ? 'QT/26-27/001' : type === 'credit_note' ? 'CN/26-27/001' : type === 'debit_note' ? 'DN/26-27/001' : 'INV/26-27/001',
+    issueDate: todayIso(),
+    dueDate: todayIso(),
+    sellerName: '',
+    sellerState: '29',
+    sellerGstin: '',
+    clientName: '',
+    clientState: '29',
+    clientGstin: '',
+    refNumber: '',
+    reason: type === 'credit_note' ? 'Sales return / billing adjustment' : type === 'debit_note' ? 'Additional service / price revision' : '',
+    taxMode: 'gst_intra',
+    template: 'studio',
+    accent: '#2563eb',
+    notes: '',
+    terms: type === 'quote' ? 'Quotation valid for 30 days from date of issue.' : 'Payment due within 14 days.',
+    items: [{ description: 'Professional Service / Product', hsn: '998314', qty: 1, rate: 10000, taxRate: 18 }],
+  };
+}
+
+const docStates = {
+  invoice: makeToolDocState('invoice'),
+  quote: makeToolDocState('quote'),
+  credit_note: makeToolDocState('credit_note'),
+  debit_note: makeToolDocState('debit_note'),
+};
+
+function renderBreadcrumbs(toolName = '') {
+  return `
+    <nav class="bc-breadcrumbs bc-no-print" aria-label="Breadcrumb">
+      <a href="#/">Home</a>
+      <span>/</span>
+      ${toolName ? `<a href="#/tools">Free Tools</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">${esc(toolName)}</span>` : `<span style="color:var(--bc-text);font-weight:600;">Free Tools</span>`}
+    </nav>
+  `;
+}
+
+function renderRelatedToolsBar(currentSlug) {
+  const others = FREE_TOOLS.filter((x) => x.slug !== currentSlug).slice(0, 3);
+  return `
+    <section class="bc-sec bc-sec-alt bc-no-print">
+      <div class="bc-container">
+        <div class="bc-sec-head is-left" style="margin-bottom:28px;">
+          <span class="bc-sec-kicker">More Free Tools</span>
+          <h2 style="font-size:1.65rem;">Continue working without creating an account</h2>
+        </div>
+        <div class="bc-tools-grid">
+          ${others
+            .map(
+              (o) => `
+              <a href="#/tools/${o.slug}" class="bc-tool-card">
+                <div class="bc-tool-card-top">
+                  <span class="bc-tool-icon">${icon(o.icon, 19)}</span>
+                  <span class="bc-tool-tag">${esc(o.badge)}</span>
+                </div>
+                <h3>${esc(o.name)}</h3>
+                <p>${esc(o.shortDesc)}</p>
+                <span class="bc-tool-cta">Open tool ${icon('arrowRight', 14)}</span>
+              </a>`,
+            )
+            .join('')}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderDirectoryView(state) {
+  const startHref = getStartFreeHref(state);
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        ${renderBreadcrumbs()}
+        <h1>Free Business &amp; GST Tools</h1>
+        <p>Fast, privacy-friendly calculators, generators, and lookups built for Indian freelancers, agencies, and small businesses. Everything runs locally in your browser — no login, no watermarks.</p>
+      </div>
+    </section>
+    <section class="bc-sec">
+      <div class="bc-container">
+        <div class="bc-tools-grid">
+          ${FREE_TOOLS.map(
+            (tool) => `
+            <a href="#/tools/${tool.slug}" class="bc-tool-card">
+              <div class="bc-tool-card-top">
+                <span class="bc-tool-icon">${icon(tool.icon, 20)}</span>
+                <span class="bc-tool-tag">${esc(tool.badge)}</span>
+              </div>
+              <h3>${esc(tool.name)}</h3>
+              <p>${esc(tool.shortDesc)}</p>
+              <span class="bc-tool-cta">Launch ${esc(tool.category)} tool ${icon('arrowRight', 14)}</span>
+            </a>`,
+          ).join('')}
+        </div>
+        <div class="bc-cta-band" style="margin-top:64px;">
+          <h2>Need saved clients, inventory, and GSTR-1 exports?</h2>
+          <p>Move seamlessly from individual tools into the complete free BillCraft workspace.</p>
+          <div class="bc-cta-band-actions">
+            <a href="${startHref}" class="bc-btn bc-btn-light bc-btn-lg">Start Using BillCraft — Free ${icon('arrowRight', 15)}</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/tools', contentHtml: body });
+}
+
+function computeGstCalc() {
+  const amt = Math.max(0, Number(calcState.amount) || 0);
+  const rate = Math.max(0, Number(calcState.rate) || 0);
+  let base = 0;
+  let gst = 0;
+  let gross = 0;
+  if (calcState.mode === 'inclusive') {
+    gross = amt;
+    base = rate > 0 ? amt / (1 + rate / 100) : amt;
+    gst = gross - base;
+  } else {
+    base = amt;
+    gst = base * (rate / 100);
+    gross = base + gst;
+  }
+  base = round2(base);
+  gst = round2(gst);
+  gross = round2(gross);
+  const cgst = calcState.supply === 'intra' ? round2(gst / 2) : 0;
+  const sgst = calcState.supply === 'intra' ? round2(gst - cgst) : 0;
+  const igst = calcState.supply === 'inter' ? gst : 0;
+  return { base, gst, gross, cgst, sgst, igst };
+}
+
+function renderGstCalcBody() {
+  const r = computeGstCalc();
+  return `
+    <div class="bc-tool-layout">
+      <div class="bc-tool-panel bc-form-stack">
+        <div class="bc-seg bc-seg-full">
+          <button type="button" class="bc-seg-btn ${calcState.mode === 'exclusive' ? 'active' : ''}" data-gc-mode="exclusive">GST Exclusive (Add GST)</button>
+          <button type="button" class="bc-seg-btn ${calcState.mode === 'inclusive' ? 'active' : ''}" data-gc-mode="inclusive">GST Inclusive (Remove GST)</button>
+        </div>
+        <label class="bc-field">
+          <span>${calcState.mode === 'inclusive' ? 'Gross Amount (incl. GST) — INR' : 'Net Amount (before GST) — INR'}</span>
+          <input type="number" min="0" step="0.01" class="bc-input" id="gc-amount" value="${esc(calcState.amount)}" style="font-size:18px;font-weight:700;" />
+        </label>
+        <div>
+          <span class="bc-text-sm" style="font-weight:600;display:block;margin-bottom:8px;">GST Slab Rate</span>
+          <div class="bc-chip-row">
+            ${[0, 5, 12, 18, 28]
+              .map((slab) => `<button type="button" class="bc-chip ${calcState.rate === slab ? 'is-active' : ''}" data-gc-rate="${slab}">${slab}%</button>`)
+              .join('')}
+          </div>
+        </div>
+        <label class="bc-field">
+          <span>Custom GST Rate (%)</span>
+          <input type="number" min="0" max="100" step="0.1" class="bc-input" id="gc-rate-custom" value="${esc(calcState.rate)}" />
+        </label>
+        <div class="bc-seg bc-seg-full">
+          <button type="button" class="bc-seg-btn ${calcState.supply === 'intra' ? 'active' : ''}" data-gc-supply="intra">Intra-state (CGST + SGST)</button>
+          <button type="button" class="bc-seg-btn ${calcState.supply === 'inter' ? 'active' : ''}" data-gc-supply="inter">Inter-state (IGST)</button>
+        </div>
+      </div>
+
+      <div class="bc-tool-panel">
+        <div class="bc-result-box" id="gc-results">
+          <span class="bc-text-xs bc-text-muted" style="text-transform:uppercase;font-weight:700;letter-spacing:0.06em;">Total Invoice Value</span>
+          <div class="bc-result-big">${esc(formatMoney(r.gross, 'INR'))}</div>
+          <div class="bc-text-xs bc-text-muted">${esc(amountInWords(r.gross, 'INR'))}</div>
+          <div style="margin-top:8px;">
+            <div class="bc-result-line"><span>Taxable Value (Base Amount)</span><strong>${esc(formatMoney(r.base, 'INR'))}</strong></div>
+            ${
+              calcState.supply === 'intra'
+                ? `<div class="bc-result-line"><span>CGST (${round2(calcState.rate / 2)}%)</span><strong>${esc(formatMoney(r.cgst, 'INR'))}</strong></div>
+                   <div class="bc-result-line"><span>SGST (${round2(calcState.rate / 2)}%)</span><strong>${esc(formatMoney(r.sgst, 'INR'))}</strong></div>`
+                : `<div class="bc-result-line"><span>IGST (${calcState.rate}%)</span><strong>${esc(formatMoney(r.igst, 'INR'))}</strong></div>`
+            }
+            <div class="bc-result-line"><span>Total GST Amount</span><strong style="color:var(--bc-primary-text);">${esc(formatMoney(r.gst, 'INR'))}</strong></div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;">
+            <button type="button" class="bc-btn bc-btn-secondary" id="gc-copy-btn">${icon('copy', 15)} Copy Breakdown</button>
+            <a href="#/tools/gst-invoice-generator" class="bc-btn bc-btn-primary">Create GST Invoice ${icon('arrowRight', 15)}</a>
+          </div>
+        </div>
+        <div class="bc-callout" style="font-size:13.5px;margin-top:18px;">
+          <strong>Formula used:</strong> ${
+            calcState.mode === 'inclusive'
+              ? 'Base = Gross ÷ (1 + Rate / 100). GST = Gross − Base.'
+              : 'GST = Base × (Rate / 100). Gross = Base + GST.'
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderGstinBody() {
+  const res = gstinInput ? validateGstin(gstinInput) : null;
+  const expectedDigit =
+    gstinInput.trim().length >= 14 ? computeGstinCheckDigit(gstinInput.trim().toUpperCase().replace(/\s+/g, '').slice(0, 14)) : '';
+  return `
+    <div class="bc-tool-layout">
+      <div class="bc-tool-panel bc-form-stack">
+        <label class="bc-field">
+          <span>Enter 15-character Indian GSTIN</span>
+          <input type="text" maxlength="18" class="bc-input" id="gv-input" value="${esc(gstinInput)}" placeholder="e.g. 29XXXXX1234X1Z?" style="font-family:var(--bc-font-mono);font-size:17px;text-transform:uppercase;letter-spacing:0.06em;" />
+        </label>
+        <p class="bc-text-sm bc-text-muted" style="margin:0;">Checks happen 100% locally in your browser using the official Mod-36 checksum formula — your GSTIN is never transmitted to any server.</p>
+        <div class="bc-callout" style="font-size:13.5px;margin:0;">
+          <strong>What this validates:</strong> Length (15 chars), valid Indian state code (first 2 digits), PAN structure (chars 3–12), entity code, literal “Z”, and the 15th Mod-36 check digit.<br/><br/>
+          <em>Note:</em> Offline validation confirms mathematical structure. To verify live active/cancelled registration status, check the official GST Portal.
+        </div>
+      </div>
+
+      <div class="bc-tool-panel">
+        <div class="bc-result-box" id="gv-results">
+          ${
+            !res || res.empty
+              ? `<div style="padding:18px 0;text-align:center;" class="bc-text-muted">Type a 15-character GSTIN on the left to inspect its state code, PAN, and checksum digit.</div>`
+              : `
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span class="bc-badge ${res.valid ? 'bc-badge-paid' : 'bc-badge-overdue'}" style="font-size:13px;padding:6px 12px;">
+                    ${res.valid ? 'Valid Structure & Checksum' : 'Invalid GSTIN'}
+                  </span>
+                </div>
+                <p style="margin:4px 0 8px;font-weight:600;color:${res.valid ? 'var(--bc-emerald-text)' : 'var(--bc-danger-text)'};">${esc(res.message)}</p>
+                <div class="bc-result-line"><span>Format Check</span><strong>${res.formatOk ? 'Passed' : 'Failed'}</strong></div>
+                <div class="bc-result-line"><span>Mod-36 Checksum</span><strong>${res.checksumOk ? 'Matched' : expectedDigit ? `Mismatch (expected "${esc(expectedDigit)}")` : 'Failed'}</strong></div>
+                <div class="bc-result-line"><span>State / UT</span><strong>${res.stateName ? `${esc(res.stateName)} (${esc(res.stateCode)})` : '—'}</strong></div>
+                <div class="bc-result-line"><span>Embedded PAN</span><strong style="font-family:var(--bc-font-mono);">${esc(res.pan || '—')}</strong></div>
+              `
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderMarginBody() {
+  const cost = Math.max(0, Number(marginState.cost) || 0);
+  const sellRaw = Math.max(0, Number(marginState.sell) || 0);
+  const rate = Math.max(0, Number(marginState.gstRate) || 0);
+  const sellExGst = marginState.gstIncluded && rate > 0 ? round2(sellRaw / (1 + rate / 100)) : round2(sellRaw);
+  const gstAmt = round2(sellExGst * (rate / 100));
+  const sellInclGst = round2(sellExGst + gstAmt);
+  const profit = round2(sellExGst - cost);
+  const marginPct = sellExGst > 0 ? round2((profit / sellExGst) * 100) : 0;
+  const markupPct = cost > 0 ? round2((profit / cost) * 100) : 0;
+
+  return `
+    <div class="bc-tool-layout">
+      <div class="bc-tool-panel bc-form-stack">
+        <label class="bc-field">
+          <span>Cost Price (ex-GST) — INR</span>
+          <input type="number" min="0" step="0.01" class="bc-input" id="pm-cost" value="${esc(marginState.cost)}" />
+        </label>
+        <label class="bc-field">
+          <span>Selling Price — INR</span>
+          <input type="number" min="0" step="0.01" class="bc-input" id="pm-sell" value="${esc(marginState.sell)}" />
+        </label>
+        <label class="bc-field">
+          <span>GST Rate (%)</span>
+          <select class="bc-input" id="pm-gst">
+            ${[0, 5, 12, 18, 28].map((r) => `<option value="${r}" ${r === marginState.gstRate ? 'selected' : ''}>${r}% GST</option>`).join('')}
+          </select>
+        </label>
+        <label class="bc-checkbox">
+          <input type="checkbox" id="pm-incl" ${marginState.gstIncluded ? 'checked' : ''} />
+          <span>My selling price already includes GST (MRP / Tax-Inclusive)</span>
+        </label>
+      </div>
+      <div class="bc-tool-panel">
+        <div class="bc-result-box" id="pm-results">
+          <span class="bc-text-xs bc-text-muted" style="text-transform:uppercase;font-weight:700;letter-spacing:0.06em;">Net Profit (ex-GST)</span>
+          <div class="bc-result-big" style="color:${profit >= 0 ? 'var(--bc-emerald-text)' : 'var(--bc-danger-text)'};">${esc(formatMoney(profit, 'INR'))}</div>
+          <div class="bc-result-line"><span>Gross Profit Margin</span><strong>${marginPct}%</strong></div>
+          <div class="bc-result-line"><span>Markup Percentage</span><strong>${markupPct}%</strong></div>
+          <div class="bc-result-line"><span>Taxable Revenue (ex-GST)</span><strong>${esc(formatMoney(sellExGst, 'INR'))}</strong></div>
+          <div class="bc-result-line"><span>GST Collected (not profit)</span><strong>${esc(formatMoney(gstAmt, 'INR'))}</strong></div>
+          <div class="bc-result-line"><span>Final Customer Price (incl. GST)</span><strong>${esc(formatMoney(sellInclGst, 'INR'))}</strong></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderUpiBody() {
+  const validId = upiState.upiId.trim().includes('@');
+  const uri = validId
+    ? buildUpiUri({
+        upiId: upiState.upiId.trim(),
+        payeeName: upiState.payeeName.trim() || 'Merchant',
+        amount: Number(upiState.amount) || 0,
+        note: upiState.note.trim(),
+      })
+    : '';
+  const svg = uri ? qrSvg(uri, 220, '#0b192c', '#ffffff') : '';
+  return `
+    <div class="bc-tool-layout">
+      <div class="bc-tool-panel bc-form-stack">
+        <label class="bc-field">
+          <span>Your UPI ID (VPA) *</span>
+          <input type="text" class="bc-input" id="uq-id" value="${esc(upiState.upiId)}" placeholder="yourname@bankhandle" />
+        </label>
+        <label class="bc-field">
+          <span>Business / Payee Name</span>
+          <input type="text" class="bc-input" id="uq-name" value="${esc(upiState.payeeName)}" placeholder="Your Business Name" />
+        </label>
+        <div class="bc-form-grid-2">
+          <label class="bc-field">
+            <span>Fixed Amount (INR, optional)</span>
+            <input type="number" min="0" step="0.01" class="bc-input" id="uq-amount" value="${esc(upiState.amount)}" placeholder="Leave blank for open amount" />
+          </label>
+          <label class="bc-field">
+            <span>Payment Note / Invoice #</span>
+            <input type="text" class="bc-input" id="uq-note" value="${esc(upiState.note)}" placeholder="e.g. INV/26-27/042" />
+          </label>
+        </div>
+        <p class="bc-text-xs bc-text-muted" style="margin:0;">Generated 100% offline using BillCraft’s built-in ISO/IEC 18004 QR encoder. No third-party QR API receives your UPI ID.</p>
+      </div>
+      <div class="bc-tool-panel">
+        <div class="bc-result-box" id="uq-results" style="align-items:center;text-align:center;">
+          ${
+            svg
+              ? `<div style="background:#fff;padding:18px;border-radius:14px;border:1px solid var(--bc-border);display:inline-flex;">${svg}</div>
+                 <div class="bc-text-sm" style="font-weight:600;">${esc(upiState.payeeName || 'UPI Payment')}</div>
+                 <div class="bc-text-xs bc-text-muted">${esc(upiState.upiId)}${Number(upiState.amount) > 0 ? ` · ${esc(formatMoney(Number(upiState.amount), 'INR'))}` : ''}</div>
+                 <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:6px;">
+                   <button type="button" class="bc-btn bc-btn-primary" id="uq-dl-svg">${icon('download', 15)} Download SVG</button>
+                   <button type="button" class="bc-btn bc-btn-secondary" id="uq-copy-uri">${icon('copy', 15)} Copy UPI Link</button>
+                 </div>`
+              : `<div style="padding:36px 12px;" class="bc-text-muted">Enter a valid UPI ID containing <code>@</code> (e.g. <code>business@okaxis</code>) to generate a scannable QR code offline.</div>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderHsnBody() {
+  const q = hsnQuery.trim().toLowerCase();
+  const matches = HSN_SAC_DATABASE.filter((row) => {
+    if (hsnFilter !== 'all' && row.type !== hsnFilter) return false;
+    if (!q) return true;
+    return row.code.includes(q) || row.desc.toLowerCase().includes(q) || row.category.toLowerCase().includes(q);
+  });
+  return `
+    <div class="bc-tool-panel bc-form-stack">
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
+        <input type="search" class="bc-input" id="hsn-search" value="${esc(hsnQuery)}" placeholder="Search by code, product, or service (e.g. 998314, laptop, software, tea)..." style="max-width:480px;flex:1;" />
+        <div class="bc-chip-row">
+          <button type="button" class="bc-chip ${hsnFilter === 'all' ? 'is-active' : ''}" data-hsn-filter="all">All (${HSN_SAC_DATABASE.length})</button>
+          <button type="button" class="bc-chip ${hsnFilter === 'SAC' ? 'is-active' : ''}" data-hsn-filter="SAC">SAC Services</button>
+          <button type="button" class="bc-chip ${hsnFilter === 'HSN' ? 'is-active' : ''}" data-hsn-filter="HSN">HSN Goods</button>
+        </div>
+      </div>
+      <div class="bc-table-wrap">
+        <table class="bc-table">
+          <thead><tr><th>Code</th><th>Type</th><th>Category</th><th>Description</th><th class="bc-num">Typical GST</th><th></th></tr></thead>
+          <tbody id="hsn-tbody">
+            ${
+              matches.length
+                ? matches
+                    .map(
+                      (r) => `
+                      <tr>
+                        <td><strong><code>${esc(r.code)}</code></strong></td>
+                        <td><span class="bc-badge ${r.type === 'SAC' ? 'bc-badge-paid' : 'bc-badge-neutral'}">${esc(r.type)}</span></td>
+                        <td>${esc(r.category)}</td>
+                        <td style="max-width:420px;">${esc(r.desc)}</td>
+                        <td class="bc-num"><strong>${r.rate}%</strong></td>
+                        <td><button type="button" class="bc-btn bc-btn-ghost bc-btn-sm" data-copy-code="${esc(r.code)}">${icon('copy', 13)} Copy</button></td>
+                      </tr>`,
+                    )
+                    .join('')
+                : `<tr><td colspan="6" style="text-align:center;padding:28px;" class="bc-text-muted">No matching HSN/SAC codes found. Try a broader term.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="bc-text-xs bc-text-muted" style="margin:0;">Reference list of commonly used Indian codes. Always confirm the current applicable rate with your Chartered Accountant or official CBIC notifications before filing GST returns.</p>
+    </div>
+  `;
+}
+
+function renderDocToolPreview(d) {
+  const sellerObj = {
+    name: d.sellerName || 'Your Business Name',
+    state: INDIAN_STATES.find((s) => s.code === d.sellerState)?.name || '',
+    stateCode: d.sellerState,
+    taxId: d.sellerGstin,
+    gstRegistered: d.taxMode !== 'none',
+    defaultCurrency: 'INR',
+    accentColor: d.accent,
+    template: d.template,
+    showHsn: true,
+  };
+  const clientObj = {
+    name: d.clientName || 'Client / Customer Name',
+    state: INDIAN_STATES.find((s) => s.code === d.clientState)?.name || '',
+    stateCode: d.clientState,
+    taxId: d.clientGstin,
+  };
+  const docObj = {
+    type: d.type,
+    number: d.number,
+    issueDate: d.issueDate,
+    dueDate: d.dueDate,
+    status: 'sent',
+    currency: 'INR',
+    taxMode: d.sellerState === d.clientState ? 'gst_intra' : 'gst_inter',
+    taxRate: 18,
+    placeOfSupply: d.clientState,
+    template: d.template,
+    accentColor: d.accent,
+    referenceNumber: d.refNumber,
+    notes: [d.reason ? `Reason: ${d.reason}` : '', d.notes].filter(Boolean).join('\n'),
+    terms: d.terms,
+    items: d.items.map((it) => ({
+      description: it.description,
+      hsn: it.hsn,
+      qty: Number(it.qty) || 0,
+      rate: Number(it.rate) || 0,
+      taxRate: Number(it.taxRate) || 0,
+      discountPct: 0,
+    })),
+    payments: [],
+  };
+  return renderDocumentHtml(docObj, clientObj, sellerObj, { previewMode: true });
+}
+
+function renderDocGeneratorBody(docKey) {
+  const d = docStates[docKey];
+  const isNote = docKey === 'credit_note' || docKey === 'debit_note';
+  const totals = computeDocumentTotals({
+    ...d,
+    taxMode: d.sellerState === d.clientState ? 'gst_intra' : 'gst_inter',
+    items: d.items.map((it) => ({ ...it, qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, taxRate: Number(it.taxRate) || 0 })),
+  });
+  return `
+    <div class="bc-tool-layout" style="grid-template-columns:minmax(0,0.92fr) minmax(0,1.2fr);">
+      <div class="bc-tool-panel bc-form-stack bc-no-print">
+        <div class="bc-form-grid-2">
+          <label class="bc-field"><span>Your Business Name</span><input type="text" class="bc-input" data-td="sellerName" value="${esc(d.sellerName)}" placeholder="Your Company" /></label>
+          <label class="bc-field"><span>Document #</span><input type="text" class="bc-input" data-td="number" value="${esc(d.number)}" /></label>
+        </div>
+        <div class="bc-form-grid-2">
+          <label class="bc-field"><span>Your State</span>
+            <select class="bc-input" data-td="sellerState">${INDIAN_STATES.map((s) => `<option value="${s.code}" ${s.code === d.sellerState ? 'selected' : ''}>${esc(s.name)} (${s.code})</option>`).join('')}</select>
+          </label>
+          <label class="bc-field"><span>Your GSTIN (optional)</span><input type="text" class="bc-input" data-td="sellerGstin" value="${esc(d.sellerGstin)}" placeholder="Leave blank if unregistered" /></label>
+        </div>
+        <div class="bc-form-grid-2">
+          <label class="bc-field"><span>Client / Customer Name</span><input type="text" class="bc-input" data-td="clientName" value="${esc(d.clientName)}" placeholder="Customer Name" /></label>
+          <label class="bc-field"><span>Place of Supply</span>
+            <select class="bc-input" data-td="clientState">${INDIAN_STATES.map((s) => `<option value="${s.code}" ${s.code === d.clientState ? 'selected' : ''}>${esc(s.name)} (${s.code})</option>`).join('')}</select>
+          </label>
+        </div>
+        ${
+          isNote
+            ? `<div class="bc-form-grid-2">
+                <label class="bc-field"><span>Original Invoice #</span><input type="text" class="bc-input" data-td="refNumber" value="${esc(d.refNumber)}" placeholder="INV/26-27/..." /></label>
+                <label class="bc-field"><span>Reason</span><input type="text" class="bc-input" data-td="reason" value="${esc(d.reason)}" /></label>
+              </div>`
+            : ''
+        }
+        <div class="bc-form-grid-2">
+          <label class="bc-field"><span>Issue Date</span><input type="date" class="bc-input" data-td="issueDate" value="${esc(d.issueDate)}" /></label>
+          <label class="bc-field"><span>${docKey === 'quote' ? 'Valid Until' : 'Due Date'}</span><input type="date" class="bc-input" data-td="dueDate" value="${esc(d.dueDate)}" /></label>
+        </div>
+        <div class="bc-form-grid-2">
+          <label class="bc-field"><span>Template</span>
+            <select class="bc-input" data-td="template">${INVOICE_TEMPLATES.map((t) => `<option value="${t.id}" ${t.id === d.template ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+          </label>
+          <label class="bc-field"><span>Accent Color</span>
+            <input type="color" class="bc-input" data-td="accent" value="${esc(d.accent)}" style="height:40px;padding:4px;" />
+          </label>
+        </div>
+
+        <div style="border-top:1px solid var(--bc-border);padding-top:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <strong class="bc-text-sm">Line Items</strong>
+            <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="td-add-item">${icon('plus', 13)} Add Item</button>
+          </div>
+          <div id="td-items-wrap" class="bc-form-stack" style="gap:10px;">
+            ${d.items
+              .map(
+                (it, idx) => `
+                <div style="padding:10px;border-radius:10px;background:var(--bc-bg);border:1px solid var(--bc-border);display:grid;gap:8px;">
+                  <div style="display:flex;gap:8px;">
+                    <input type="text" class="bc-input" data-ti="${idx}" data-tf="description" value="${esc(it.description)}" placeholder="Description" style="flex:1;" />
+                    ${d.items.length > 1 ? `<button type="button" class="bc-icon-btn bc-danger-icon" data-td-del="${idx}" aria-label="Remove item">${icon('trash', 14)}</button>` : ''}
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 0.7fr 1fr 0.75fr;gap:8px;">
+                    <input type="text" class="bc-input" data-ti="${idx}" data-tf="hsn" value="${esc(it.hsn)}" placeholder="HSN/SAC" />
+                    <input type="number" min="0" step="1" class="bc-input" data-ti="${idx}" data-tf="qty" value="${esc(it.qty)}" placeholder="Qty" />
+                    <input type="number" min="0" step="0.01" class="bc-input" data-ti="${idx}" data-tf="rate" value="${esc(it.rate)}" placeholder="Rate ₹" />
+                    <select class="bc-input" data-ti="${idx}" data-tf="taxRate">
+                      ${[0, 5, 12, 18, 28].map((r) => `<option value="${r}" ${Number(it.taxRate) === r ? 'selected' : ''}>${r}%</option>`).join('')}
+                    </select>
+                  </div>
+                </div>`,
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="bc-mini-row" style="padding:10px 12px;border-radius:10px;background:var(--bc-primary-soft);font-size:14px;">
+          <span>Total (${d.sellerState === d.clientState ? 'CGST + SGST' : 'IGST'})</span>
+          <strong id="td-total-val">${esc(formatMoney(totals.total, 'INR'))}</strong>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:10px;">
+          <button type="button" class="bc-btn bc-btn-primary" id="td-print-btn">${icon('printer', 15)} Print / Save PDF</button>
+          <a href="#/builder?type=${encodeURIComponent(docKey)}&template=${encodeURIComponent(d.template)}&accent=${encodeURIComponent(d.accent)}" class="bc-btn bc-btn-secondary">Save &amp; Manage in BillCraft ${icon('arrowRight', 14)}</a>
+        </div>
+      </div>
+
+      <div class="bc-tool-doc-preview" id="td-preview-box">
+        ${renderDocToolPreview(d)}
+      </div>
+    </div>
+  `;
+}
+
+function renderTemplateCustomizerBody() {
+  const doc = buildExampleDoc({
+    type: tplCustom.type,
+    number: tplCustom.type === 'quote' ? 'QT/26-27/019' : 'INV/26-27/042',
+    template: tplCustom.template,
+    accentColor: tplCustom.accent,
+    printFormat: tplCustom.format,
+  });
+  return `
+    <div class="bc-tool-layout" style="grid-template-columns:340px minmax(0,1fr);">
+      <div class="bc-tool-panel bc-form-stack">
+        <div>
+          <span class="bc-text-sm" style="font-weight:600;display:block;margin-bottom:8px;">Template Design</span>
+          <div class="bc-chip-row">
+            ${INVOICE_TEMPLATES.map((t) => `<button type="button" class="bc-chip ${tplCustom.template === t.id ? 'is-active' : ''}" data-tc-tpl="${t.id}">${esc(t.name)}</button>`).join('')}
+          </div>
+        </div>
+        <div>
+          <span class="bc-text-sm" style="font-weight:600;display:block;margin-bottom:8px;">Print Size</span>
+          <div class="bc-chip-row">
+            ${PRINT_FORMATS.map((f) => `<button type="button" class="bc-chip ${tplCustom.format === f.id ? 'is-active' : ''}" data-tc-fmt="${f.id}">${esc(f.name)}</button>`).join('')}
+          </div>
+        </div>
+        <div>
+          <span class="bc-text-sm" style="font-weight:600;display:block;margin-bottom:8px;">Brand Color</span>
+          <div class="bc-swatch-row">
+            ${['#2563eb', '#0b192c', '#059669', '#4f46e5', '#b45309', '#be123c']
+              .map((c) => `<button type="button" class="bc-swatch ${tplCustom.accent === c ? 'is-active' : ''}" data-tc-acc="${c}" style="background:${c};" aria-label="Color ${c}"></button>`)
+              .join('')}
+          </div>
+        </div>
+        <div class="bc-seg bc-seg-full">
+          <button type="button" class="bc-seg-btn ${tplCustom.type === 'invoice' ? 'active' : ''}" data-tc-type="invoice">Tax Invoice</button>
+          <button type="button" class="bc-seg-btn ${tplCustom.type === 'quote' ? 'active' : ''}" data-tc-type="quote">Quotation</button>
+        </div>
+        <a href="#/builder?type=${encodeURIComponent(tplCustom.type)}&template=${encodeURIComponent(tplCustom.template)}&accent=${encodeURIComponent(tplCustom.accent)}&format=${encodeURIComponent(tplCustom.format)}" class="bc-btn bc-btn-primary bc-btn-block">Use This Design in BillCraft ${icon('arrowRight', 15)}</a>
+        <p class="bc-text-xs bc-text-muted" style="margin:0;">Preview displays illustrative example data. Clicking above opens your customized style inside the real BillCraft Builder.</p>
+      </div>
+      <div class="bc-tool-doc-preview" id="tc-preview-box">
+        ${renderDocumentHtml(doc, EXAMPLE_CLIENT, { ...EXAMPLE_BUSINESS, template: tplCustom.template, accentColor: tplCustom.accent }, { previewMode: true, printFormat: tplCustom.format })}
+      </div>
+    </div>
+  `;
+}
+
+function renderToolsView(state, slug = '') {
+  if (!slug) return renderDirectoryView(state);
+  const meta = getToolMeta(slug);
+  if (!meta) return renderDirectoryView(state);
+
+  let toolHtml = '';
+  if (slug === 'gst-calculator') toolHtml = renderGstCalcBody();
+  else if (slug === 'gstin-validator') toolHtml = renderGstinBody();
+  else if (slug === 'profit-margin-calculator') toolHtml = renderMarginBody();
+  else if (slug === 'upi-qr-generator') toolHtml = renderUpiBody();
+  else if (slug === 'hsn-sac-lookup') toolHtml = renderHsnBody();
+  else if (slug === 'gst-invoice-generator') toolHtml = renderDocGeneratorBody('invoice');
+  else if (slug === 'quotation-generator') toolHtml = renderDocGeneratorBody('quote');
+  else if (slug === 'credit-note-generator') toolHtml = renderDocGeneratorBody('credit_note');
+  else if (slug === 'debit-note-generator') toolHtml = renderDocGeneratorBody('debit_note');
+  else if (slug === 'invoice-template-generator') toolHtml = renderTemplateCustomizerBody();
+
+  const body = `
+    <section class="bc-sub-hero bc-no-print">
+      <div class="bc-container">
+        ${renderBreadcrumbs(meta.name)}
+        <h1>${esc(meta.name)}</h1>
+        <p>${esc(meta.shortDesc)}</p>
+      </div>
+    </section>
+    <section class="bc-sec" style="padding-top:40px;">
+      <div class="bc-container">
+        ${toolHtml}
+      </div>
+    </section>
+    ${renderRelatedToolsBar(slug)}
+  `;
+  return renderPublicShell({ state, activePath: `/tools/${slug}`, contentHtml: body });
+}
+
+function bindToolsEvents(root, ctx, slug = '') {
+  bindPublicChrome(root, ctx);
+  if (!slug) return;
+
+  if (slug === 'gst-calculator') {
+    const refresh = () => {
+      const wrap = root.querySelector('#gc-results');
+      if (!wrap) return;
+      const r = computeGstCalc();
+      const box = root.querySelector('.bc-tool-layout');
+      if (box) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = renderGstCalcBody();
+        const nextResults = tmp.querySelector('#gc-results');
+        if (nextResults) wrap.innerHTML = nextResults.innerHTML;
+        bindCopyBtn();
+      }
+    };
+    const bindCopyBtn = () => {
+      root.querySelector('#gc-copy-btn')?.addEventListener('click', async () => {
+        const r = computeGstCalc();
+        const txt = `Base: ${formatMoney(r.base, 'INR')}\nGST (${calcState.rate}%): ${formatMoney(r.gst, 'INR')}\nTotal: ${formatMoney(r.gross, 'INR')}`;
+        try {
+          await navigator.clipboard.writeText(txt);
+          ctx.toast?.('GST breakdown copied!', 'success');
+        } catch {
+          ctx.toast?.('Copy failed — please select and copy manually.', 'info');
+        }
+      });
+    };
+    root.querySelector('#gc-amount')?.addEventListener('input', (e) => { calcState.amount = e.target.value; refresh(); });
+    root.querySelector('#gc-rate-custom')?.addEventListener('input', (e) => { calcState.rate = Number(e.target.value) || 0; refresh(); });
+    root.querySelectorAll('[data-gc-mode]').forEach((b) =>
+      b.addEventListener('click', () => {
+        calcState.mode = b.dataset.gcMode;
+        ctx.rerender();
+      }),
+    );
+    root.querySelectorAll('[data-gc-rate]').forEach((b) =>
+      b.addEventListener('click', () => {
+        calcState.rate = Number(b.dataset.gcRate);
+        ctx.rerender();
+      }),
+    );
+    root.querySelectorAll('[data-gc-supply]').forEach((b) =>
+      b.addEventListener('click', () => {
+        calcState.supply = b.dataset.gcSupply;
+        ctx.rerender();
+      }),
+    );
+    bindCopyBtn();
+  }
+
+  if (slug === 'gstin-validator') {
+    root.querySelector('#gv-input')?.addEventListener('input', (e) => {
+      gstinInput = e.target.value.toUpperCase();
+      const tmp = document.createElement('div');
+      tmp.innerHTML = renderGstinBody();
+      const nextRes = tmp.querySelector('#gv-results');
+      const cur = root.querySelector('#gv-results');
+      if (nextRes && cur) cur.innerHTML = nextRes.innerHTML;
+    });
+  }
+
+  if (slug === 'profit-margin-calculator') {
+    const refresh = () => {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = renderMarginBody();
+      const next = tmp.querySelector('#pm-results');
+      const cur = root.querySelector('#pm-results');
+      if (next && cur) cur.innerHTML = next.innerHTML;
+    };
+    root.querySelector('#pm-cost')?.addEventListener('input', (e) => { marginState.cost = e.target.value; refresh(); });
+    root.querySelector('#pm-sell')?.addEventListener('input', (e) => { marginState.sell = e.target.value; refresh(); });
+    root.querySelector('#pm-gst')?.addEventListener('change', (e) => { marginState.gstRate = Number(e.target.value); refresh(); });
+    root.querySelector('#pm-incl')?.addEventListener('change', (e) => { marginState.gstIncluded = e.target.checked; refresh(); });
+  }
+
+  if (slug === 'upi-qr-generator') {
+    const bindQrActions = () => {
+      root.querySelector('#uq-dl-svg')?.addEventListener('click', () => {
+        const svgEl = root.querySelector('#uq-results svg');
+        if (!svgEl) return;
+        const blob = new Blob([svgEl.outerHTML], { type: 'image/svg+xml' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `upi-qr-${(upiState.payeeName || 'billcraft').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.svg`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        ctx.toast?.('UPI QR SVG downloaded!', 'success');
+      });
+      root.querySelector('#uq-copy-uri')?.addEventListener('click', async () => {
+        const uri = buildUpiUri({
+          upiId: upiState.upiId.trim(),
+          payeeName: upiState.payeeName.trim() || 'Merchant',
+          amount: Number(upiState.amount) || 0,
+          note: upiState.note.trim(),
+        });
+        try {
+          await navigator.clipboard.writeText(uri);
+          ctx.toast?.('UPI payment link copied!', 'success');
+        } catch {
+          ctx.toast?.('Could not copy link.', 'info');
+        }
+      });
+    };
+    const refresh = () => {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = renderUpiBody();
+      const next = tmp.querySelector('#uq-results');
+      const cur = root.querySelector('#uq-results');
+      if (next && cur) {
+        cur.innerHTML = next.innerHTML;
+        bindQrActions();
+      }
+    };
+    root.querySelector('#uq-id')?.addEventListener('input', (e) => { upiState.upiId = e.target.value; refresh(); });
+    root.querySelector('#uq-name')?.addEventListener('input', (e) => { upiState.payeeName = e.target.value; refresh(); });
+    root.querySelector('#uq-amount')?.addEventListener('input', (e) => { upiState.amount = e.target.value; refresh(); });
+    root.querySelector('#uq-note')?.addEventListener('input', (e) => { upiState.note = e.target.value; refresh(); });
+    bindQrActions();
+  }
+
+  if (slug === 'hsn-sac-lookup') {
+    const bindCopyCodes = () => {
+      root.querySelectorAll('[data-copy-code]').forEach((btn) =>
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(btn.dataset.copyCode);
+            ctx.toast?.(`Copied code ${btn.dataset.copyCode}`, 'success');
+          } catch {
+            ctx.toast?.(`Code: ${btn.dataset.copyCode}`, 'info');
+          }
+        }),
+      );
+    };
+    root.querySelector('#hsn-search')?.addEventListener('input', (e) => {
+      hsnQuery = e.target.value;
+      const tmp = document.createElement('div');
+      tmp.innerHTML = renderHsnBody();
+      const nextBody = tmp.querySelector('#hsn-tbody');
+      const cur = root.querySelector('#hsn-tbody');
+      if (nextBody && cur) {
+        cur.innerHTML = nextBody.innerHTML;
+        bindCopyCodes();
+      }
+    });
+    root.querySelectorAll('[data-hsn-filter]').forEach((b) =>
+      b.addEventListener('click', () => {
+        hsnFilter = b.dataset.hsnFilter;
+        ctx.rerender();
+      }),
+    );
+    bindCopyCodes();
+  }
+
+  const docMap = {
+    'gst-invoice-generator': 'invoice',
+    'quotation-generator': 'quote',
+    'credit-note-generator': 'credit_note',
+    'debit-note-generator': 'debit_note',
+  };
+  if (docMap[slug]) {
+    const key = docMap[slug];
+    const d = docStates[key];
+    const updatePreview = () => {
+      const box = root.querySelector('#td-preview-box');
+      if (box) box.innerHTML = renderDocToolPreview(d);
+      const totals = computeDocumentTotals({
+        ...d,
+        taxMode: d.sellerState === d.clientState ? 'gst_intra' : 'gst_inter',
+        items: d.items.map((it) => ({ ...it, qty: Number(it.qty) || 0, rate: Number(it.rate) || 0, taxRate: Number(it.taxRate) || 0 })),
+      });
+      const totEl = root.querySelector('#td-total-val');
+      if (totEl) totEl.textContent = formatMoney(totals.total, 'INR');
+    };
+    root.querySelectorAll('[data-td]').forEach((el) => {
+      el.addEventListener('input', () => { d[el.dataset.td] = el.value; updatePreview(); });
+      el.addEventListener('change', () => { d[el.dataset.td] = el.value; updatePreview(); });
+    });
+    root.querySelectorAll('[data-ti]').forEach((el) => {
+      const handler = () => {
+        const idx = Number(el.dataset.ti);
+        if (d.items[idx]) d.items[idx][el.dataset.tf] = el.value;
+        updatePreview();
+      };
+      el.addEventListener('input', handler);
+      el.addEventListener('change', handler);
+    });
+    root.querySelector('#td-add-item')?.addEventListener('click', () => {
+      d.items.push({ description: 'New Item', hsn: '', qty: 1, rate: 0, taxRate: 18 });
+      ctx.rerender();
+    });
+    root.querySelectorAll('[data-td-del]').forEach((b) =>
+      b.addEventListener('click', () => {
+        d.items.splice(Number(b.dataset.tdDel), 1);
+        ctx.rerender();
+      }),
+    );
+    root.querySelector('#td-print-btn')?.addEventListener('click', () => window.print());
+  }
+
+  if (slug === 'invoice-template-generator') {
+    root.querySelectorAll('[data-tc-tpl]').forEach((b) =>
+      b.addEventListener('click', () => { tplCustom.template = b.dataset.tcTpl; ctx.rerender(); }),
+    );
+    root.querySelectorAll('[data-tc-fmt]').forEach((b) =>
+      b.addEventListener('click', () => { tplCustom.format = b.dataset.tcFmt; ctx.rerender(); }),
+    );
+    root.querySelectorAll('[data-tc-acc]').forEach((b) =>
+      b.addEventListener('click', () => { tplCustom.accent = b.dataset.tcAcc; ctx.rerender(); }),
+    );
+    root.querySelectorAll('[data-tc-type]').forEach((b) =>
+      b.addEventListener('click', () => { tplCustom.type = b.dataset.tcType; ctx.rerender(); }),
+    );
+  }
+}
+
+Object.defineProperty(__exp, "getToolMeta", { get: () => getToolMeta, enumerable: true });
+Object.defineProperty(__exp, "renderToolsView", { get: () => renderToolsView, enumerable: true });
+Object.defineProperty(__exp, "bindToolsEvents", { get: () => bindToolsEvents, enumerable: true });
+Object.defineProperty(__exp, "FREE_TOOLS", { get: () => FREE_TOOLS, enumerable: true });
+
+  };
+  __mods["src/data/hsn_sac.js"] = function(__exp, __req) {
+/**
+ * Curated reference list of common Indian HSN (goods) & SAC (services) codes
+ * with typical GST slab rates. Always verify the exact current rate for your
+ * specific supply with your CA or CBIC notifications before filing.
+ */
+const HSN_SAC_DATABASE = [
+  // Services (SAC - 99xx)
+  { code: '998314', type: 'SAC', rate: 18, category: 'IT & Software', desc: 'Information technology design and development services (custom software, web apps, mobile apps)' },
+  { code: '998313', type: 'SAC', rate: 18, category: 'IT & Software', desc: 'Information technology consulting and support services' },
+  { code: '998315', type: 'SAC', rate: 18, category: 'IT & Software', desc: 'Hosting and information technology infrastructure provisioning services' },
+  { code: '998316', type: 'SAC', rate: 18, category: 'IT & Software', desc: 'IT infrastructure and network management services' },
+  { code: '998319', type: 'SAC', rate: 18, category: 'IT & Software', desc: 'Other information technology services n.e.c.' },
+  { code: '998361', type: 'SAC', rate: 18, category: 'Marketing & Ads', desc: 'Advertising services (digital marketing, SEO, paid ads campaigns, media strategy)' },
+  { code: '998363', type: 'SAC', rate: 18, category: 'Marketing & Ads', desc: 'Sale of advertising space in print media / online' },
+  { code: '998365', type: 'SAC', rate: 18, category: 'Marketing & Ads', desc: 'Sale of Internet advertising space' },
+  { code: '998391', type: 'SAC', rate: 18, category: 'Design & Creative', desc: 'Specialty design services (UI/UX, graphic design, branding, interior design)' },
+  { code: '998386', type: 'SAC', rate: 18, category: 'Design & Creative', desc: 'Photographic and videographic processing / editing services' },
+  { code: '998382', type: 'SAC', rate: 18, category: 'Design & Creative', desc: 'Photography services' },
+  { code: '998311', type: 'SAC', rate: 18, category: 'Consulting', desc: 'Management consulting and management services' },
+  { code: '998312', type: 'SAC', rate: 18, category: 'Consulting', desc: 'Business consulting services' },
+  { code: '998222', type: 'SAC', rate: 18, category: 'Accounting & Legal', desc: 'Accounting, auditing, bookkeeping and tax return preparation services' },
+  { code: '998223', type: 'SAC', rate: 18, category: 'Accounting & Legal', desc: 'Bookkeeping services except tax returns' },
+  { code: '998211', type: 'SAC', rate: 18, category: 'Accounting & Legal', desc: 'Legal advisory and representation services' },
+  { code: '998321', type: 'SAC', rate: 18, category: 'Architecture & Eng.', desc: 'Architectural advisory services' },
+  { code: '998331', type: 'SAC', rate: 18, category: 'Architecture & Eng.', desc: 'Engineering advisory services' },
+  { code: '998399', type: 'SAC', rate: 18, category: 'Professional Services', desc: 'Other professional, technical and business services n.e.c.' },
+  { code: '999293', type: 'SAC', rate: 18, category: 'Education & Training', desc: 'Commercial training and coaching services' },
+  { code: '998511', type: 'SAC', rate: 18, category: 'HR & Staffing', desc: 'Executive / retained search services' },
+  { code: '998512', type: 'SAC', rate: 18, category: 'HR & Staffing', desc: 'Permanent placement services' },
+  { code: '998596', type: 'SAC', rate: 18, category: 'Events & Ops', desc: 'Events, exhibitions, conventions and trade shows organization' },
+  { code: '998711', type: 'SAC', rate: 18, category: 'Maintenance & Repair', desc: 'Maintenance and repair services of fabricated metal products' },
+  { code: '998713', type: 'SAC', rate: 18, category: 'Maintenance & Repair', desc: 'Maintenance and repair services of computers and peripheral equipment' },
+  { code: '996511', type: 'SAC', rate: 5, category: 'Logistics & Transport', desc: 'Road transport services of goods (GTA — commonly 5% RCM or 12% forward charge)' },
+  { code: '996812', type: 'SAC', rate: 18, category: 'Logistics & Transport', desc: 'Courier services' },
+  { code: '997212', type: 'SAC', rate: 18, category: 'Real Estate & Rent', desc: 'Rental or leasing services involving own or leased non-residential property' },
+  { code: '996331', type: 'SAC', rate: 5, category: 'Food & Hospitality', desc: 'Restaurant services (non-specified premises; typically 5% without ITC)' },
+  { code: '998912', type: 'SAC', rate: 18, category: 'Printing & Publishing', desc: 'Printing and reproduction services of recorded media' },
+  { code: '999729', type: 'SAC', rate: 18, category: 'Personal Care', desc: 'Beauty, salon and wellness services' },
+  { code: '999311', type: 'SAC', rate: 0, category: 'Healthcare', desc: 'Inpatient / clinical healthcare services by authorized practitioners (generally exempt)' },
+
+  // Goods (HSN)
+  { code: '8471', type: 'HSN', rate: 18, category: 'Electronics & IT', desc: 'Automatic data processing machines — laptops, desktop computers, servers' },
+  { code: '8517', type: 'HSN', rate: 18, category: 'Electronics & IT', desc: 'Smartphones, mobile phones, routers, networking & telecom apparatus' },
+  { code: '8443', type: 'HSN', rate: 18, category: 'Electronics & IT', desc: 'Printers, POS thermal receipt printers, copiers, ink cartridges' },
+  { code: '8528', type: 'HSN', rate: 18, category: 'Electronics & IT', desc: 'Monitors, projectors and display units (check size threshold for 28% TVs)' },
+  { code: '8504', type: 'HSN', rate: 18, category: 'Electronics & IT', desc: 'Electrical transformers, chargers, power adapters, UPS units' },
+  { code: '8507', type: 'HSN', rate: 18, category: 'Electronics & IT', desc: 'Lithium-ion / rechargeable batteries (non-lead-acid)' },
+  { code: '8518', type: 'HSN', rate: 18, category: 'Electronics & IT', desc: 'Microphones, speakers, headphones, audio amplifiers' },
+  { code: '9403', type: 'HSN', rate: 18, category: 'Furniture & Office', desc: 'Other furniture and parts (office desks, wooden/metal racks, cabinets)' },
+  { code: '9401', type: 'HSN', rate: 18, category: 'Furniture & Office', desc: 'Seats and office chairs' },
+  { code: '4820', type: 'HSN', rate: 12, category: 'Stationery & Paper', desc: 'Notebooks, registers, account books, letter pads, diaries' },
+  { code: '4802', type: 'HSN', rate: 12, category: 'Stationery & Paper', desc: 'Uncoated paper used for writing, printing or graphic purposes (A4 copier paper)' },
+  { code: '4901', type: 'HSN', rate: 0, category: 'Books & Print', desc: 'Printed books, brochures, leaflets and similar printed matter (exempt)' },
+  { code: '4911', type: 'HSN', rate: 12, category: 'Books & Print', desc: 'Commercial printed matter, catalogues, posters, flyers' },
+  { code: '6109', type: 'HSN', rate: 5, category: 'Apparel & Textiles', desc: 'T-shirts, singlets and vests, knitted (5% up to threshold, verify value band)' },
+  { code: '6205', type: 'HSN', rate: 5, category: 'Apparel & Textiles', desc: 'Men’s or boys’ shirts (verify current value-based slab with CA)' },
+  { code: '6206', type: 'HSN', rate: 5, category: 'Apparel & Textiles', desc: 'Women’s or girls’ blouses, shirts and shirt-blouses' },
+  { code: '6404', type: 'HSN', rate: 12, category: 'Footwear', desc: 'Footwear with outer soles of rubber/plastics and textile uppers' },
+  { code: '3304', type: 'HSN', rate: 18, category: 'Beauty & Cosmetics', desc: 'Beauty or make-up preparations and skincare products' },
+  { code: '3004', type: 'HSN', rate: 12, category: 'Pharma & Medical', desc: 'Medicaments put up in measured doses / retail pack (most standard medicines)' },
+  { code: '9018', type: 'HSN', rate: 12, category: 'Pharma & Medical', desc: 'Instruments and appliances used in medical, surgical, or dental sciences' },
+  { code: '2106', type: 'HSN', rate: 18, category: 'Food & FMCG', desc: 'Food preparations not elsewhere specified (health mixes, packaged food)' },
+  { code: '0902', type: 'HSN', rate: 5, category: 'Food & FMCG', desc: 'Tea, whether or not flavoured (packaged)' },
+  { code: '0901', type: 'HSN', rate: 5, category: 'Food & FMCG', desc: 'Coffee, whether or not roasted or decaffeinated' },
+  { code: '7326', type: 'HSN', rate: 18, category: 'Hardware & Industrial', desc: 'Other articles of iron or steel' },
+  { code: '3926', type: 'HSN', rate: 18, category: 'Packaging & Plastic', desc: 'Other articles of plastics, containers and packaging materials' },
+  { code: '4819', type: 'HSN', rate: 12, category: 'Packaging & Plastic', desc: 'Cartons, boxes and cases of corrugated paper or paperboard' },
+  { code: '8708', type: 'HSN', rate: 28, category: 'Automotive', desc: 'Parts and accessories of motor vehicles (commonly 28% GST)' },
+];
+
+Object.defineProperty(__exp, "HSN_SAC_DATABASE", { get: () => HSN_SAC_DATABASE, enumerable: true });
 
   };
   __req("src/main.js");

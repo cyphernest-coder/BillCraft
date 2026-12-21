@@ -120,7 +120,10 @@ bundleParts.push(`  __req(${JSON.stringify(entryId)});`);
 bundleParts.push('})();');
 
 const jsOut = bundleParts.join('\n');
-const cssOut = fs.readFileSync(cssFile, 'utf8');
+const publicCssFile = path.join(rootDir, 'src', 'styles', 'public.css');
+const cssOut =
+  fs.readFileSync(cssFile, 'utf8') +
+  (fs.existsSync(publicCssFile) ? `\n\n${fs.readFileSync(publicCssFile, 'utf8')}` : '');
 
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
@@ -134,11 +137,82 @@ const faviconDataUri = fs.existsSync(faviconPath)
   : '';
 const siteUrl = 'https://cyphernest-coder.github.io/BillCraft/';
 const ogImageUrl = `${siteUrl}assets/og-image.png`;
-const pageTitle = 'BillCraft — Free GST Invoice Generator, Quotes & Profit Ledger (India)';
+const pageTitle = 'BillCraft — Everything Your Business Needs. Free.';
 const pageDescription =
-  'Create free INR & India GST tax invoices and quotes in 60 seconds with auto CGST/SGST/IGST, GSTIN checksum validation, scannable UPI QR codes, digital signatures, WhatsApp reminders, and GSTR-1-style reports. Zero watermarks, privacy-first.';
+  'Create professional GST invoices, manage payments, track inventory and understand your business finances — all in one simple, privacy-conscious workspace. Free core features, zero watermarks.';
 
-const jsonLd = {
+function escapeHtmlAttr(v) {
+  return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function buildHtmlPage({ routePath = '', title, description, heading, noscriptBody, jsonLdObj, assetPrefix = './', initialRoute = '' }) {
+  const cleanPath = routePath ? `${routePath.replace(/^\/+|\/+$/g, '')}/` : '';
+  const canonicalUrl = `${siteUrl}${cleanPath}`;
+  const jsonLdString = JSON.stringify(jsonLdObj).replace(/</g, '\\u003c');
+  return `<!doctype html>
+<html lang="en-IN">
+  <head>
+    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-PVPF2HDN"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeHtmlAttr(title)}</title>
+    <meta name="description" content="${escapeHtmlAttr(description)}" />
+    <meta name="author" content="BillCraft" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="geo.region" content="IN" />
+    <meta name="theme-color" content="#0b192c" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="BillCraft" />
+    <link rel="canonical" href="${canonicalUrl}" />
+    <link rel="manifest" href="${assetPrefix}manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" />
+    ${faviconDataUri ? `<link rel="icon" type="image/svg+xml" href="${faviconDataUri}" />` : ''}
+    <link rel="icon" type="image/png" sizes="32x32" href="${assetPrefix}assets/favicon-32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="${assetPrefix}assets/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:site_name" content="BillCraft" />
+    <meta property="og:title" content="${escapeHtmlAttr(title)}" />
+    <meta property="og:description" content="${escapeHtmlAttr(description)}" />
+    <meta property="og:url" content="${canonicalUrl}" />
+    <meta property="og:image" content="${ogImageUrl}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${escapeHtmlAttr(title)}" />
+    <meta name="twitter:description" content="${escapeHtmlAttr(description)}" />
+    <meta name="twitter:image" content="${ogImageUrl}" />
+    <script type="application/ld+json">${jsonLdString}</script>
+    <style>${cssOut}</style>
+    ${initialRoute ? `<script>window.__BC_INITIAL_ROUTE__ = ${JSON.stringify(initialRoute)};</script>` : ''}
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="modal-host"></div>
+    <div id="toast-host" aria-live="polite"></div>
+    <noscript>
+      <main style="max-width:760px;margin:40px auto;padding:0 20px;font-family:Inter,Arial,sans-serif;line-height:1.65;color:#0b192c;">
+        <h1>${escapeHtmlAttr(heading || title)}</h1>
+        <p>${escapeHtmlAttr(description)}</p>
+        ${noscriptBody || ''}
+        <p><a href="${siteUrl}">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
+      </main>
+    </noscript>
+    <script src="${assetPrefix}app.js"></script>
+  </body>
+</html>
+`;
+}
+
+const homeJsonLd = {
   '@context': 'https://schema.org',
   '@graph': [
     {
@@ -159,131 +233,36 @@ const jsonLd = {
       inLanguage: 'en-IN',
       areaServed: 'IN',
       description: pageDescription,
-      offers: {
-        '@type': 'Offer',
-        price: '0',
-        priceCurrency: 'INR',
-      },
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'INR' },
       featureList: [
         '6 Document Types: Tax Invoice, Proforma, Quote, Credit Note, Debit Note, Delivery Challan with FY numbering',
         '6 invoice templates in A4 Standard, A5 Compact, and 80mm Thermal POS print formats',
         'Automatic CGST + SGST vs IGST, Mod-36 GSTIN validation, RCM, TDS splits, tax-inclusive pricing, HSN/SAC & mixed GST slabs',
-        'Official GSTR-1 JSON export (b2b, b2cs, cdnr, hsn) and GSTR-3B preparation summary with purchase ITC',
-        'Live Inventory & Stock Deduction with low-stock alerts, movement history, and Mod-36 validated bulk CSV import',
+        'GSTR-1 JSON export (b2b, b2cs, cdnr, hsn) and GSTR-3B preparation summary with purchase ITC',
+        'Live Inventory & Stock Deduction with low-stock alerts, movement history, and CSV import',
         'Offline scannable UPI QR codes, stateless ?pay= View & Pay links, and WhatsApp/Email reminders',
         'Project Time Tracker with live Start/Stop timer and 1-click conversion into GST invoices',
         'Bank Statement CSV Auto-Reconciliation (HDFC, ICICI, SBI, Axis, Kotak)',
-        'Multi-currency (INR, USD, EUR, GBP, AUD, CAD), Multi-Business switcher, local AI Assistant, JSON v2.0 backup, and optional Firebase Firestore Cloud Sync',
-      ],
-    },
-    {
-      '@type': 'FAQPage',
-      mainEntity: [
-        {
-          '@type': 'Question',
-          name: 'Is BillCraft really free right now?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'Yes! Every feature is currently 100% free — unlimited invoices, quotes, credit/debit notes, delivery challans, inventory tracking, GSTR-1 JSON export, UPI QR codes, Time Tracker, Bank CSV matching, and zero watermarks.',
-          },
-        },
-        {
-          '@type': 'Question',
-          name: 'How does GST (CGST + SGST vs IGST), RCM & TDS work?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'Enter your company GSTIN once (validated with the official Mod-36 checksum). BillCraft automatically applies CGST + SGST or IGST from state codes, supports HSN/SAC, mixed GST slabs, tax-inclusive pricing, Reverse Charge (RCM), and TDS deduction presets.',
-          },
-        },
-        {
-          '@type': 'Question',
-          name: 'Where is my business data stored — can I sync across devices?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'By default, data stays private in browser localStorage with versioned JSON v2.0 backups (Merge or Overwrite). Signed-in Google / Cloud Email users can also turn on optional Firebase Cloud Firestore sync in Settings.',
-          },
-        },
-        {
-          '@type': 'Question',
-          name: 'Does BillCraft support GSTR-1 JSON, thermal receipts & live inventory?',
-          acceptedAnswer: {
-            '@type': 'Answer',
-            text: 'Yes! Export GSTR-1 JSON (b2b, b2cs, cdnr, hsn) and GSTR-3B prep summaries with purchase ITC, print in A4, A5 Compact, or 80mm Thermal POS, and auto-deduct product stock with low-stock alerts.',
-          },
-        },
+        'Multi-currency (INR, USD, EUR, GBP, AUD, CAD), Multi-Business switcher, deterministic local assistant, JSON v2.0 backup, and optional Firebase Firestore Cloud Sync',
       ],
     },
   ],
 };
 
-const jsonLdString = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
-
-const htmlOut = `<!doctype html>
-<html lang="en-IN">
-  <head>
-    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-PVPF2HDN"></script>
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-    </script>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${pageTitle}</title>
-    <meta name="description" content="${pageDescription}" />
-    <meta name="keywords" content="free GST invoice generator, GSTR-1 JSON export free, 80mm thermal GST bill maker, A5 GST invoice, UPI QR code invoice, bank statement reconciliation CSV, freelance time tracker invoice, inventory GST billing free, Mod-36 GSTIN validator, BillCraft" />
-    <meta name="author" content="BillCraft" />
-    <meta name="robots" content="index, follow, max-image-preview:large" />
-    <meta name="geo.region" content="IN" />
-    <meta name="theme-color" content="#059669" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="BillCraft" />
-    <link rel="canonical" href="${siteUrl}" />
-    <link rel="manifest" href="./manifest.webmanifest" />
-    ${faviconDataUri ? `<link rel="icon" type="image/svg+xml" href="${faviconDataUri}" />` : ''}
-    <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
-    <meta property="og:type" content="website" />
-    <meta property="og:locale" content="en_IN" />
-    <meta property="og:site_name" content="BillCraft" />
-    <meta property="og:title" content="${pageTitle}" />
-    <meta property="og:description" content="6 doc types, A4/A5/80mm Thermal POS, live stock deduction, GSTR-1 JSON, UPI QR ?pay= links, Time Tracker, Bank CSV match & optional Cloud Sync. 100% free." />
-    <meta property="og:url" content="${siteUrl}" />
-    <meta property="og:image" content="${ogImageUrl}" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="${pageTitle}" />
-    <meta name="twitter:description" content="Free GST billing, inventory, time tracker, GSTR-1 JSON, Bank CSV match & optional Firebase Firestore Cloud Sync." />
-    <meta name="twitter:image" content="${ogImageUrl}" />
-    <script type="application/ld+json">${jsonLdString}</script>
-    <style>${cssOut}</style>
-  </head>
-  <body>
-    <div id="app"></div>
-    <div id="modal-host"></div>
-    <div id="toast-host" aria-live="polite"></div>
-    <noscript>
-      <main style="max-width:720px;margin:40px auto;padding:0 20px;font-family:Arial,sans-serif;line-height:1.6;color:#0f172a;">
-        <h1>BillCraft — Free GST Billing, Inventory, Time Tracker &amp; Accounting</h1>
-        <p>${pageDescription}</p>
-        <h2>Included Free Services</h2>
-        <ul>
-          <li>6 Document Types (Tax Invoice, Proforma, Quote, Credit Note, Debit Note, Delivery Challan) in A4, A5 Compact &amp; 80mm Thermal POS</li>
-          <li>Smart India GST (CGST/SGST/IGST, Mod-36 GSTIN, RCM, TDS, tax-inclusive), GSTR-1 JSON &amp; GSTR-3B prep with purchase ITC</li>
-          <li>Live Inventory &amp; Stock Deduction with low-stock alerts, movement history, and bulk CSV import/export</li>
-          <li>Offline scannable UPI QR codes, stateless ?pay= View &amp; Pay links, and Bank Statement CSV Auto-Reconciliation</li>
-          <li>Project Time Tracker with persistent timer and 1-click conversion into GST invoices</li>
-          <li>Multi-currency (INR/USD/EUR/GBP/AUD/CAD), Multi-Business switcher, local AI Assistant, JSON v2.0 backup, and optional Firebase Firestore Cloud Sync</li>
-        </ul>
-        <p>Please enable JavaScript to launch the interactive BillCraft web app.</p>
-      </main>
-    </noscript>
-    <script src="./app.js"></script>
-  </body>
-</html>
-`;
+const htmlOut = buildHtmlPage({
+  routePath: '',
+  title: pageTitle,
+  description: pageDescription,
+  heading: 'BillCraft — Everything Your Business Needs. Free.',
+  noscriptBody: `<ul>
+    <li>6 Document Types (Tax Invoice, Proforma, Quote, Credit Note, Debit Note, Delivery Challan) in A4, A5 Compact &amp; 80mm Thermal POS</li>
+    <li>Smart India GST (CGST/SGST/IGST, Mod-36 GSTIN, RCM, TDS, tax-inclusive), GSTR-1 JSON &amp; GSTR-3B prep with purchase ITC</li>
+    <li>10 Free Tools including GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator &amp; HSN/SAC Lookup</li>
+    <li>7 Watermark-Free Invoice Templates &amp; BillCraft Business School educational guides</li>
+  </ul>`,
+  jsonLdObj: homeJsonLd,
+  assetPrefix: './',
+});
 
 fs.writeFileSync(path.join(distDir, 'index.html'), htmlOut, 'utf8');
 
@@ -291,8 +270,184 @@ fs.writeFileSync(path.join(distDir, 'index.html'), htmlOut, 'utf8');
 const singleFileHtml = htmlOut.replace('<script src="./app.js"></script>', () => `<script>${jsOut.replace(/<\/script>/gi, '<\\/script>')}</script>`);
 fs.writeFileSync(path.join(distDir, 'billcraft-standalone.html'), singleFileHtml, 'utf8');
 
+// Generate static SEO entry HTML pages for GitHub Pages (zero 404s + rich metadata)
+const { FREE_TOOLS } = await import('./src/views/tools.js').catch(() => ({ FREE_TOOLS: [] }));
+const { BUSINESS_SCHOOL_ARTICLES } = await import('./src/data/articles.js');
+
+const staticPages = [
+  {
+    routePath: 'product',
+    title: 'Product Features — GST Billing, Inventory & Reports | BillCraft',
+    description: 'Explore every working module in BillCraft: 6 document types, GST & GSTR-1 JSON, live inventory, payments, time tracker, bank CSV matching, and optional Cloud Sync.',
+    heading: 'BillCraft Product Overview',
+    priority: '0.9',
+  },
+  {
+    routePath: 'solutions',
+    title: 'Business Solutions — Freelancers, Retail, Agencies & SMEs | BillCraft',
+    description: 'See how freelancers, retail shops, agencies, and Indian small businesses streamline GST invoicing, inventory, and cash flow with BillCraft.',
+    heading: 'BillCraft Business Solutions',
+    priority: '0.8',
+  },
+  {
+    routePath: 'templates',
+    title: 'Free Invoice Template Gallery — Minimal, GST, Agency & 80mm Retail | BillCraft',
+    description: 'Preview and compare 7 watermark-free invoice templates including Minimal, Professional, GST Boxed (CA), Freelancer, Agency, 80mm Thermal POS, and Service.',
+    heading: 'Free Invoice Template Gallery',
+    priority: '0.9',
+  },
+  {
+    routePath: 'tools',
+    title: 'Free Business & GST Tools — Calculators, Generators & Validators | BillCraft',
+    description: '10 free browser-based business tools for India: GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator, HSN/SAC Lookup, and more.',
+    heading: 'Free Business & GST Tools',
+    priority: '0.9',
+  },
+  {
+    routePath: 'learn',
+    title: 'BillCraft Business School — Free Guides on GST, Invoicing & Profits',
+    description: 'Practical guides covering Indian GST basics, tax invoices, expense tracking, UPI payments, freelancer finances, profit margins, and inventory control.',
+    heading: 'BillCraft Business School',
+    priority: '0.8',
+  },
+  {
+    routePath: 'about',
+    title: 'About BillCraft — Simplicity, Freedom & Trust',
+    description: 'Learn why BillCraft builds free, privacy-conscious GST billing and business productivity tools designed for India and global freelancers.',
+    heading: 'About BillCraft',
+    priority: '0.7',
+  },
+  {
+    routePath: 'privacy',
+    title: 'Privacy & Data Ownership — Your Business Data Belongs to You | BillCraft',
+    description: 'Plain-language documentation on BillCraft localStorage storage, optional Firebase Cloud Sync, JSON v2.0 backups, external services, and shared link privacy.',
+    heading: 'Your Business Data Belongs to You',
+    priority: '0.7',
+  },
+  {
+    routePath: 'snapshot',
+    title: 'Monthly Business Snapshot — Printable Financial Summary | BillCraft',
+    description: 'Generate a clean monthly summary of revenue, expenses, outstanding dues, and net cash flow from your BillCraft workspace.',
+    heading: 'Monthly Business Snapshot',
+    priority: '0.6',
+  },
+  {
+    routePath: 'referral',
+    title: 'Share BillCraft — Referral Information',
+    description: 'Share BillCraft with fellow freelancers and small business owners using a clean link.',
+    heading: 'Share BillCraft',
+    priority: '0.4',
+  },
+];
+
+// Dynamically add tool & article pages (use regex fallback if tools.js cannot import in Node due to DOM refs)
+const toolSlugs = [
+  ['gst-calculator', 'Free GST Calculator India — Inclusive & Exclusive CGST/SGST/IGST | BillCraft', 'Free Indian GST calculator for 5%, 12%, 18%, and 28% slabs. Instantly split CGST + SGST vs IGST.'],
+  ['gst-invoice-generator', 'Free GST Invoice Generator (No Login, No Watermark) | BillCraft', 'Generate professional Indian GST tax invoices online for free with auto CGST/SGST/IGST and PDF print.'],
+  ['gstin-validator', 'Free GSTIN Validator (Mod-36 Checksum, State & PAN) | BillCraft', 'Validate Indian 15-character GSTIN numbers offline with the official Mod-36 checksum algorithm.'],
+  ['quotation-generator', 'Free Quotation Generator Online (India GST Ready) | BillCraft', 'Create clean business quotes and estimates online for free with itemized GST and PDF print.'],
+  ['profit-margin-calculator', 'Free Profit Margin & Markup Calculator (Ex-GST) | BillCraft', 'Compare profit margin vs markup percentage accurately excluding GST in INR.'],
+  ['invoice-template-generator', 'Free Invoice Template Generator & Customizer | BillCraft', 'Customize professional GST invoice templates across 6 layouts, accent colors, and A4/A5/80mm sizes.'],
+  ['credit-note-generator', 'Free GST Credit Note Generator Online | BillCraft', 'Create and print clean Indian GST credit notes linked to original invoices.'],
+  ['debit-note-generator', 'Free GST Debit Note Generator Online | BillCraft', 'Generate printable GST debit notes referencing an original invoice for supplementary charges.'],
+  ['upi-qr-generator', 'Free UPI QR Code Generator (Offline, Download SVG/PNG) | BillCraft', 'Generate scannable UPI payment QR codes offline with optional fixed INR amount and note.'],
+  ['hsn-sac-lookup', 'Free HSN & SAC Code Lookup (India GST Rates) | BillCraft', 'Search common Indian HSN codes for goods and SAC codes for services with typical GST slabs.'],
+];
+
+for (const [slug, title, description] of toolSlugs) {
+  staticPages.push({
+    routePath: `tools/${slug}`,
+    title,
+    description,
+    heading: title.replace(' | BillCraft', ''),
+    priority: '0.8',
+    schemaType: 'SoftwareApplication',
+  });
+}
+
+for (const art of BUSINESS_SCHOOL_ARTICLES) {
+  staticPages.push({
+    routePath: `learn/${art.slug}`,
+    title: `${art.title} | BillCraft Business School`,
+    description: art.summary,
+    heading: art.title,
+    priority: '0.7',
+    schemaType: 'Article',
+  });
+}
+
+// Keep unused FREE_TOOLS reference silent
+void FREE_TOOLS;
+
+const sitemapUrls = [
+  { loc: siteUrl, priority: '1.0', changefreq: 'weekly' },
+];
+
+for (const sp of staticPages) {
+  const depth = sp.routePath.split('/').filter(Boolean).length;
+  const assetPrefix = '../'.repeat(depth);
+  const outDir = path.join(distDir, ...sp.routePath.split('/'));
+  fs.mkdirSync(outDir, { recursive: true });
+  const crumbs = [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: siteUrl },
+    { '@type': 'ListItem', position: 2, name: sp.heading, item: `${siteUrl}${sp.routePath}/` },
+  ];
+  const ld = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { '@type': 'BreadcrumbList', itemListElement: crumbs },
+      sp.schemaType === 'Article'
+        ? {
+            '@type': 'Article',
+            headline: sp.heading,
+            description: sp.description,
+            inLanguage: 'en-IN',
+            publisher: { '@type': 'Organization', name: 'BillCraft', url: siteUrl },
+          }
+        : {
+            '@type': sp.schemaType || 'WebPage',
+            name: sp.heading,
+            description: sp.description,
+            url: `${siteUrl}${sp.routePath}/`,
+            applicationCategory: sp.schemaType === 'SoftwareApplication' ? 'BusinessApplication' : undefined,
+            offers: sp.schemaType === 'SoftwareApplication' ? { '@type': 'Offer', price: '0', priceCurrency: 'INR' } : undefined,
+          },
+    ],
+  };
+  const pageHtml = buildHtmlPage({
+    routePath: sp.routePath,
+    title: sp.title,
+    description: sp.description,
+    heading: sp.heading,
+    jsonLdObj: ld,
+    assetPrefix,
+    initialRoute: `/${sp.routePath}`,
+  });
+  fs.writeFileSync(path.join(outDir, 'index.html'), pageHtml, 'utf8');
+  sitemapUrls.push({ loc: `${siteUrl}${sp.routePath}/`, priority: sp.priority, changefreq: 'monthly' });
+}
+
+const lastmod = new Date().toISOString().slice(0, 10);
+const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${sitemapUrls
+  .map(
+    (u) => `  <url>
+    <loc>${u.loc}</loc>
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>${u.changefreq}</changefreq>
+    <priority>${u.priority}</priority>
+  </url>`,
+  )
+  .join('\n')}
+</urlset>
+`;
+fs.writeFileSync(path.join(distDir, 'sitemap.xml'), sitemapXml, 'utf8');
+
 console.log(`Built ${modules.size} modules -> dist/`);
 console.log(`  dist/index.html (${Math.round(Buffer.byteLength(htmlOut) / 1024)} KB)`);
 console.log(`  dist/app.js     (${Math.round(Buffer.byteLength(jsOut) / 1024)} KB)`);
 console.log(`  dist/styles.css (${Math.round(Buffer.byteLength(cssOut) / 1024)} KB)`);
 console.log(`  dist/billcraft-standalone.html (${Math.round(Buffer.byteLength(singleFileHtml) / 1024)} KB)`);
+console.log(`  ${staticPages.length} static SEO pages + sitemap.xml (${sitemapUrls.length} URLs)`);
+

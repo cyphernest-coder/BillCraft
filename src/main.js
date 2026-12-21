@@ -19,6 +19,8 @@ import {
   updateState,
 } from './lib/store.js';
 import { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } from './lib/cloud_sync.js';
+import { setPageMeta } from './components/seo.js';
+import { getArticleBySlug } from './data/articles.js';
 import { bindAssistantEvents, renderAssistantView } from './views/assistant.js';
 import { bindAuthEvents, renderAuthView } from './views/auth.js';
 import { bindAutomationEvents, renderAutomationView } from './views/automation.js';
@@ -33,11 +35,24 @@ import { renderHelpView } from './views/help.js';
 import { bindLandingEvents, renderLandingView } from './views/landing.js';
 import { bindPaymentsEvents, renderPaymentsView } from './views/payments.js';
 import { bindPublicPayEvents, renderPublicPayView } from './views/pay_view.js';
+import {
+  bindPublicPageEvents,
+  renderAboutPage,
+  renderArticlePage,
+  renderLearnHubPage,
+  renderPrivacyPage,
+  renderProductPage,
+  renderReferralPage,
+  renderSnapshotPage,
+  renderSolutionsPage,
+} from './views/public_pages.js';
 import { bindRecurringEvents, renderRecurringView } from './views/recurring.js';
 import { bindReportsEvents, renderReportsView } from './views/reports.js';
 import { bindSettingsEvents, renderSettingsView } from './views/settings.js';
 import { bindSuppliersEvents, renderSuppliersView } from './views/suppliers.js';
+import { bindTemplatesGalleryEvents, renderTemplatesGalleryView } from './views/templates_gallery.js';
 import { bindTimeTrackerEvents, renderTimeTrackerView } from './views/time_tracker.js';
+import { bindToolsEvents, getToolMeta, renderToolsView } from './views/tools.js';
 import { bindWizardEvents, renderWizardView, resetWizard } from './views/wizard.js';
 
 let mobileNavOpen = false;
@@ -64,7 +79,11 @@ function getStatelessPayToken() {
 }
 
 function parseRoute() {
-  const raw = window.location.hash || '#/';
+  let raw = window.location.hash || '';
+  if (!raw && typeof window.__BC_INITIAL_ROUTE__ === 'string' && window.__BC_INITIAL_ROUTE__) {
+    raw = `#${window.__BC_INITIAL_ROUTE__}`;
+  }
+  if (!raw) raw = '#/';
   const stripped = raw.startsWith('#') ? raw.slice(1) : raw;
   const [pathPart, queryPart = ''] = stripped.split('?');
   const path = pathPart || '/';
@@ -374,9 +393,14 @@ function render() {
   const root = document.getElementById('app');
   if (!root) return;
 
-  // Stateless public "?pay=<base64>" View & Pay link (bypasses auth gate completely)
+  // Stateless public "?pay=<base64>" View & Pay link (bypasses auth gate completely, strictly noindex)
   const payToken = getStatelessPayToken();
   if (payToken) {
+    setPageMeta({
+      title: 'Payment Request — BillCraft',
+      description: 'Stateless UPI payment view.',
+      noindex: true,
+    });
     root.innerHTML = renderPublicPayView(payToken);
     bindPublicPayEvents(root, showToast);
     return;
@@ -386,16 +410,148 @@ function render() {
 
   // Public routes
   if (path === '/' || path === '/home' || path === '/pricing') {
+    setPageMeta({
+      title: 'BillCraft — Everything Your Business Needs. Free.',
+      description: 'Create professional GST invoices, manage payments, track inventory and understand your business finances — all in one simple, privacy-conscious workspace.',
+      canonicalPath: '',
+    });
     root.innerHTML = renderLandingView(getState());
     bindLandingEvents(root, ctx);
     return;
   }
 
+  if (path === '/product') {
+    setPageMeta({
+      title: 'Product Features — GST Billing, Inventory & Reports | BillCraft',
+      description: 'Explore every working module in BillCraft: 6 document types, GST & GSTR-1 JSON, live inventory, payments, time tracker, bank CSV matching, and optional Cloud Sync.',
+      canonicalPath: 'product',
+    });
+    root.innerHTML = renderProductPage(getState());
+    bindPublicPageEvents(root, ctx, 'product');
+    return;
+  }
+
+  if (path === '/solutions') {
+    setPageMeta({
+      title: 'Business Solutions — Freelancers, Retail, Agencies & SMEs | BillCraft',
+      description: 'See how freelancers, retail shops, agencies, and Indian small businesses streamline GST invoicing, inventory, and cash flow with BillCraft.',
+      canonicalPath: 'solutions',
+    });
+    root.innerHTML = renderSolutionsPage(getState());
+    bindPublicPageEvents(root, ctx, 'solutions');
+    return;
+  }
+
+  if (path === '/templates') {
+    setPageMeta({
+      title: 'Free Invoice Template Gallery — Minimal, GST, Agency & 80mm Retail | BillCraft',
+      description: 'Preview and compare 7 watermark-free invoice templates including Minimal, Professional, GST Boxed (CA), Freelancer, Agency, 80mm Thermal POS, and Service.',
+      canonicalPath: 'templates',
+    });
+    root.innerHTML = renderTemplatesGalleryView(getState());
+    bindTemplatesGalleryEvents(root, ctx);
+    return;
+  }
+
+  if (path === '/tools' || path.startsWith('/tools/')) {
+    const slug = path.startsWith('/tools/') ? path.slice('/tools/'.length).replace(/\/+$/, '') : '';
+    const tMeta = slug ? getToolMeta(slug) : null;
+    setPageMeta({
+      title: tMeta ? tMeta.seoTitle : 'Free Business & GST Tools — Calculators, Generators & Validators | BillCraft',
+      description: tMeta
+        ? tMeta.seoDesc
+        : '10 free browser-based business tools for India: GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator, HSN/SAC Lookup, and more.',
+      canonicalPath: tMeta ? `tools/${tMeta.slug}` : 'tools',
+    });
+    root.innerHTML = renderToolsView(getState(), tMeta ? tMeta.slug : '');
+    bindToolsEvents(root, ctx, tMeta ? tMeta.slug : '');
+    return;
+  }
+
+  if (path === '/learn' || path.startsWith('/learn/')) {
+    const slug = path.startsWith('/learn/') ? path.slice('/learn/'.length).replace(/\/+$/, '') : '';
+    const art = slug ? getArticleBySlug(slug) : null;
+    if (art) {
+      setPageMeta({
+        title: `${art.title} | BillCraft Business School`,
+        description: art.summary,
+        canonicalPath: `learn/${art.slug}`,
+      });
+      root.innerHTML = renderArticlePage(getState(), art.slug);
+      bindPublicPageEvents(root, ctx, 'article');
+    } else {
+      setPageMeta({
+        title: 'BillCraft Business School — Free Guides on GST, Invoicing & Profits',
+        description: 'Practical guides covering Indian GST basics, tax invoices, expense tracking, UPI payments, freelancer finances, profit margins, and inventory control.',
+        canonicalPath: 'learn',
+      });
+      root.innerHTML = renderLearnHubPage(getState());
+      bindPublicPageEvents(root, ctx, 'learn');
+    }
+    return;
+  }
+
+  if (path === '/about') {
+    setPageMeta({
+      title: 'About BillCraft — Simplicity, Freedom & Trust',
+      description: 'Learn why BillCraft builds free, privacy-conscious GST billing and business productivity tools designed for India and global freelancers.',
+      canonicalPath: 'about',
+    });
+    root.innerHTML = renderAboutPage(getState());
+    bindPublicPageEvents(root, ctx, 'about');
+    return;
+  }
+
+  if (path === '/privacy') {
+    setPageMeta({
+      title: 'Privacy & Data Ownership — Your Business Data Belongs to You | BillCraft',
+      description: 'Plain-language documentation on BillCraft localStorage storage, optional Firebase Cloud Sync, JSON v2.0 backups, external services, and shared link privacy.',
+      canonicalPath: 'privacy',
+    });
+    root.innerHTML = renderPrivacyPage(getState());
+    bindPublicPageEvents(root, ctx, 'privacy');
+    return;
+  }
+
+  if (path === '/snapshot') {
+    setPageMeta({
+      title: 'Monthly Business Snapshot — Printable Financial Summary | BillCraft',
+      description: 'Generate a clean monthly summary of revenue, expenses, outstanding dues, and net cash flow from your BillCraft workspace.',
+      canonicalPath: 'snapshot',
+    });
+    root.innerHTML = renderSnapshotPage(getState());
+    bindPublicPageEvents(root, ctx, 'snapshot');
+    return;
+  }
+
+  if (path === '/referral') {
+    setPageMeta({
+      title: 'Share BillCraft — Referral Information',
+      description: 'Share BillCraft with fellow freelancers and small business owners using a clean link.',
+      canonicalPath: 'referral',
+    });
+    root.innerHTML = renderReferralPage(getState());
+    bindPublicPageEvents(root, ctx, 'referral');
+    return;
+  }
+
   if (path === '/auth' || path === '/login' || path === '/signup') {
+    setPageMeta({
+      title: 'Sign In or Create Free Profile — BillCraft',
+      description: 'Access your private BillCraft workspace.',
+      noindex: true,
+    });
     root.innerHTML = renderAuthView(params);
     bindAuthEvents(root, ctx, params);
     return;
   }
+
+  // Protected routes require login / profile (always noindex)
+  setPageMeta({
+    title: 'BillCraft Workspace',
+    description: 'Private business invoicing and accounting workspace.',
+    noindex: true,
+  });
 
   // Protected routes require login / profile
   if (!isAuthenticated()) {

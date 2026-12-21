@@ -23,7 +23,11 @@ const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
   let rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
   let filePath = path.resolve(serveDir, rel);
-  if (!filePath.startsWith(serveDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+  if (filePath.startsWith(serveDir) && fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+    const dirIndex = path.join(filePath, 'index.html');
+    if (fs.existsSync(dirIndex)) filePath = dirIndex;
+    else filePath = path.join(serveDir, 'index.html');
+  } else if (!filePath.startsWith(serveDir) || !fs.existsSync(filePath)) {
     filePath = path.join(serveDir, 'index.html');
   }
   const ext = path.extname(filePath);
