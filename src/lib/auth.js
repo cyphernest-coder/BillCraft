@@ -607,6 +607,81 @@ export async function signOut() {
   notifyAuth();
 }
 
+/**
+ * Permanently deletes the currently signed-in account (Firebase Auth user for
+ * cloud accounts, or local PBKDF2/profile entry for local accounts) and clears
+ * the session + welcome-email deduplication marker.
+ *
+ * Returns `{ ok: false, needsReauth: true, provider }` if Firebase requires
+ * recent login before allowing deletion.
+ */
+export async function deleteCurrentAccount({ password = '', reauthGoogle = false, onBeforeDeleteUser = null } = {}) {
+  if (!currentUser?.uid) {
+    return { ok: false, message: 'No active account found to delete.' };
+  }
+  const targetUid = currentUser.uid;
+  const provider = currentUser.provider;
+
+  if (isFirebaseConfigured() && (provider === 'firebase_email' || provider === 'firebase_google')) {
+    try {
+      const { auth, fb } = await ensureFirebase();
+      const fbUser = await waitForFirebaseUser(auth, fb);
+      if (!fbUser) {
+        return {
+          ok: false,
+          needsReauth: true,
+          provider,
+          message: 'Please sign in again briefly to confirm account deletion.',
+        };
+      }
+      if (provider === 'firebase_email' && password) {
+        const cred = fb.EmailAuthProvider.credential(fbUser.email || currentUser.email, password);
+        await fb.reauthenticateWithCredential(fbUser, cred);
+      } else if (provider === 'firebase_google' && reauthGoogle) {
+        const gProvider = new fb.GoogleAuthProvider();
+        await fb.reauthenticateWithPopup(fbUser, gProvider);
+      }
+      if (typeof onBeforeDeleteUser === 'function') {
+        await onBeforeDeleteUser();
+      }
+      await fb.deleteUser(fbUser);
+    } catch (err) {
+      const code = err?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        return {
+          ok: false,
+          needsReauth: true,
+          provider,
+          message:
+            provider === 'firebase_email'
+              ? 'For security, please enter your password below to confirm deleting this account.'
+              : 'For security, Google requires confirming your sign-in before deleting this account.',
+        };
+      }
+      return { ok: false, message: friendlyFirebaseError(err) };
+    }
+  }
+
+  // Remove from local accounts registry (local_email / local_profile)
+  const users = readLocalUsers().filter((u) => u.uid !== targetUid);
+  writeLocalUsers(users);
+
+  // Remove welcome-sent marker for this UID
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const ids = readWelcomeSentIds().filter((id) => id !== targetUid);
+      localStorage.setItem(WELCOME_SENT_KEY, JSON.stringify(ids));
+    } catch {
+      // ignore
+    }
+  }
+
+  currentUser = null;
+  writeSession(null);
+  notifyAuth();
+  return { ok: true, uid: targetUid };
+}
+
 export function updateCurrentUserProfile({ name }) {
   if (!currentUser) return;
   const clean = String(name || '').trim();

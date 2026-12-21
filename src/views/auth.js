@@ -1,6 +1,7 @@
 import { APP_CONFIG } from '../config/pricing.js';
 import {
   createOrOpenLocalProfile,
+  deleteCurrentAccount,
   getAuthMode,
   getCurrentUser,
   isFirebaseConfigured,
@@ -16,6 +17,7 @@ import {
 } from '../lib/auth.js';
 import { esc } from '../lib/format.js';
 import { googleIcon, icon } from '../lib/icons.js';
+import { deleteAllUserData } from '../lib/store.js';
 
 let authTab = 'signup'; // 'signup' | 'signin'
 let showPass = false;
@@ -63,6 +65,9 @@ export function renderAuthView(params) {
             </button>
             <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" id="auth-switch-email-btn">
               ${icon('logout', 15)} Use a different email / Sign out
+            </button>
+            <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-sm bc-btn-block" id="auth-delete-unverified-btn">
+              ${icon('trash', 14)} Delete this unverified account &amp; data
             </button>
           </div>
 
@@ -271,6 +276,31 @@ export function bindAuthEvents(root, ctx, params) {
     await signOut();
     ctx.toast('Signed out. Enter a different email address.', 'info');
     ctx.rerender();
+  });
+
+  root.querySelector('#auth-delete-unverified-btn')?.addEventListener('click', () => {
+    const user = getCurrentUser();
+    if (!user) return;
+    ctx.confirm(
+      'Delete this unverified account?',
+      `Permanently delete ${user.email} and all local data linked to it. This cannot be undone.`,
+      async () => {
+        const res = await deleteCurrentAccount();
+        if (!res.ok) {
+          errorMsg = res.message || 'Could not delete account. Try signing in again first.';
+          infoMsg = '';
+          ctx.rerender();
+          return;
+        }
+        deleteAllUserData(user.uid);
+        errorMsg = '';
+        infoMsg = '';
+        resendCooldownUntil = 0;
+        ctx.toast('Unverified account and all its data were permanently deleted.', 'success');
+        window.location.hash = '#/auth?next=/setup';
+        ctx.rerender();
+      },
+    );
   });
 
   root.querySelectorAll('[data-auth-tab]').forEach((btn) => {

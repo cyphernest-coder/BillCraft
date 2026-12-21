@@ -458,6 +458,54 @@ export function clearAllData(user = null) {
 }
 
 /**
+ * Permanently removes all localStorage business workspaces and index records
+ * belonging to the specified user ID without affecting any other account.
+ * Returns the list of deleted business IDs (used to clean up Cloud Firestore docs).
+ */
+export function deleteAllUserData(userId = activeUserId) {
+  const uidToDelete = userId || null;
+  const idx = readBizIndex(uidToDelete);
+  const bizIds = Array.from(new Set(['default', ...idx.map((b) => b.id).filter(Boolean)]));
+  if (typeof localStorage !== 'undefined') {
+    for (const bizId of bizIds) {
+      try {
+        localStorage.removeItem(storageKeyForUser(uidToDelete, bizId));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    try {
+      localStorage.removeItem(bizIndexKey(uidToDelete));
+    } catch {
+      // ignore storage errors
+    }
+    // Sweep any orphaned keys matching this user's prefix (when localStorage.length/key are available)
+    if (uidToDelete && typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+      const prefix = `${BASE_STORAGE_KEY}_${uidToDelete}`;
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k === prefix || k.startsWith(`${prefix}__biz_`))) toRemove.push(k);
+      }
+      for (const k of toRemove) {
+        try {
+          localStorage.removeItem(k);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  if (uidToDelete === activeUserId) {
+    activeUserId = null;
+    activeBusinessId = 'default';
+    state = createEmptyState(null);
+    notify();
+  }
+  return bizIds;
+}
+
+/**
  * Returns true if user has >5 invoices and hasn't backed up in the last 7 days.
  */
 export function shouldRemindBackup(st = state) {

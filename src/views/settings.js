@@ -1,5 +1,5 @@
 import { APP_CONFIG } from '../config/pricing.js';
-import { getCurrentUser, isEmailJsConfigured, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, sendWelcomeEmail, signOut, updateCurrentUserProfile } from '../lib/auth.js';
+import { getCurrentUser, deleteCurrentAccount, isEmailJsConfigured, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, sendWelcomeEmail, signOut, updateCurrentUserProfile } from '../lib/auth.js';
 import { downloadFile } from '../lib/exports.js';
 import { esc, formatDate, safeUrl } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
@@ -7,6 +7,7 @@ import { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, validateGstin } from '
 import {
   clearAllData,
   createBusinessWorkspace,
+  deleteAllUserData,
   exportJsonBackup,
   getActiveBusinessId,
   importJsonBackup,
@@ -17,6 +18,7 @@ import {
 } from '../lib/store.js';
 import {
   canUseCloudSync,
+  deleteAllCloudWorkspaces,
   FIRESTORE_RULES_SNIPPET,
   getSyncStatus,
   isAutoSyncEnabled,
@@ -278,6 +280,11 @@ export function renderSettingsView(state) {
               <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Export Full Backup (.json)</button>
               <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Import / Restore Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
               <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" data-action="clear-all">${icon('trash', 15)} Clear Profile Data</button>
+            </div>
+            <div style="margin-top:8px;padding-top:14px;border-top:1px solid rgba(220,38,38,0.28);display:flex;flex-direction:column;gap:8px;">
+              <strong style="font-size:13px;color:var(--bc-danger-text, #dc2626);display:flex;align-items:center;gap:6px;">${icon('alert', 14)} Danger Zone — Delete Account</strong>
+              <p class="bc-text-xs bc-text-muted" style="margin:0;">Permanently delete your login account, all business workspaces, invoices, clients, inventory, and synced cloud data.</p>
+              <button type="button" class="bc-btn bc-btn-danger bc-btn-block" id="settings-delete-account-btn">${icon('trash', 15)} Delete Account &amp; All Data</button>
             </div>
           </div>
 
@@ -571,4 +578,119 @@ export function bindSettingsEvents(root, ctx) {
       ctx.toast('Profile workspace cleared.', 'info');
     });
   });
+
+  root.querySelector('#settings-delete-account-btn')?.addEventListener('click', () => {
+    openDeleteAccountModal(ctx);
+  });
+}
+
+function openDeleteAccountModal(ctx) {
+  const user = getCurrentUser();
+  if (!user?.uid) return;
+  const host = document.getElementById('modal-host');
+  if (!host) return;
+  const isEmailCloud = user.provider === 'firebase_email';
+  const isGoogleCloud = user.provider === 'firebase_google';
+  const bizList = listBusinesses();
+
+  let errMsg = '';
+  let requireReauth = false;
+
+  const draw = () => {
+    host.innerHTML = `
+      <div class="bc-modal-backdrop" data-modal-close>
+        <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Delete Account and All Data">
+          <div class="bc-modal-head">
+            <h2 class="bc-modal-title" style="color:var(--bc-danger-text, #dc2626);">Delete Account &amp; All Data</h2>
+            <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+          </div>
+          <div class="bc-modal-body bc-form-stack">
+            <p class="bc-text-sm" style="margin:0;line-height:1.55;">
+              This will <strong>permanently delete</strong> your account (<code>${esc(user.email)}</code>) and erase:
+            </p>
+            <ul class="bc-text-xs bc-text-muted" style="margin:0;padding-left:18px;line-height:1.6;">
+              <li>All <strong>${bizList.length}</strong> local business workspace${bizList.length === 1 ? '' : 's'} (invoices, quotes, clients, stock, expenses, reports)</li>
+              ${canUseCloudSync() ? '<li>Synced workspace documents in Firebase Cloud Firestore</li>' : ''}
+              <li>Your ${isGoogleCloud ? 'Google-linked' : isEmailCloud ? 'Firebase Email/Password' : 'local'} BillCraft login profile</li>
+            </ul>
+            ${errMsg ? `<div class="bc-auth-alert bc-auth-error" role="alert">${icon('alert', 14)} <span>${esc(errMsg)}</span></div>` : ''}
+            <form id="delete-acct-confirm-form" class="bc-form-stack" style="gap:10px;">
+              <label class="bc-field">
+                <span>Type <code>DELETE</code> to confirm *</span>
+                <input type="text" id="del-confirm-word" class="bc-input" autocomplete="off" placeholder="DELETE" required />
+              </label>
+              ${
+                isEmailCloud && requireReauth
+                  ? `<label class="bc-field">
+                      <span>Enter your account password *</span>
+                      <input type="password" id="del-confirm-pass" class="bc-input" autocomplete="current-password" placeholder="Current password" required />
+                    </label>`
+                  : isEmailCloud
+                    ? `<label class="bc-field">
+                        <span>Current password (optional unless prompted)</span>
+                        <input type="password" id="del-confirm-pass" class="bc-input" autocomplete="current-password" placeholder="Needed only if session is old" />
+                      </label>`
+                    : ''
+              }
+              <div class="bc-modal-foot">
+                <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
+                <button type="submit" class="bc-btn bc-btn-danger" id="del-confirm-submit">${icon('trash', 14)} ${isGoogleCloud && requireReauth ? 'Confirm with Google & Delete' : 'Permanently Delete'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    `;
+
+    host.querySelectorAll('[data-modal-close]').forEach((el) =>
+      el.addEventListener('click', (e) => {
+        if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+      }),
+    );
+
+    host.querySelector('#delete-acct-confirm-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const typed = (host.querySelector('#del-confirm-word')?.value || '').trim();
+      if (typed !== 'DELETE') {
+        errMsg = 'Please type DELETE in all caps to confirm.';
+        draw();
+        return;
+      }
+      const password = host.querySelector('#del-confirm-pass')?.value || '';
+      const submitBtn = host.querySelector('#del-confirm-submit');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add('is-loading');
+      }
+
+      const targetUid = user.uid;
+      const bizIds = bizList.map((b) => b.id);
+
+      const res = await deleteCurrentAccount({
+        password,
+        reauthGoogle: isGoogleCloud && requireReauth,
+        onBeforeDeleteUser: async () => {
+          if (canUseCloudSync()) {
+            await deleteAllCloudWorkspaces(bizIds);
+          }
+        },
+      });
+
+      if (!res.ok) {
+        if (res.needsReauth) requireReauth = true;
+        errMsg = res.message || 'Could not delete account.';
+        draw();
+        return;
+      }
+
+      // Firebase / local auth account deleted — now erase all local workspaces
+      deleteAllUserData(targetUid);
+      resetWizard();
+      host.innerHTML = '';
+      ctx.toast('Account and all associated data permanently deleted.', 'success');
+      window.location.hash = '#/';
+      ctx.rerender();
+    });
+  };
+  draw();
 }

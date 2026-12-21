@@ -31,6 +31,7 @@ import { encodeQrMatrix, formatBits, qrSvg, rsComputeEcc } from '../src/lib/qr.j
 import { isPro } from '../src/lib/license.js';
 import {
   createOrOpenLocalProfile,
+  deleteCurrentAccount,
   getAuthMode,
   getCurrentUser,
   isAuthenticated,
@@ -51,6 +52,7 @@ import {
   createBusinessWorkspace,
   createCreditNoteFromInvoice,
   createEmptyState,
+  deleteAllUserData,
   exportJsonBackup,
   generateNextNumber,
   getState,
@@ -573,6 +575,47 @@ test('Email verification gate blocks unverified cloud email accounts only', () =
     needsEmailVerification({ uid: 'u3', provider: 'local_email' }),
     false,
   );
+});
+
+// 17. Account & All Data Deletion (strictly isolated to target UID)
+await testAsync('deleteCurrentAccount and deleteAllUserData wipe all target user data without touching other accounts', async () => {
+  const originalMode = APP_CONFIG.auth.mode;
+  APP_CONFIG.auth.mode = 'local';
+  try {
+    const a = await signUpWithEmail({ name: 'Keep Me', email: 'keep@example.in', password: 'password123' });
+    assert.equal(a.ok, true);
+    setActiveUser(a.user);
+    updateState((s) => { s.business.name = 'Keep Business'; });
+    await signOut();
+
+    const b = await signUpWithEmail({ name: 'Delete Me', email: 'delete@example.in', password: 'password123' });
+    assert.equal(b.ok, true);
+    setActiveUser(b.user);
+    updateState((s) => { s.business.name = 'Delete Business Primary'; });
+    createBusinessWorkspace('Delete Business Secondary');
+
+    const delRes = await deleteCurrentAccount();
+    assert.equal(delRes.ok, true);
+    assert.equal(isAuthenticated(), false);
+
+    const deletedBizIds = deleteAllUserData(b.user.uid);
+    assert.ok(deletedBizIds.length >= 2);
+    assert.equal(memStore.has(`billcraft_state_v2_${b.user.uid}`), false);
+    assert.equal(memStore.has(`billcraft_businesses_v1_${b.user.uid}`), false);
+
+    // Deleted account can no longer sign in
+    const retry = await signInWithEmail({ email: 'delete@example.in', password: 'password123' });
+    assert.equal(retry.ok, false);
+
+    // Other account remains completely intact
+    const keepIn = await signInWithEmail({ email: 'keep@example.in', password: 'password123' });
+    assert.equal(keepIn.ok, true);
+    setActiveUser(keepIn.user);
+    assert.equal(getState().business.name, 'Keep Business');
+    await signOut();
+  } finally {
+    APP_CONFIG.auth.mode = originalMode;
+  }
 });
 
 console.log(`\nAll ${passed} tests passed.\n`);

@@ -193,6 +193,39 @@ export async function syncWorkspaceSmart() {
   }
 }
 
+/**
+ * Best-effort deletes synced Firestore workspace documents for the given user.
+ * Silently skips if Cloud Sync is unavailable or user never enabled Firestore.
+ */
+export async function deleteAllCloudWorkspaces(bizIds = ['default']) {
+  if (!canUseCloudSync()) return { attempted: false, deleted: 0 };
+  const user = getCurrentUser();
+  if (!user?.uid) return { attempted: false, deleted: 0 };
+  const uniqueIds = Array.from(new Set(['default', ...(bizIds || []).filter(Boolean)]));
+  let deleted = 0;
+  try {
+    const { db, fs } = await ensureFirestore();
+    for (const bizId of uniqueIds) {
+      try {
+        const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
+        await fs.deleteDoc(ref);
+        deleted++;
+      } catch {
+        // continue deleting remaining docs even if one fails or doesn't exist
+      }
+    }
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(SYNC_PREF_KEY);
+    } catch {
+      // ignore
+    }
+    emitStatus({ state: 'local', message: 'Local storage only', syncedAt: '' });
+    return { attempted: true, deleted };
+  } catch (err) {
+    return { attempted: true, deleted, error: friendlyFirestoreError(err) };
+  }
+}
+
 export const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {

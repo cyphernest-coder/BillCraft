@@ -1481,6 +1481,81 @@ async function signOut() {
   notifyAuth();
 }
 
+/**
+ * Permanently deletes the currently signed-in account (Firebase Auth user for
+ * cloud accounts, or local PBKDF2/profile entry for local accounts) and clears
+ * the session + welcome-email deduplication marker.
+ *
+ * Returns `{ ok: false, needsReauth: true, provider }` if Firebase requires
+ * recent login before allowing deletion.
+ */
+async function deleteCurrentAccount({ password = '', reauthGoogle = false, onBeforeDeleteUser = null } = {}) {
+  if (!currentUser?.uid) {
+    return { ok: false, message: 'No active account found to delete.' };
+  }
+  const targetUid = currentUser.uid;
+  const provider = currentUser.provider;
+
+  if (isFirebaseConfigured() && (provider === 'firebase_email' || provider === 'firebase_google')) {
+    try {
+      const { auth, fb } = await ensureFirebase();
+      const fbUser = await waitForFirebaseUser(auth, fb);
+      if (!fbUser) {
+        return {
+          ok: false,
+          needsReauth: true,
+          provider,
+          message: 'Please sign in again briefly to confirm account deletion.',
+        };
+      }
+      if (provider === 'firebase_email' && password) {
+        const cred = fb.EmailAuthProvider.credential(fbUser.email || currentUser.email, password);
+        await fb.reauthenticateWithCredential(fbUser, cred);
+      } else if (provider === 'firebase_google' && reauthGoogle) {
+        const gProvider = new fb.GoogleAuthProvider();
+        await fb.reauthenticateWithPopup(fbUser, gProvider);
+      }
+      if (typeof onBeforeDeleteUser === 'function') {
+        await onBeforeDeleteUser();
+      }
+      await fb.deleteUser(fbUser);
+    } catch (err) {
+      const code = err?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        return {
+          ok: false,
+          needsReauth: true,
+          provider,
+          message:
+            provider === 'firebase_email'
+              ? 'For security, please enter your password below to confirm deleting this account.'
+              : 'For security, Google requires confirming your sign-in before deleting this account.',
+        };
+      }
+      return { ok: false, message: friendlyFirebaseError(err) };
+    }
+  }
+
+  // Remove from local accounts registry (local_email / local_profile)
+  const users = readLocalUsers().filter((u) => u.uid !== targetUid);
+  writeLocalUsers(users);
+
+  // Remove welcome-sent marker for this UID
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const ids = readWelcomeSentIds().filter((id) => id !== targetUid);
+      localStorage.setItem(WELCOME_SENT_KEY, JSON.stringify(ids));
+    } catch {
+      // ignore
+    }
+  }
+
+  currentUser = null;
+  writeSession(null);
+  notifyAuth();
+  return { ok: true, uid: targetUid };
+}
+
 function updateCurrentUserProfile({ name }) {
   if (!currentUser) return;
   const clean = String(name || '').trim();
@@ -1530,6 +1605,7 @@ Object.defineProperty(__exp, "sendVerificationEmail", { get: () => sendVerificat
 Object.defineProperty(__exp, "refreshEmailVerification", { get: () => refreshEmailVerification, enumerable: true });
 Object.defineProperty(__exp, "listLocalAccounts", { get: () => listLocalAccounts, enumerable: true });
 Object.defineProperty(__exp, "signOut", { get: () => signOut, enumerable: true });
+Object.defineProperty(__exp, "deleteCurrentAccount", { get: () => deleteCurrentAccount, enumerable: true });
 Object.defineProperty(__exp, "updateCurrentUserProfile", { get: () => updateCurrentUserProfile, enumerable: true });
 
   };
@@ -3120,6 +3196,54 @@ function clearAllData(user = null) {
 }
 
 /**
+ * Permanently removes all localStorage business workspaces and index records
+ * belonging to the specified user ID without affecting any other account.
+ * Returns the list of deleted business IDs (used to clean up Cloud Firestore docs).
+ */
+function deleteAllUserData(userId = activeUserId) {
+  const uidToDelete = userId || null;
+  const idx = readBizIndex(uidToDelete);
+  const bizIds = Array.from(new Set(['default', ...idx.map((b) => b.id).filter(Boolean)]));
+  if (typeof localStorage !== 'undefined') {
+    for (const bizId of bizIds) {
+      try {
+        localStorage.removeItem(storageKeyForUser(uidToDelete, bizId));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    try {
+      localStorage.removeItem(bizIndexKey(uidToDelete));
+    } catch {
+      // ignore storage errors
+    }
+    // Sweep any orphaned keys matching this user's prefix (when localStorage.length/key are available)
+    if (uidToDelete && typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+      const prefix = `${BASE_STORAGE_KEY}_${uidToDelete}`;
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k === prefix || k.startsWith(`${prefix}__biz_`))) toRemove.push(k);
+      }
+      for (const k of toRemove) {
+        try {
+          localStorage.removeItem(k);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  if (uidToDelete === activeUserId) {
+    activeUserId = null;
+    activeBusinessId = 'default';
+    state = createEmptyState(null);
+    notify();
+  }
+  return bizIds;
+}
+
+/**
  * Returns true if user has >5 invoices and hasn't backed up in the last 7 days.
  */
 function shouldRemindBackup(st = state) {
@@ -3249,6 +3373,7 @@ Object.defineProperty(__exp, "convertDocToInvoice", { get: () => convertDocToInv
 Object.defineProperty(__exp, "convertQuoteToInvoice", { get: () => convertQuoteToInvoice, enumerable: true });
 Object.defineProperty(__exp, "createCreditNoteFromInvoice", { get: () => createCreditNoteFromInvoice, enumerable: true });
 Object.defineProperty(__exp, "clearAllData", { get: () => clearAllData, enumerable: true });
+Object.defineProperty(__exp, "deleteAllUserData", { get: () => deleteAllUserData, enumerable: true });
 Object.defineProperty(__exp, "shouldRemindBackup", { get: () => shouldRemindBackup, enumerable: true });
 Object.defineProperty(__exp, "exportJsonBackup", { get: () => exportJsonBackup, enumerable: true });
 Object.defineProperty(__exp, "parseBackupJson", { get: () => parseBackupJson, enumerable: true });
@@ -3713,6 +3838,39 @@ async function syncWorkspaceSmart() {
   }
 }
 
+/**
+ * Best-effort deletes synced Firestore workspace documents for the given user.
+ * Silently skips if Cloud Sync is unavailable or user never enabled Firestore.
+ */
+async function deleteAllCloudWorkspaces(bizIds = ['default']) {
+  if (!canUseCloudSync()) return { attempted: false, deleted: 0 };
+  const user = getCurrentUser();
+  if (!user?.uid) return { attempted: false, deleted: 0 };
+  const uniqueIds = Array.from(new Set(['default', ...(bizIds || []).filter(Boolean)]));
+  let deleted = 0;
+  try {
+    const { db, fs } = await ensureFirestore();
+    for (const bizId of uniqueIds) {
+      try {
+        const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
+        await fs.deleteDoc(ref);
+        deleted++;
+      } catch {
+        // continue deleting remaining docs even if one fails or doesn't exist
+      }
+    }
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(SYNC_PREF_KEY);
+    } catch {
+      // ignore
+    }
+    emitStatus({ state: 'local', message: 'Local storage only', syncedAt: '' });
+    return { attempted: true, deleted };
+  } catch (err) {
+    return { attempted: true, deleted, error: friendlyFirestoreError(err) };
+  }
+}
+
 const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -3732,6 +3890,7 @@ Object.defineProperty(__exp, "canUseCloudSync", { get: () => canUseCloudSync, en
 Object.defineProperty(__exp, "pushWorkspaceToCloud", { get: () => pushWorkspaceToCloud, enumerable: true });
 Object.defineProperty(__exp, "pullWorkspaceFromCloud", { get: () => pullWorkspaceFromCloud, enumerable: true });
 Object.defineProperty(__exp, "syncWorkspaceSmart", { get: () => syncWorkspaceSmart, enumerable: true });
+Object.defineProperty(__exp, "deleteAllCloudWorkspaces", { get: () => deleteAllCloudWorkspaces, enumerable: true });
 Object.defineProperty(__exp, "FIRESTORE_RULES_SNIPPET", { get: () => FIRESTORE_RULES_SNIPPET, enumerable: true });
 
   };
@@ -4416,9 +4575,10 @@ Object.defineProperty(__exp, "QUICK_QUESTIONS", { get: () => QUICK_QUESTIONS, en
   };
   __mods["src/views/auth.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { createOrOpenLocalProfile, getAuthMode, getCurrentUser, isFirebaseConfigured, listLocalAccounts, needsEmailVerification, refreshEmailVerification, sendPasswordReset, sendVerificationEmail, signInWithEmail, signInWithGoogle, signOut, signUpWithEmail } = __req("src/lib/auth.js");
+const { createOrOpenLocalProfile, deleteCurrentAccount, getAuthMode, getCurrentUser, isFirebaseConfigured, listLocalAccounts, needsEmailVerification, refreshEmailVerification, sendPasswordReset, sendVerificationEmail, signInWithEmail, signInWithGoogle, signOut, signUpWithEmail } = __req("src/lib/auth.js");
 const { esc } = __req("src/lib/format.js");
 const { googleIcon, icon } = __req("src/lib/icons.js");
+const { deleteAllUserData } = __req("src/lib/store.js");
 let authTab = 'signup'; // 'signup' | 'signin'
 let showPass = false;
 let errorMsg = '';
@@ -4465,6 +4625,9 @@ function renderAuthView(params) {
             </button>
             <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" id="auth-switch-email-btn">
               ${icon('logout', 15)} Use a different email / Sign out
+            </button>
+            <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-sm bc-btn-block" id="auth-delete-unverified-btn">
+              ${icon('trash', 14)} Delete this unverified account &amp; data
             </button>
           </div>
 
@@ -4673,6 +4836,31 @@ function bindAuthEvents(root, ctx, params) {
     await signOut();
     ctx.toast('Signed out. Enter a different email address.', 'info');
     ctx.rerender();
+  });
+
+  root.querySelector('#auth-delete-unverified-btn')?.addEventListener('click', () => {
+    const user = getCurrentUser();
+    if (!user) return;
+    ctx.confirm(
+      'Delete this unverified account?',
+      `Permanently delete ${user.email} and all local data linked to it. This cannot be undone.`,
+      async () => {
+        const res = await deleteCurrentAccount();
+        if (!res.ok) {
+          errorMsg = res.message || 'Could not delete account. Try signing in again first.';
+          infoMsg = '';
+          ctx.rerender();
+          return;
+        }
+        deleteAllUserData(user.uid);
+        errorMsg = '';
+        infoMsg = '';
+        resendCooldownUntil = 0;
+        ctx.toast('Unverified account and all its data were permanently deleted.', 'success');
+        window.location.hash = '#/auth?next=/setup';
+        ctx.rerender();
+      },
+    );
   });
 
   root.querySelectorAll('[data-auth-tab]').forEach((btn) => {
@@ -12226,13 +12414,13 @@ Object.defineProperty(__exp, "bindReportsEvents", { get: () => bindReportsEvents
   };
   __mods["src/views/settings.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { getCurrentUser, isEmailJsConfigured, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, sendWelcomeEmail, signOut, updateCurrentUserProfile } = __req("src/lib/auth.js");
+const { getCurrentUser, deleteCurrentAccount, isEmailJsConfigured, isFirebaseConfigured, refreshEmailVerification, sendVerificationEmail, sendWelcomeEmail, signOut, updateCurrentUserProfile } = __req("src/lib/auth.js");
 const { downloadFile } = __req("src/lib/exports.js");
 const { esc, formatDate, safeUrl } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, validateGstin } = __req("src/lib/india.js");
-const { clearAllData, createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, importJsonBackup, listBusinesses, logAudit, parseBackupJson, switchBusinessWorkspace } = __req("src/lib/store.js");
-const { canUseCloudSync, FIRESTORE_RULES_SNIPPET, getSyncStatus, isAutoSyncEnabled, pullWorkspaceFromCloud, pushWorkspaceToCloud, setAutoSyncEnabled, syncWorkspaceSmart } = __req("src/lib/cloud_sync.js");
+const { clearAllData, createBusinessWorkspace, deleteAllUserData, exportJsonBackup, getActiveBusinessId, importJsonBackup, listBusinesses, logAudit, parseBackupJson, switchBusinessWorkspace } = __req("src/lib/store.js");
+const { canUseCloudSync, deleteAllCloudWorkspaces, FIRESTORE_RULES_SNIPPET, getSyncStatus, isAutoSyncEnabled, pullWorkspaceFromCloud, pushWorkspaceToCloud, setAutoSyncEnabled, syncWorkspaceSmart } = __req("src/lib/cloud_sync.js");
 const { INVOICE_TEMPLATES, PRINT_FORMATS } = __req("src/lib/templates.js");
 const { resetWizard } = __req("src/views/wizard.js");
 function renderSettingsView(state) {
@@ -12485,6 +12673,11 @@ function renderSettingsView(state) {
               <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Export Full Backup (.json)</button>
               <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Import / Restore Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
               <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" data-action="clear-all">${icon('trash', 15)} Clear Profile Data</button>
+            </div>
+            <div style="margin-top:8px;padding-top:14px;border-top:1px solid rgba(220,38,38,0.28);display:flex;flex-direction:column;gap:8px;">
+              <strong style="font-size:13px;color:var(--bc-danger-text, #dc2626);display:flex;align-items:center;gap:6px;">${icon('alert', 14)} Danger Zone — Delete Account</strong>
+              <p class="bc-text-xs bc-text-muted" style="margin:0;">Permanently delete your login account, all business workspaces, invoices, clients, inventory, and synced cloud data.</p>
+              <button type="button" class="bc-btn bc-btn-danger bc-btn-block" id="settings-delete-account-btn">${icon('trash', 15)} Delete Account &amp; All Data</button>
             </div>
           </div>
 
@@ -12778,6 +12971,121 @@ function bindSettingsEvents(root, ctx) {
       ctx.toast('Profile workspace cleared.', 'info');
     });
   });
+
+  root.querySelector('#settings-delete-account-btn')?.addEventListener('click', () => {
+    openDeleteAccountModal(ctx);
+  });
+}
+
+function openDeleteAccountModal(ctx) {
+  const user = getCurrentUser();
+  if (!user?.uid) return;
+  const host = document.getElementById('modal-host');
+  if (!host) return;
+  const isEmailCloud = user.provider === 'firebase_email';
+  const isGoogleCloud = user.provider === 'firebase_google';
+  const bizList = listBusinesses();
+
+  let errMsg = '';
+  let requireReauth = false;
+
+  const draw = () => {
+    host.innerHTML = `
+      <div class="bc-modal-backdrop" data-modal-close>
+        <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Delete Account and All Data">
+          <div class="bc-modal-head">
+            <h2 class="bc-modal-title" style="color:var(--bc-danger-text, #dc2626);">Delete Account &amp; All Data</h2>
+            <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+          </div>
+          <div class="bc-modal-body bc-form-stack">
+            <p class="bc-text-sm" style="margin:0;line-height:1.55;">
+              This will <strong>permanently delete</strong> your account (<code>${esc(user.email)}</code>) and erase:
+            </p>
+            <ul class="bc-text-xs bc-text-muted" style="margin:0;padding-left:18px;line-height:1.6;">
+              <li>All <strong>${bizList.length}</strong> local business workspace${bizList.length === 1 ? '' : 's'} (invoices, quotes, clients, stock, expenses, reports)</li>
+              ${canUseCloudSync() ? '<li>Synced workspace documents in Firebase Cloud Firestore</li>' : ''}
+              <li>Your ${isGoogleCloud ? 'Google-linked' : isEmailCloud ? 'Firebase Email/Password' : 'local'} BillCraft login profile</li>
+            </ul>
+            ${errMsg ? `<div class="bc-auth-alert bc-auth-error" role="alert">${icon('alert', 14)} <span>${esc(errMsg)}</span></div>` : ''}
+            <form id="delete-acct-confirm-form" class="bc-form-stack" style="gap:10px;">
+              <label class="bc-field">
+                <span>Type <code>DELETE</code> to confirm *</span>
+                <input type="text" id="del-confirm-word" class="bc-input" autocomplete="off" placeholder="DELETE" required />
+              </label>
+              ${
+                isEmailCloud && requireReauth
+                  ? `<label class="bc-field">
+                      <span>Enter your account password *</span>
+                      <input type="password" id="del-confirm-pass" class="bc-input" autocomplete="current-password" placeholder="Current password" required />
+                    </label>`
+                  : isEmailCloud
+                    ? `<label class="bc-field">
+                        <span>Current password (optional unless prompted)</span>
+                        <input type="password" id="del-confirm-pass" class="bc-input" autocomplete="current-password" placeholder="Needed only if session is old" />
+                      </label>`
+                    : ''
+              }
+              <div class="bc-modal-foot">
+                <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
+                <button type="submit" class="bc-btn bc-btn-danger" id="del-confirm-submit">${icon('trash', 14)} ${isGoogleCloud && requireReauth ? 'Confirm with Google & Delete' : 'Permanently Delete'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    `;
+
+    host.querySelectorAll('[data-modal-close]').forEach((el) =>
+      el.addEventListener('click', (e) => {
+        if (e.target === el || el.closest('button[data-modal-close]')) host.innerHTML = '';
+      }),
+    );
+
+    host.querySelector('#delete-acct-confirm-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const typed = (host.querySelector('#del-confirm-word')?.value || '').trim();
+      if (typed !== 'DELETE') {
+        errMsg = 'Please type DELETE in all caps to confirm.';
+        draw();
+        return;
+      }
+      const password = host.querySelector('#del-confirm-pass')?.value || '';
+      const submitBtn = host.querySelector('#del-confirm-submit');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add('is-loading');
+      }
+
+      const targetUid = user.uid;
+      const bizIds = bizList.map((b) => b.id);
+
+      const res = await deleteCurrentAccount({
+        password,
+        reauthGoogle: isGoogleCloud && requireReauth,
+        onBeforeDeleteUser: async () => {
+          if (canUseCloudSync()) {
+            await deleteAllCloudWorkspaces(bizIds);
+          }
+        },
+      });
+
+      if (!res.ok) {
+        if (res.needsReauth) requireReauth = true;
+        errMsg = res.message || 'Could not delete account.';
+        draw();
+        return;
+      }
+
+      // Firebase / local auth account deleted — now erase all local workspaces
+      deleteAllUserData(targetUid);
+      resetWizard();
+      host.innerHTML = '';
+      ctx.toast('Account and all associated data permanently deleted.', 'success');
+      window.location.hash = '#/';
+      ctx.rerender();
+    });
+  };
+  draw();
 }
 
 Object.defineProperty(__exp, "renderSettingsView", { get: () => renderSettingsView, enumerable: true });
