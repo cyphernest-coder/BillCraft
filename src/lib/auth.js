@@ -627,13 +627,30 @@ export async function deleteCurrentAccount({ password = '', reauthGoogle = false
   if (isFirebaseConfigured() && (provider === 'firebase_email' || provider === 'firebase_google')) {
     try {
       const { auth, fb } = await ensureFirebase();
-      const fbUser = await waitForFirebaseUser(auth, fb);
+      let fbUser = await waitForFirebaseUser(auth, fb);
+      if (!fbUser && provider === 'firebase_google' && reauthGoogle) {
+        const gProvider = new fb.GoogleAuthProvider();
+        const cred = await fb.signInWithPopup(auth, gProvider);
+        if (cred?.user?.uid !== targetUid) {
+          return { ok: false, message: 'Signed in with a different Google account. Please choose the account you want to delete.' };
+        }
+        fbUser = cred.user;
+      } else if (!fbUser && provider === 'firebase_email' && password) {
+        const cred = await fb.signInWithEmailAndPassword(auth, currentUser.email, password);
+        if (cred?.user?.uid !== targetUid) {
+          return { ok: false, message: 'Could not verify the target account.' };
+        }
+        fbUser = cred.user;
+      }
       if (!fbUser) {
         return {
           ok: false,
           needsReauth: true,
           provider,
-          message: 'Please sign in again briefly to confirm account deletion.',
+          message:
+            provider === 'firebase_google'
+              ? 'Click "Confirm with Google & Delete" below to verify your Google account and delete it.'
+              : 'Please enter your password below to verify and delete your account.',
         };
       }
       if (provider === 'firebase_email' && password) {

@@ -595,6 +595,7 @@ function openDeleteAccountModal(ctx) {
 
   let errMsg = '';
   let requireReauth = false;
+  let confirmedWord = '';
 
   const draw = () => {
     host.innerHTML = `
@@ -613,11 +614,11 @@ function openDeleteAccountModal(ctx) {
               ${canUseCloudSync() ? '<li>Synced workspace documents in Firebase Cloud Firestore</li>' : ''}
               <li>Your ${isGoogleCloud ? 'Google-linked' : isEmailCloud ? 'Firebase Email/Password' : 'local'} BillCraft login profile</li>
             </ul>
-            ${errMsg ? `<div class="bc-auth-alert bc-auth-error" role="alert">${icon('alert', 14)} <span>${esc(errMsg)}</span></div>` : ''}
+            ${errMsg ? `<div class="bc-auth-alert ${requireReauth ? 'bc-auth-info' : 'bc-auth-error'}" role="alert">${icon(requireReauth ? 'shield' : 'alert', 14)} <span>${esc(errMsg)}</span></div>` : ''}
             <form id="delete-acct-confirm-form" class="bc-form-stack" style="gap:10px;">
               <label class="bc-field">
                 <span>Type <code>DELETE</code> to confirm *</span>
-                <input type="text" id="del-confirm-word" class="bc-input" autocomplete="off" placeholder="DELETE" required />
+                <input type="text" id="del-confirm-word" class="bc-input" autocomplete="off" placeholder="DELETE" value="${esc(confirmedWord)}" required />
               </label>
               ${
                 isEmailCloud && requireReauth
@@ -650,8 +651,8 @@ function openDeleteAccountModal(ctx) {
 
     host.querySelector('#delete-acct-confirm-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const typed = (host.querySelector('#del-confirm-word')?.value || '').trim();
-      if (typed !== 'DELETE') {
+      confirmedWord = (host.querySelector('#del-confirm-word')?.value || '').trim();
+      if (confirmedWord !== 'DELETE') {
         errMsg = 'Please type DELETE in all caps to confirm.';
         draw();
         return;
@@ -662,7 +663,7 @@ function openDeleteAccountModal(ctx) {
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.classList.add('is-loading');
-        submitBtn.textContent = 'Deleting...';
+        submitBtn.textContent = isGoogleCloud && requireReauth ? 'Opening Google...' : 'Deleting...';
       }
 
       const targetUid = user.uid;
