@@ -1,23 +1,25 @@
 import { APP_CONFIG } from '../config/pricing.js';
 import {
+  clearPendingOtp,
   createOrOpenLocalProfile,
-  deleteCurrentAccount,
   getAuthMode,
   getCurrentUser,
+  isEmailOtpConfigured,
   isFirebaseConfigured,
   listLocalAccounts,
   needsEmailVerification,
   refreshEmailVerification,
   sendPasswordReset,
+  sendSignupOtpCode,
   sendVerificationEmail,
   signInWithEmail,
   signInWithGoogle,
   signOut,
   signUpWithEmail,
+  verifySignupOtpCode,
 } from '../lib/auth.js';
 import { esc } from '../lib/format.js';
 import { googleIcon, icon } from '../lib/icons.js';
-import { deleteAllUserData } from '../lib/store.js';
 
 let authTab = 'signup'; // 'signup' | 'signin'
 let showPass = false;
@@ -25,6 +27,9 @@ let errorMsg = '';
 let infoMsg = '';
 let showLocalGoogleForm = false;
 let resendCooldownUntil = 0;
+let pendingSignup = null; // { name, email, password }
+let draftName = '';
+let draftEmail = '';
 
 export function renderAuthView(params) {
   const mode = getAuthMode();
@@ -36,13 +41,51 @@ export function renderAuthView(params) {
   const waitingVerification = needsEmailVerification(currentUser);
   const cooldownLeft = Math.max(0, Math.ceil((resendCooldownUntil - Date.now()) / 1000));
 
-  const rightCardHtml = waitingVerification
+  const rightCardHtml = pendingSignup
+    ? `
+        <div class="bc-auth-card bc-verify-gate">
+          <div class="bc-verify-gate-icon">${icon('mail', 26)}</div>
+          <div class="bc-auth-head" style="text-align:center;">
+            <h2>Enter verification code</h2>
+            <p style="margin-bottom:12px;">We sent a 6-digit verification code to confirm your email before creating your account.</p>
+          </div>
+
+          <div class="bc-verify-email-pill">${esc(pendingSignup.email)}</div>
+
+          ${errorMsg ? `<div class="bc-auth-alert bc-auth-error" role="alert">${icon('alert', 15)} <span>${esc(errorMsg)}</span></div>` : ''}
+          ${infoMsg ? `<div class="bc-auth-alert bc-auth-info" role="status">${icon('checkCircle', 15)} <span>${esc(infoMsg)}</span></div>` : ''}
+
+          <form id="auth-otp-form" class="bc-form-stack" style="gap:12px;margin-top:8px;">
+            <div class="bc-otp-row" role="group" aria-label="6-digit verification code">
+              ${[0, 1, 2, 3, 4, 5]
+                .map(
+                  (i) =>
+                    `<input type="text" inputmode="numeric" maxlength="1" pattern="[0-9]" class="bc-otp-box" data-otp-idx="${i}" aria-label="Digit ${i + 1}" ${i === 0 ? 'autocomplete="one-time-code"' : 'autocomplete="off"'} />`,
+                )
+                .join('')}
+            </div>
+            <div class="bc-otp-meta">Code expires in 10 minutes. Check Spam / Promotions if not in Inbox.</div>
+            <button type="submit" class="bc-btn bc-btn-primary bc-btn-block bc-auth-submit" id="auth-otp-verify-btn">
+              ${icon('checkCircle', 16)} Verify &amp; Create Account
+            </button>
+          </form>
+
+          <div class="bc-form-stack" style="gap:8px;margin-top:10px;">
+            <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" id="auth-otp-resend-btn" ${cooldownLeft > 0 ? 'disabled' : ''}>
+              ${icon('send', 15)} ${cooldownLeft > 0 ? `Resend code in ${cooldownLeft}s` : 'Resend 6-digit code'}
+            </button>
+            <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" id="auth-otp-back-btn">
+              ${icon('arrowLeft', 15)} Edit details / Change email
+            </button>
+          </div>
+        </div>`
+    : waitingVerification
     ? `
         <div class="bc-auth-card bc-verify-gate">
           <div class="bc-verify-gate-icon">${icon('mail', 26)}</div>
           <div class="bc-auth-head" style="text-align:center;">
             <h2>Verify your email first</h2>
-            <p style="margin-bottom:14px;">To prevent fake signups and misuse, you must verify your email address before opening BillCraft.</p>
+            <p style="margin-bottom:14px;">To prevent fake signups and misuse, please verify your email address before opening BillCraft.</p>
           </div>
 
           <div class="bc-verify-email-pill">${esc(currentUser.email)}</div>
@@ -66,20 +109,13 @@ export function renderAuthView(params) {
             <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" id="auth-switch-email-btn">
               ${icon('logout', 15)} Use a different email / Sign out
             </button>
-            <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-sm bc-btn-block" id="auth-delete-unverified-btn">
-              ${icon('trash', 14)} Delete this unverified account &amp; data
-            </button>
-          </div>
-
-          <div class="bc-auth-card-foot">
-            Why links instead of a typed code? Firebase signs &amp; verifies each link directly on Google’s servers with no custom backend needed.
           </div>
         </div>`
     : `
         <div class="bc-auth-card">
           <div class="bc-auth-head">
             <h2>${authTab === 'signup' ? 'Create your free profile' : 'Welcome back'}</h2>
-            <p>${authTab === 'signup' ? 'Next step: verify your email, then enter your company & GST details.' : 'Sign in to access your saved invoices, clients, and GST reports.'}</p>
+            <p>${authTab === 'signup' ? (isEmailOtpConfigured() ? 'Fill in your details — we will email you a 6-digit verification code.' : 'Next step: verify your email, then enter your company & GST details.') : 'Sign in to access your saved invoices, clients, and GST reports.'}</p>
           </div>
 
           <button type="button" class="bc-google-btn" id="auth-google-btn">
@@ -115,13 +151,13 @@ export function renderAuthView(params) {
               authTab === 'signup'
                 ? `<label class="bc-field">
                     <span>Your Full Name *</span>
-                    <input type="text" name="name" class="bc-input" required placeholder="e.g. Priya Verma" autocomplete="name" />
+                    <input type="text" name="name" class="bc-input" required placeholder="e.g. Priya Verma" value="${esc(draftName)}" autocomplete="name" />
                   </label>`
                 : ''
             }
             <label class="bc-field">
               <span>Email Address *</span>
-              <input type="email" name="email" class="bc-input" required placeholder="you@company.com" autocomplete="email" />
+              <input type="email" name="email" class="bc-input" required placeholder="you@company.com" value="${esc(draftEmail)}" autocomplete="email" />
             </label>
             <label class="bc-field">
               <span>Password *</span>
@@ -136,7 +172,7 @@ export function renderAuthView(params) {
                 : ''
             }
             <button type="submit" class="bc-btn bc-btn-primary bc-btn-block bc-auth-submit">
-              ${authTab === 'signup' ? 'Create Account & Setup Business' : 'Sign In'} ${icon('arrowRight', 16)}
+              ${authTab === 'signup' ? (isEmailOtpConfigured() ? 'Send 6-Digit Verification Code' : 'Create Account & Setup Business') : 'Sign In'} ${icon('arrowRight', 16)}
             </button>
           </form>
 
@@ -269,6 +305,117 @@ export function bindAuthEvents(root, ctx, params) {
     ctx.rerender();
   });
 
+  // 6-Digit OTP box interactions (auto-advance, backspace, full paste)
+  const otpBoxes = Array.from(root.querySelectorAll('.bc-otp-box'));
+  if (otpBoxes.length === 6) {
+    otpBoxes[0].focus();
+    otpBoxes.forEach((box, idx) => {
+      box.addEventListener('input', () => {
+        const digits = box.value.replace(/\D+/g, '');
+        if (!digits) {
+          box.value = '';
+          box.classList.remove('is-filled');
+          return;
+        }
+        if (digits.length > 1) {
+          for (let k = 0; k < 6 && idx + k < 6; k++) {
+            const ch = digits[k] || '';
+            otpBoxes[idx + k].value = ch;
+            otpBoxes[idx + k].classList.toggle('is-filled', Boolean(ch));
+          }
+          otpBoxes[Math.min(5, idx + digits.length - 1)].focus();
+          return;
+        }
+        box.value = digits[0];
+        box.classList.add('is-filled');
+        if (idx < 5) otpBoxes[idx + 1].focus();
+      });
+      box.addEventListener('keydown', (e) => {
+        if (e.key === 'Backspace' && !box.value && idx > 0) {
+          otpBoxes[idx - 1].focus();
+          otpBoxes[idx - 1].value = '';
+          otpBoxes[idx - 1].classList.remove('is-filled');
+        }
+      });
+      box.addEventListener('paste', (e) => {
+        const pasted = (e.clipboardData?.getData('text') || '').replace(/\D+/g, '').slice(0, 6);
+        if (!pasted) return;
+        e.preventDefault();
+        for (let k = 0; k < 6; k++) {
+          const ch = pasted[k] || '';
+          otpBoxes[k].value = ch;
+          otpBoxes[k].classList.toggle('is-filled', Boolean(ch));
+        }
+        otpBoxes[Math.min(5, pasted.length - 1)].focus();
+      });
+    });
+  }
+
+  root.querySelector('#auth-otp-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!pendingSignup) return;
+    const code = otpBoxes.map((b) => b.value.trim()).join('');
+    const btn = root.querySelector('#auth-otp-verify-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('is-loading');
+      btn.textContent = 'Verifying...';
+    }
+    const check = await verifySignupOtpCode({ email: pendingSignup.email, code });
+    if (!check.ok) {
+      errorMsg = check.message;
+      infoMsg = '';
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('is-loading');
+      }
+      ctx.rerender();
+      return;
+    }
+    const { name, email, password } = pendingSignup;
+    const res = await signUpWithEmail({ name, email, password, otpVerified: true });
+    if (!res.ok) {
+      errorMsg = res.message;
+      infoMsg = '';
+      pendingSignup = null;
+      ctx.rerender();
+      return;
+    }
+    pendingSignup = null;
+    draftName = '';
+    draftEmail = '';
+    errorMsg = '';
+    infoMsg = '';
+    resendCooldownUntil = 0;
+    ctx.toast(`Email verified! Welcome to ${APP_CONFIG.brandName}, ${res.user.name}.`, 'success');
+    ctx.onAuthSuccess(res.user, true, next);
+  });
+
+  root.querySelector('#auth-otp-resend-btn')?.addEventListener('click', async () => {
+    if (!pendingSignup || Date.now() < resendCooldownUntil) return;
+    const res = await sendSignupOtpCode({ name: pendingSignup.name, email: pendingSignup.email });
+    if (res.ok) {
+      resendCooldownUntil = Date.now() + 60_000;
+      infoMsg = `A fresh 6-digit verification code has been sent to ${pendingSignup.email}.`;
+      errorMsg = '';
+      setTimeout(() => {
+        if (pendingSignup) ctx.rerender();
+      }, 61_000);
+    } else {
+      errorMsg = res.message || 'Could not resend code right now.';
+      infoMsg = '';
+    }
+    ctx.rerender();
+  });
+
+  root.querySelector('#auth-otp-back-btn')?.addEventListener('click', () => {
+    clearPendingOtp();
+    pendingSignup = null;
+    errorMsg = '';
+    infoMsg = '';
+    ctx.rerender();
+  });
+
   root.querySelector('#auth-switch-email-btn')?.addEventListener('click', async () => {
     errorMsg = '';
     infoMsg = '';
@@ -278,34 +425,11 @@ export function bindAuthEvents(root, ctx, params) {
     ctx.rerender();
   });
 
-  root.querySelector('#auth-delete-unverified-btn')?.addEventListener('click', () => {
-    const user = getCurrentUser();
-    if (!user) return;
-    ctx.confirm(
-      'Delete this unverified account?',
-      `Permanently delete ${user.email} and all local data linked to it. This cannot be undone.`,
-      async () => {
-        const res = await deleteCurrentAccount();
-        if (!res.ok) {
-          errorMsg = res.message || 'Could not delete account. Try signing in again first.';
-          infoMsg = '';
-          ctx.rerender();
-          return;
-        }
-        deleteAllUserData(user.uid);
-        errorMsg = '';
-        infoMsg = '';
-        resendCooldownUntil = 0;
-        ctx.toast('Unverified account and all its data were permanently deleted.', 'success');
-        window.location.hash = '#/auth?next=/setup';
-        ctx.rerender();
-      },
-    );
-  });
-
   root.querySelectorAll('[data-auth-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       authTab = btn.dataset.authTab;
+      clearPendingOtp();
+      pendingSignup = null;
       errorMsg = '';
       infoMsg = '';
       ctx.rerender();
@@ -367,9 +491,43 @@ export function bindAuthEvents(root, ctx, params) {
     errorMsg = '';
     infoMsg = '';
     const f = e.target;
-    const email = f.email.value;
+    const email = f.email.value.trim();
     const password = f.password.value;
+    draftEmail = email;
     const submitBtn = f.querySelector('button[type="submit"]');
+
+    // When EmailJS 6-digit OTP template is configured, send code FIRST before creating Firebase account
+    if (authTab === 'signup' && isEmailOtpConfigured()) {
+      const name = f.name.value.trim();
+      draftName = name;
+      if (password.length < 6) {
+        errorMsg = 'Password must be at least 6 characters.';
+        ctx.rerender();
+        return;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add('is-loading');
+        submitBtn.textContent = 'Sending code...';
+      }
+      const otpRes = await sendSignupOtpCode({ name, email });
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('is-loading');
+      }
+      if (!otpRes.ok) {
+        errorMsg = otpRes.message || 'Could not send verification code. Please double-check your email.';
+        ctx.rerender();
+        return;
+      }
+      pendingSignup = { name, email, password };
+      resendCooldownUntil = Date.now() + 60_000;
+      infoMsg = `6-digit verification code sent to ${email}. Enter it below to finish creating your account.`;
+      ctx.toast('6-digit verification code sent!', 'success');
+      ctx.rerender();
+      return;
+    }
+
     if (submitBtn) {
       submitBtn.disabled = true;
       submitBtn.classList.add('is-loading');

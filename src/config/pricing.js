@@ -49,14 +49,16 @@ export const APP_CONFIG = {
   },
 
   /**
-   * EmailJS configuration for automatic branded welcome emails sent on first
-   * signup for both Google Sign-In and Email/Password accounts (public client keys).
-   * Template variables: {{to_email}}, {{to_name}}, {{app_url}}
+   * EmailJS configuration for automatic branded welcome emails and optional
+   * 6-digit email verification codes (OTP) on signup (public client keys).
+   * Welcome template variables: {{to_email}}, {{to_name}}, {{app_url}}
+   * OTP template variables: {{to_email}}, {{to_name}}, {{otp_code}}, {{expiry_minutes}}, {{app_url}}
    */
   emailjs: {
     enabled: true,
     serviceId: 'service_pnxmrwg',
     templateId: 'template_l9ue9su',
+    otpTemplateId: '', // Paste your new EmailJS 6-digit OTP template ID here
     publicKey: 'qljUvsbq_Q2-KQAhl',
   },
 

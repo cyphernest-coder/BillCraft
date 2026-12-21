@@ -785,14 +785,16 @@ const APP_CONFIG = {
   },
 
   /**
-   * EmailJS configuration for automatic branded welcome emails sent on first
-   * signup for both Google Sign-In and Email/Password accounts (public client keys).
-   * Template variables: {{to_email}}, {{to_name}}, {{app_url}}
+   * EmailJS configuration for automatic branded welcome emails and optional
+   * 6-digit email verification codes (OTP) on signup (public client keys).
+   * Welcome template variables: {{to_email}}, {{to_name}}, {{app_url}}
+   * OTP template variables: {{to_email}}, {{to_name}}, {{otp_code}}, {{expiry_minutes}}, {{app_url}}
    */
   emailjs: {
     enabled: true,
     serviceId: 'service_pnxmrwg',
     templateId: 'template_l9ue9su',
+    otpTemplateId: '', // Paste your new EmailJS 6-digit OTP template ID here
     publicKey: 'qljUvsbq_Q2-KQAhl',
   },
 
@@ -913,6 +915,117 @@ function isFirebaseConfigured() {
 function isEmailJsConfigured() {
   const cfg = APP_CONFIG.emailjs;
   return Boolean(cfg?.enabled && cfg?.serviceId && cfg?.templateId && cfg?.publicKey);
+}
+
+function isEmailOtpConfigured() {
+  const cfg = APP_CONFIG.emailjs;
+  return Boolean(cfg?.enabled && cfg?.serviceId && cfg?.otpTemplateId && cfg?.publicKey);
+}
+
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+let pendingOtp = null; // { email, hash, expiresAt, attempts }
+
+async function sha256Hex(text) {
+  const c = globalThis.crypto;
+  if (!c?.subtle) throw new Error('Secure Web Crypto API is unavailable in this browser.');
+  const data = new TextEncoder().encode(String(text));
+  const digest = await c.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function generateSixDigitCode() {
+  const arr = new Uint32Array(1);
+  globalThis.crypto.getRandomValues(arr);
+  return String(100000 + (arr[0] % 900000));
+}
+
+function clearPendingOtp() {
+  pendingOtp = null;
+}
+
+/**
+ * Sends a 6-digit verification code via EmailJS before creating the account.
+ * Only a SHA-256 hash of `email|code` is kept in memory (never plaintext).
+ * Note: Client-side OTP prevents casual/fake email signups; tamper-proof
+ * server-side verification requires a backend function.
+ */
+async function sendSignupOtpCode({ name, email }) {
+  const cleanName = String(name || '').trim();
+  const cleanEmail = normalizeEmail(email);
+  if (!cleanName || cleanName.length < 2) return { ok: false, message: 'Please enter your full name.' };
+  if (!validateEmail(cleanEmail)) return { ok: false, message: 'Please enter a valid email address.' };
+  if (!isEmailOtpConfigured()) {
+    return { ok: false, needsConfig: true, message: 'OTP EmailJS template is not configured yet.' };
+  }
+  const cfg = APP_CONFIG.emailjs;
+  const code = generateSixDigitCode();
+  const hash = await sha256Hex(`${cleanEmail}|${code}`);
+  const appUrl =
+    typeof window !== 'undefined' && /^https?:\/\//.test(window.location.origin)
+      ? `${window.location.origin}${window.location.pathname}`
+      : APP_CONFIG.websiteUrl;
+
+  try {
+    const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service_id: cfg.serviceId,
+        template_id: cfg.otpTemplateId,
+        user_id: cfg.publicKey,
+        template_params: {
+          to_email: cleanEmail,
+          to_name: cleanName,
+          otp_code: code,
+          expiry_minutes: '10',
+          app_url: appUrl,
+        },
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return { ok: false, message: errText || `EmailJS returned ${res.status}` };
+    }
+    pendingOtp = {
+      email: cleanEmail,
+      hash,
+      expiresAt: Date.now() + OTP_EXPIRY_MS,
+      attempts: 0,
+    };
+    return { ok: true, expiresAt: pendingOtp.expiresAt };
+  } catch (err) {
+    return { ok: false, message: err?.message || 'Could not send verification code. Check your connection and try again.' };
+  }
+}
+
+async function verifySignupOtpCode({ email, code }) {
+  const cleanEmail = normalizeEmail(email);
+  const cleanCode = String(code || '').replace(/\D+/g, '');
+  if (!pendingOtp || pendingOtp.email !== cleanEmail) {
+    return { ok: false, message: 'No active code found for this email. Click "Resend code" to get a new one.' };
+  }
+  if (Date.now() > pendingOtp.expiresAt) {
+    pendingOtp = null;
+    return { ok: false, expired: true, message: 'That code has expired. Click "Resend code" for a new 6-digit code.' };
+  }
+  if (cleanCode.length !== 6) {
+    return { ok: false, message: 'Please enter all 6 digits of the verification code.' };
+  }
+  pendingOtp.attempts += 1;
+  const candidateHash = await sha256Hex(`${cleanEmail}|${cleanCode}`);
+  if (!timingSafeEqual(candidateHash, pendingOtp.hash)) {
+    const left = Math.max(0, OTP_MAX_ATTEMPTS - pendingOtp.attempts);
+    if (left === 0) {
+      pendingOtp = null;
+      return { ok: false, locked: true, message: 'Too many incorrect attempts. Please request a new 6-digit code.' };
+    }
+    return { ok: false, message: `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} remaining.` };
+  }
+  pendingOtp = null;
+  return { ok: true };
 }
 
 function readWelcomeSentIds() {
@@ -1073,7 +1186,12 @@ function isAuthenticated() {
  * email verification link. Blocks workspace access and Cloud Sync until verified.
  */
 function needsEmailVerification(user = currentUser) {
-  return Boolean(user?.uid && user.provider === 'firebase_email' && user.emailVerified !== true);
+  return Boolean(
+    user?.uid &&
+      user.provider === 'firebase_email' &&
+      user.emailVerified !== true &&
+      user.otpVerified !== true,
+  );
 }
 
 function getAuthMode() {
@@ -1132,7 +1250,7 @@ function validateEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizeEmail(email));
 }
 
-async function signUpWithEmail({ name, email, password }) {
+async function signUpWithEmail({ name, email, password, otpVerified = false }) {
   const cleanName = String(name || '').trim();
   const cleanEmail = normalizeEmail(email);
   if (!cleanName || cleanName.length < 2) return { ok: false, message: 'Please enter your full name.' };
@@ -1159,8 +1277,9 @@ async function signUpWithEmail({ name, email, password }) {
         }
       }
       const verified = Boolean(cred.user.emailVerified);
+      const passedVerification = verified || Boolean(otpVerified);
       let welcomeRes = null;
-      if (verified) {
+      if (passedVerification) {
         welcomeRes = await sendWelcomeEmail({
           uid: cred.user.uid,
           email: cred.user.email || cleanEmail,
@@ -1172,6 +1291,7 @@ async function signUpWithEmail({ name, email, password }) {
         name: cleanName,
         email: cred.user.email || cleanEmail,
         emailVerified: verified,
+        otpVerified: Boolean(otpVerified),
         photoUrl: cred.user.photoURL || '',
         provider: 'firebase_email',
         createdAt: new Date().toISOString(),
@@ -1182,7 +1302,7 @@ async function signUpWithEmail({ name, email, password }) {
         ok: true,
         user: currentUser,
         isNew: true,
-        needsVerification: !verified,
+        needsVerification: !passedVerification,
         verificationSent,
         verificationError,
         welcomeSent: Boolean(welcomeRes?.sent),
@@ -1609,6 +1729,10 @@ function friendlyFirebaseError(err) {
 Object.defineProperty(__exp, "subscribeAuth", { get: () => subscribeAuth, enumerable: true });
 Object.defineProperty(__exp, "isFirebaseConfigured", { get: () => isFirebaseConfigured, enumerable: true });
 Object.defineProperty(__exp, "isEmailJsConfigured", { get: () => isEmailJsConfigured, enumerable: true });
+Object.defineProperty(__exp, "isEmailOtpConfigured", { get: () => isEmailOtpConfigured, enumerable: true });
+Object.defineProperty(__exp, "clearPendingOtp", { get: () => clearPendingOtp, enumerable: true });
+Object.defineProperty(__exp, "sendSignupOtpCode", { get: () => sendSignupOtpCode, enumerable: true });
+Object.defineProperty(__exp, "verifySignupOtpCode", { get: () => verifySignupOtpCode, enumerable: true });
 Object.defineProperty(__exp, "sendWelcomeEmail", { get: () => sendWelcomeEmail, enumerable: true });
 Object.defineProperty(__exp, "getCurrentUser", { get: () => getCurrentUser, enumerable: true });
 Object.defineProperty(__exp, "isAuthenticated", { get: () => isAuthenticated, enumerable: true });
@@ -4599,16 +4723,18 @@ Object.defineProperty(__exp, "QUICK_QUESTIONS", { get: () => QUICK_QUESTIONS, en
   };
   __mods["src/views/auth.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
-const { createOrOpenLocalProfile, deleteCurrentAccount, getAuthMode, getCurrentUser, isFirebaseConfigured, listLocalAccounts, needsEmailVerification, refreshEmailVerification, sendPasswordReset, sendVerificationEmail, signInWithEmail, signInWithGoogle, signOut, signUpWithEmail } = __req("src/lib/auth.js");
+const { clearPendingOtp, createOrOpenLocalProfile, getAuthMode, getCurrentUser, isEmailOtpConfigured, isFirebaseConfigured, listLocalAccounts, needsEmailVerification, refreshEmailVerification, sendPasswordReset, sendSignupOtpCode, sendVerificationEmail, signInWithEmail, signInWithGoogle, signOut, signUpWithEmail, verifySignupOtpCode } = __req("src/lib/auth.js");
 const { esc } = __req("src/lib/format.js");
 const { googleIcon, icon } = __req("src/lib/icons.js");
-const { deleteAllUserData } = __req("src/lib/store.js");
 let authTab = 'signup'; // 'signup' | 'signin'
 let showPass = false;
 let errorMsg = '';
 let infoMsg = '';
 let showLocalGoogleForm = false;
 let resendCooldownUntil = 0;
+let pendingSignup = null; // { name, email, password }
+let draftName = '';
+let draftEmail = '';
 
 function renderAuthView(params) {
   const mode = getAuthMode();
@@ -4620,13 +4746,51 @@ function renderAuthView(params) {
   const waitingVerification = needsEmailVerification(currentUser);
   const cooldownLeft = Math.max(0, Math.ceil((resendCooldownUntil - Date.now()) / 1000));
 
-  const rightCardHtml = waitingVerification
+  const rightCardHtml = pendingSignup
+    ? `
+        <div class="bc-auth-card bc-verify-gate">
+          <div class="bc-verify-gate-icon">${icon('mail', 26)}</div>
+          <div class="bc-auth-head" style="text-align:center;">
+            <h2>Enter verification code</h2>
+            <p style="margin-bottom:12px;">We sent a 6-digit verification code to confirm your email before creating your account.</p>
+          </div>
+
+          <div class="bc-verify-email-pill">${esc(pendingSignup.email)}</div>
+
+          ${errorMsg ? `<div class="bc-auth-alert bc-auth-error" role="alert">${icon('alert', 15)} <span>${esc(errorMsg)}</span></div>` : ''}
+          ${infoMsg ? `<div class="bc-auth-alert bc-auth-info" role="status">${icon('checkCircle', 15)} <span>${esc(infoMsg)}</span></div>` : ''}
+
+          <form id="auth-otp-form" class="bc-form-stack" style="gap:12px;margin-top:8px;">
+            <div class="bc-otp-row" role="group" aria-label="6-digit verification code">
+              ${[0, 1, 2, 3, 4, 5]
+                .map(
+                  (i) =>
+                    `<input type="text" inputmode="numeric" maxlength="1" pattern="[0-9]" class="bc-otp-box" data-otp-idx="${i}" aria-label="Digit ${i + 1}" ${i === 0 ? 'autocomplete="one-time-code"' : 'autocomplete="off"'} />`,
+                )
+                .join('')}
+            </div>
+            <div class="bc-otp-meta">Code expires in 10 minutes. Check Spam / Promotions if not in Inbox.</div>
+            <button type="submit" class="bc-btn bc-btn-primary bc-btn-block bc-auth-submit" id="auth-otp-verify-btn">
+              ${icon('checkCircle', 16)} Verify &amp; Create Account
+            </button>
+          </form>
+
+          <div class="bc-form-stack" style="gap:8px;margin-top:10px;">
+            <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" id="auth-otp-resend-btn" ${cooldownLeft > 0 ? 'disabled' : ''}>
+              ${icon('send', 15)} ${cooldownLeft > 0 ? `Resend code in ${cooldownLeft}s` : 'Resend 6-digit code'}
+            </button>
+            <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" id="auth-otp-back-btn">
+              ${icon('arrowLeft', 15)} Edit details / Change email
+            </button>
+          </div>
+        </div>`
+    : waitingVerification
     ? `
         <div class="bc-auth-card bc-verify-gate">
           <div class="bc-verify-gate-icon">${icon('mail', 26)}</div>
           <div class="bc-auth-head" style="text-align:center;">
             <h2>Verify your email first</h2>
-            <p style="margin-bottom:14px;">To prevent fake signups and misuse, you must verify your email address before opening BillCraft.</p>
+            <p style="margin-bottom:14px;">To prevent fake signups and misuse, please verify your email address before opening BillCraft.</p>
           </div>
 
           <div class="bc-verify-email-pill">${esc(currentUser.email)}</div>
@@ -4650,20 +4814,13 @@ function renderAuthView(params) {
             <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" id="auth-switch-email-btn">
               ${icon('logout', 15)} Use a different email / Sign out
             </button>
-            <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-sm bc-btn-block" id="auth-delete-unverified-btn">
-              ${icon('trash', 14)} Delete this unverified account &amp; data
-            </button>
-          </div>
-
-          <div class="bc-auth-card-foot">
-            Why links instead of a typed code? Firebase signs &amp; verifies each link directly on Google’s servers with no custom backend needed.
           </div>
         </div>`
     : `
         <div class="bc-auth-card">
           <div class="bc-auth-head">
             <h2>${authTab === 'signup' ? 'Create your free profile' : 'Welcome back'}</h2>
-            <p>${authTab === 'signup' ? 'Next step: verify your email, then enter your company & GST details.' : 'Sign in to access your saved invoices, clients, and GST reports.'}</p>
+            <p>${authTab === 'signup' ? (isEmailOtpConfigured() ? 'Fill in your details — we will email you a 6-digit verification code.' : 'Next step: verify your email, then enter your company & GST details.') : 'Sign in to access your saved invoices, clients, and GST reports.'}</p>
           </div>
 
           <button type="button" class="bc-google-btn" id="auth-google-btn">
@@ -4699,13 +4856,13 @@ function renderAuthView(params) {
               authTab === 'signup'
                 ? `<label class="bc-field">
                     <span>Your Full Name *</span>
-                    <input type="text" name="name" class="bc-input" required placeholder="e.g. Priya Verma" autocomplete="name" />
+                    <input type="text" name="name" class="bc-input" required placeholder="e.g. Priya Verma" value="${esc(draftName)}" autocomplete="name" />
                   </label>`
                 : ''
             }
             <label class="bc-field">
               <span>Email Address *</span>
-              <input type="email" name="email" class="bc-input" required placeholder="you@company.com" autocomplete="email" />
+              <input type="email" name="email" class="bc-input" required placeholder="you@company.com" value="${esc(draftEmail)}" autocomplete="email" />
             </label>
             <label class="bc-field">
               <span>Password *</span>
@@ -4720,7 +4877,7 @@ function renderAuthView(params) {
                 : ''
             }
             <button type="submit" class="bc-btn bc-btn-primary bc-btn-block bc-auth-submit">
-              ${authTab === 'signup' ? 'Create Account & Setup Business' : 'Sign In'} ${icon('arrowRight', 16)}
+              ${authTab === 'signup' ? (isEmailOtpConfigured() ? 'Send 6-Digit Verification Code' : 'Create Account & Setup Business') : 'Sign In'} ${icon('arrowRight', 16)}
             </button>
           </form>
 
@@ -4853,6 +5010,117 @@ function bindAuthEvents(root, ctx, params) {
     ctx.rerender();
   });
 
+  // 6-Digit OTP box interactions (auto-advance, backspace, full paste)
+  const otpBoxes = Array.from(root.querySelectorAll('.bc-otp-box'));
+  if (otpBoxes.length === 6) {
+    otpBoxes[0].focus();
+    otpBoxes.forEach((box, idx) => {
+      box.addEventListener('input', () => {
+        const digits = box.value.replace(/\D+/g, '');
+        if (!digits) {
+          box.value = '';
+          box.classList.remove('is-filled');
+          return;
+        }
+        if (digits.length > 1) {
+          for (let k = 0; k < 6 && idx + k < 6; k++) {
+            const ch = digits[k] || '';
+            otpBoxes[idx + k].value = ch;
+            otpBoxes[idx + k].classList.toggle('is-filled', Boolean(ch));
+          }
+          otpBoxes[Math.min(5, idx + digits.length - 1)].focus();
+          return;
+        }
+        box.value = digits[0];
+        box.classList.add('is-filled');
+        if (idx < 5) otpBoxes[idx + 1].focus();
+      });
+      box.addEventListener('keydown', (e) => {
+        if (e.key === 'Backspace' && !box.value && idx > 0) {
+          otpBoxes[idx - 1].focus();
+          otpBoxes[idx - 1].value = '';
+          otpBoxes[idx - 1].classList.remove('is-filled');
+        }
+      });
+      box.addEventListener('paste', (e) => {
+        const pasted = (e.clipboardData?.getData('text') || '').replace(/\D+/g, '').slice(0, 6);
+        if (!pasted) return;
+        e.preventDefault();
+        for (let k = 0; k < 6; k++) {
+          const ch = pasted[k] || '';
+          otpBoxes[k].value = ch;
+          otpBoxes[k].classList.toggle('is-filled', Boolean(ch));
+        }
+        otpBoxes[Math.min(5, pasted.length - 1)].focus();
+      });
+    });
+  }
+
+  root.querySelector('#auth-otp-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!pendingSignup) return;
+    const code = otpBoxes.map((b) => b.value.trim()).join('');
+    const btn = root.querySelector('#auth-otp-verify-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('is-loading');
+      btn.textContent = 'Verifying...';
+    }
+    const check = await verifySignupOtpCode({ email: pendingSignup.email, code });
+    if (!check.ok) {
+      errorMsg = check.message;
+      infoMsg = '';
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('is-loading');
+      }
+      ctx.rerender();
+      return;
+    }
+    const { name, email, password } = pendingSignup;
+    const res = await signUpWithEmail({ name, email, password, otpVerified: true });
+    if (!res.ok) {
+      errorMsg = res.message;
+      infoMsg = '';
+      pendingSignup = null;
+      ctx.rerender();
+      return;
+    }
+    pendingSignup = null;
+    draftName = '';
+    draftEmail = '';
+    errorMsg = '';
+    infoMsg = '';
+    resendCooldownUntil = 0;
+    ctx.toast(`Email verified! Welcome to ${APP_CONFIG.brandName}, ${res.user.name}.`, 'success');
+    ctx.onAuthSuccess(res.user, true, next);
+  });
+
+  root.querySelector('#auth-otp-resend-btn')?.addEventListener('click', async () => {
+    if (!pendingSignup || Date.now() < resendCooldownUntil) return;
+    const res = await sendSignupOtpCode({ name: pendingSignup.name, email: pendingSignup.email });
+    if (res.ok) {
+      resendCooldownUntil = Date.now() + 60_000;
+      infoMsg = `A fresh 6-digit verification code has been sent to ${pendingSignup.email}.`;
+      errorMsg = '';
+      setTimeout(() => {
+        if (pendingSignup) ctx.rerender();
+      }, 61_000);
+    } else {
+      errorMsg = res.message || 'Could not resend code right now.';
+      infoMsg = '';
+    }
+    ctx.rerender();
+  });
+
+  root.querySelector('#auth-otp-back-btn')?.addEventListener('click', () => {
+    clearPendingOtp();
+    pendingSignup = null;
+    errorMsg = '';
+    infoMsg = '';
+    ctx.rerender();
+  });
+
   root.querySelector('#auth-switch-email-btn')?.addEventListener('click', async () => {
     errorMsg = '';
     infoMsg = '';
@@ -4862,34 +5130,11 @@ function bindAuthEvents(root, ctx, params) {
     ctx.rerender();
   });
 
-  root.querySelector('#auth-delete-unverified-btn')?.addEventListener('click', () => {
-    const user = getCurrentUser();
-    if (!user) return;
-    ctx.confirm(
-      'Delete this unverified account?',
-      `Permanently delete ${user.email} and all local data linked to it. This cannot be undone.`,
-      async () => {
-        const res = await deleteCurrentAccount();
-        if (!res.ok) {
-          errorMsg = res.message || 'Could not delete account. Try signing in again first.';
-          infoMsg = '';
-          ctx.rerender();
-          return;
-        }
-        deleteAllUserData(user.uid);
-        errorMsg = '';
-        infoMsg = '';
-        resendCooldownUntil = 0;
-        ctx.toast('Unverified account and all its data were permanently deleted.', 'success');
-        window.location.hash = '#/auth?next=/setup';
-        ctx.rerender();
-      },
-    );
-  });
-
   root.querySelectorAll('[data-auth-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       authTab = btn.dataset.authTab;
+      clearPendingOtp();
+      pendingSignup = null;
       errorMsg = '';
       infoMsg = '';
       ctx.rerender();
@@ -4951,9 +5196,43 @@ function bindAuthEvents(root, ctx, params) {
     errorMsg = '';
     infoMsg = '';
     const f = e.target;
-    const email = f.email.value;
+    const email = f.email.value.trim();
     const password = f.password.value;
+    draftEmail = email;
     const submitBtn = f.querySelector('button[type="submit"]');
+
+    // When EmailJS 6-digit OTP template is configured, send code FIRST before creating Firebase account
+    if (authTab === 'signup' && isEmailOtpConfigured()) {
+      const name = f.name.value.trim();
+      draftName = name;
+      if (password.length < 6) {
+        errorMsg = 'Password must be at least 6 characters.';
+        ctx.rerender();
+        return;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add('is-loading');
+        submitBtn.textContent = 'Sending code...';
+      }
+      const otpRes = await sendSignupOtpCode({ name, email });
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.classList.remove('is-loading');
+      }
+      if (!otpRes.ok) {
+        errorMsg = otpRes.message || 'Could not send verification code. Please double-check your email.';
+        ctx.rerender();
+        return;
+      }
+      pendingSignup = { name, email, password };
+      resendCooldownUntil = Date.now() + 60_000;
+      infoMsg = `6-digit verification code sent to ${email}. Enter it below to finish creating your account.`;
+      ctx.toast('6-digit verification code sent!', 'success');
+      ctx.rerender();
+      return;
+    }
+
     if (submitBtn) {
       submitBtn.disabled = true;
       submitBtn.classList.add('is-loading');

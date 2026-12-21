@@ -41,6 +41,117 @@ export function isEmailJsConfigured() {
   return Boolean(cfg?.enabled && cfg?.serviceId && cfg?.templateId && cfg?.publicKey);
 }
 
+export function isEmailOtpConfigured() {
+  const cfg = APP_CONFIG.emailjs;
+  return Boolean(cfg?.enabled && cfg?.serviceId && cfg?.otpTemplateId && cfg?.publicKey);
+}
+
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+let pendingOtp = null; // { email, hash, expiresAt, attempts }
+
+async function sha256Hex(text) {
+  const c = globalThis.crypto;
+  if (!c?.subtle) throw new Error('Secure Web Crypto API is unavailable in this browser.');
+  const data = new TextEncoder().encode(String(text));
+  const digest = await c.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function generateSixDigitCode() {
+  const arr = new Uint32Array(1);
+  globalThis.crypto.getRandomValues(arr);
+  return String(100000 + (arr[0] % 900000));
+}
+
+export function clearPendingOtp() {
+  pendingOtp = null;
+}
+
+/**
+ * Sends a 6-digit verification code via EmailJS before creating the account.
+ * Only a SHA-256 hash of `email|code` is kept in memory (never plaintext).
+ * Note: Client-side OTP prevents casual/fake email signups; tamper-proof
+ * server-side verification requires a backend function.
+ */
+export async function sendSignupOtpCode({ name, email }) {
+  const cleanName = String(name || '').trim();
+  const cleanEmail = normalizeEmail(email);
+  if (!cleanName || cleanName.length < 2) return { ok: false, message: 'Please enter your full name.' };
+  if (!validateEmail(cleanEmail)) return { ok: false, message: 'Please enter a valid email address.' };
+  if (!isEmailOtpConfigured()) {
+    return { ok: false, needsConfig: true, message: 'OTP EmailJS template is not configured yet.' };
+  }
+  const cfg = APP_CONFIG.emailjs;
+  const code = generateSixDigitCode();
+  const hash = await sha256Hex(`${cleanEmail}|${code}`);
+  const appUrl =
+    typeof window !== 'undefined' && /^https?:\/\//.test(window.location.origin)
+      ? `${window.location.origin}${window.location.pathname}`
+      : APP_CONFIG.websiteUrl;
+
+  try {
+    const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service_id: cfg.serviceId,
+        template_id: cfg.otpTemplateId,
+        user_id: cfg.publicKey,
+        template_params: {
+          to_email: cleanEmail,
+          to_name: cleanName,
+          otp_code: code,
+          expiry_minutes: '10',
+          app_url: appUrl,
+        },
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return { ok: false, message: errText || `EmailJS returned ${res.status}` };
+    }
+    pendingOtp = {
+      email: cleanEmail,
+      hash,
+      expiresAt: Date.now() + OTP_EXPIRY_MS,
+      attempts: 0,
+    };
+    return { ok: true, expiresAt: pendingOtp.expiresAt };
+  } catch (err) {
+    return { ok: false, message: err?.message || 'Could not send verification code. Check your connection and try again.' };
+  }
+}
+
+export async function verifySignupOtpCode({ email, code }) {
+  const cleanEmail = normalizeEmail(email);
+  const cleanCode = String(code || '').replace(/\D+/g, '');
+  if (!pendingOtp || pendingOtp.email !== cleanEmail) {
+    return { ok: false, message: 'No active code found for this email. Click "Resend code" to get a new one.' };
+  }
+  if (Date.now() > pendingOtp.expiresAt) {
+    pendingOtp = null;
+    return { ok: false, expired: true, message: 'That code has expired. Click "Resend code" for a new 6-digit code.' };
+  }
+  if (cleanCode.length !== 6) {
+    return { ok: false, message: 'Please enter all 6 digits of the verification code.' };
+  }
+  pendingOtp.attempts += 1;
+  const candidateHash = await sha256Hex(`${cleanEmail}|${cleanCode}`);
+  if (!timingSafeEqual(candidateHash, pendingOtp.hash)) {
+    const left = Math.max(0, OTP_MAX_ATTEMPTS - pendingOtp.attempts);
+    if (left === 0) {
+      pendingOtp = null;
+      return { ok: false, locked: true, message: 'Too many incorrect attempts. Please request a new 6-digit code.' };
+    }
+    return { ok: false, message: `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} remaining.` };
+  }
+  pendingOtp = null;
+  return { ok: true };
+}
+
 function readWelcomeSentIds() {
   if (typeof localStorage === 'undefined') return [];
   try {
@@ -199,7 +310,12 @@ export function isAuthenticated() {
  * email verification link. Blocks workspace access and Cloud Sync until verified.
  */
 export function needsEmailVerification(user = currentUser) {
-  return Boolean(user?.uid && user.provider === 'firebase_email' && user.emailVerified !== true);
+  return Boolean(
+    user?.uid &&
+      user.provider === 'firebase_email' &&
+      user.emailVerified !== true &&
+      user.otpVerified !== true,
+  );
 }
 
 export function getAuthMode() {
@@ -258,7 +374,7 @@ export function validateEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizeEmail(email));
 }
 
-export async function signUpWithEmail({ name, email, password }) {
+export async function signUpWithEmail({ name, email, password, otpVerified = false }) {
   const cleanName = String(name || '').trim();
   const cleanEmail = normalizeEmail(email);
   if (!cleanName || cleanName.length < 2) return { ok: false, message: 'Please enter your full name.' };
@@ -285,8 +401,9 @@ export async function signUpWithEmail({ name, email, password }) {
         }
       }
       const verified = Boolean(cred.user.emailVerified);
+      const passedVerification = verified || Boolean(otpVerified);
       let welcomeRes = null;
-      if (verified) {
+      if (passedVerification) {
         welcomeRes = await sendWelcomeEmail({
           uid: cred.user.uid,
           email: cred.user.email || cleanEmail,
@@ -298,6 +415,7 @@ export async function signUpWithEmail({ name, email, password }) {
         name: cleanName,
         email: cred.user.email || cleanEmail,
         emailVerified: verified,
+        otpVerified: Boolean(otpVerified),
         photoUrl: cred.user.photoURL || '',
         provider: 'firebase_email',
         createdAt: new Date().toISOString(),
@@ -308,7 +426,7 @@ export async function signUpWithEmail({ name, email, password }) {
         ok: true,
         user: currentUser,
         isNew: true,
-        needsVerification: !verified,
+        needsVerification: !passedVerification,
         verificationSent,
         verificationError,
         welcomeSent: Boolean(welcomeRes?.sent),

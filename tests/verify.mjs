@@ -36,15 +36,18 @@ import {
   getCurrentUser,
   isAuthenticated,
   isEmailJsConfigured,
+  isEmailOtpConfigured,
   isFirebaseConfigured,
   needsEmailVerification,
   refreshEmailVerification,
+  sendSignupOtpCode,
   sendVerificationEmail,
   sendWelcomeEmail,
   signInWithEmail,
   signInWithGoogle,
   signOut,
   signUpWithEmail,
+  verifySignupOtpCode,
 } from '../src/lib/auth.js';
 import {
   adjustStock,
@@ -615,6 +618,58 @@ await testAsync('deleteCurrentAccount and deleteAllUserData wipe all target user
     await signOut();
   } finally {
     APP_CONFIG.auth.mode = originalMode;
+  }
+});
+
+// 18. 6-Digit EmailJS OTP send/verify/lockout flow
+await testAsync('6-digit OTP sends via EmailJS template, verifies matching code, rejects wrong codes, and locks after 5 attempts', async () => {
+  assert.equal(isEmailOtpConfigured(), false); // blank until owner pastes otpTemplateId
+  assert.equal(needsEmailVerification({ uid: 'u9', provider: 'firebase_email', emailVerified: false, otpVerified: true }), false);
+
+  const origTpl = APP_CONFIG.emailjs.otpTemplateId;
+  const origFetch = globalThis.fetch;
+  let capturedOtp = '';
+  let capturedParams = null;
+  globalThis.fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    capturedParams = body.template_params;
+    capturedOtp = body.template_params.otp_code;
+    return { ok: true, status: 200, text: async () => 'OK' };
+  };
+  APP_CONFIG.emailjs.otpTemplateId = 'template_otp_test';
+  try {
+    assert.equal(isEmailOtpConfigured(), true);
+    const sendRes = await sendSignupOtpCode({ name: 'Rohan', email: 'rohan@example.in' });
+    assert.equal(sendRes.ok, true);
+    assert.match(capturedOtp, /^\d{6}$/);
+    assert.equal(capturedParams.to_email, 'rohan@example.in');
+    assert.equal(capturedParams.expiry_minutes, '10');
+
+    // Wrong code fails cleanly
+    const wrongOtp = capturedOtp === '000000' ? '111111' : '000000';
+    const badRes = await verifySignupOtpCode({ email: 'rohan@example.in', code: wrongOtp });
+    assert.equal(badRes.ok, false);
+
+    // Correct code succeeds once, then cannot be reused
+    const goodRes = await verifySignupOtpCode({ email: 'rohan@example.in', code: capturedOtp });
+    assert.equal(goodRes.ok, true);
+    const reuseRes = await verifySignupOtpCode({ email: 'rohan@example.in', code: capturedOtp });
+    assert.equal(reuseRes.ok, false);
+
+    // 5 consecutive wrong codes lock out the OTP
+    await sendSignupOtpCode({ name: 'Rohan', email: 'rohan@example.in' });
+    const bad2 = capturedOtp === '999999' ? '888888' : '999999';
+    for (let i = 0; i < 4; i++) {
+      const r = await verifySignupOtpCode({ email: 'rohan@example.in', code: bad2 });
+      assert.equal(r.ok, false);
+      assert.ok(!r.locked);
+    }
+    const fifth = await verifySignupOtpCode({ email: 'rohan@example.in', code: bad2 });
+    assert.equal(fifth.ok, false);
+    assert.equal(fifth.locked, true);
+  } finally {
+    APP_CONFIG.emailjs.otpTemplateId = origTpl;
+    globalThis.fetch = origFetch;
   }
 });
 
