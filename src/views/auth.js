@@ -23,32 +23,59 @@ export function renderAuthView(params) {
   const firebaseReady = isFirebaseConfigured();
   const next = params?.get('next') || '/setup';
   const existingAccounts = mode === 'local' ? listLocalAccounts() : [];
+  const isDark = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
 
   return `
     <div class="bc-auth-page">
       <div class="bc-auth-left">
-        <a href="#/" class="bc-brand bc-auth-brand">
-          <span class="bc-brand-icon">${icon('logo', 20)}</span>
-          <span>${esc(APP_CONFIG.brandName)}</span>
+        <a href="#/" class="bc-brand bc-auth-brand" aria-label="BillCraft Home">
+          <span class="bc-nav-brand-icon">${icon('logo', 34)}</span>
+          <span class="bc-brand-wordmark">
+            <strong>${esc(APP_CONFIG.brandName)}</strong>
+            <small>Business Workspace</small>
+          </span>
         </a>
+
         <div class="bc-auth-pitch">
-          <span class="bc-hero-pill">${icon('sparkle', 14)} 100% Free · INR & India GST Ready</span>
-          <h1>Create GST invoices your clients trust & pay fast.</h1>
-          <p>Sign in once, enter your company & GST details in our 60-second guided setup, and start generating clean A4 PDFs with scannable UPI QR codes.</p>
+          <span class="bc-auth-kicker">${icon('sparkle', 14)} 100% Free · INR &amp; India GST Ready</span>
+          <h1>Create GST invoices your clients trust &amp; pay fast.</h1>
+          <p>Sign in once, enter your company &amp; GST details in our 60-second guided setup, and start generating clean A4, A5, and 80mm PDFs with scannable UPI QR codes.</p>
           <ul class="bc-auth-checks">
-            <li>${icon('checkCircle', 16)} Auto CGST + SGST vs IGST based on client state</li>
-            <li>${icon('checkCircle', 16)} Live GSTIN validation & HSN/SAC codes</li>
-            <li>${icon('checkCircle', 16)} Real scannable UPI QR & WhatsApp reminders</li>
-            <li>${icon('checkCircle', 16)} GST Register report, Client Statements & Catalog</li>
+            <li>${icon('checkCircle', 17)} <span>Auto CGST + SGST vs IGST based on client state</span></li>
+            <li>${icon('checkCircle', 17)} <span>Live Mod-36 GSTIN validation &amp; HSN/SAC codes</span></li>
+            <li>${icon('checkCircle', 17)} <span>Scannable UPI QR &amp; WhatsApp payment reminders</span></li>
+            <li>${icon('checkCircle', 17)} <span>GSTR-1 JSON, inventory tracking &amp; P&amp;L reports</span></li>
           </ul>
+          <div class="bc-auth-stats" aria-label="Key product highlights">
+            <div class="bc-auth-stat">
+              <strong>₹0</strong>
+              <span>Core features free</span>
+            </div>
+            <div class="bc-auth-stat">
+              <strong>No marks</strong>
+              <span>Zero watermarks</span>
+            </div>
+            <div class="bc-auth-stat">
+              <strong>60 sec</strong>
+              <span>Guided GST setup</span>
+            </div>
+          </div>
         </div>
+
         <div class="bc-auth-footnote">
-          ${icon('shield', 15)}
-          <span>${firebaseReady ? 'Secured with Google & Firebase Cloud Auth.' : 'Local mode active: passwords are salted & hashed with Web Crypto PBKDF2-SHA256 inside your browser. Connect Firebase anytime (see AUTH_SETUP.md) for live cloud Google login.'}</span>
+          ${icon('shield', 16)}
+          <span>${firebaseReady ? 'Secured with Google & Firebase Cloud Auth. Business records stay local in your browser unless you opt into Cloud Sync.' : 'Local mode active: passwords are salted & hashed with Web Crypto PBKDF2-SHA256 inside your browser. Connect Firebase anytime (see AUTH_SETUP.md) for live cloud Google login.'}</span>
         </div>
       </div>
 
       <div class="bc-auth-right">
+        <div class="bc-auth-topbar">
+          <a href="#/" class="bc-auth-back">${icon('arrowLeft', 15)} Back to Home</a>
+          <button type="button" class="bc-nav-util-btn" id="auth-theme-btn" aria-label="Toggle ${isDark ? 'light' : 'dark'} theme" title="Toggle ${isDark ? 'light' : 'dark'} theme">
+            ${icon(isDark ? 'sun' : 'moon', 16)}
+          </button>
+        </div>
+
         <div class="bc-auth-card">
           <div class="bc-auth-head">
             <h2>${authTab === 'signup' ? 'Create your free profile' : 'Welcome back'}</h2>
@@ -64,24 +91,24 @@ export function renderAuthView(params) {
             !firebaseReady && showLocalGoogleForm
               ? `<form class="bc-local-google-box" id="local-google-form">
                   <div class="bc-text-xs bc-warn-note">
-                    ${icon('alert', 13)} Live Google OAuth is not connected yet (add Firebase keys in <code>src/config/pricing.js</code>, see <code>AUTH_SETUP.md</code>). Create a <strong>local offline profile</strong> below to test the exact profile & wizard flow now:
+                    ${icon('alert', 13)} Live Google OAuth is not connected yet (add Firebase keys in <code>src/config/pricing.js</code>, see <code>AUTH_SETUP.md</code>). Create a <strong>local offline profile</strong> below to test the exact profile &amp; wizard flow now:
                   </div>
                   <label class="bc-field"><span>Full Name *</span><input type="text" name="name" class="bc-input" required placeholder="e.g. Rohan Sharma" /></label>
                   <label class="bc-field"><span>Email *</span><input type="email" name="email" class="bc-input" required placeholder="you@gmail.com" /></label>
-                  <button type="submit" class="bc-btn bc-btn-primary bc-btn-block">Create Local Profile & Continue</button>
+                  <button type="submit" class="bc-btn bc-btn-primary bc-btn-block">Create Local Profile &amp; Continue</button>
                 </form>`
               : ''
           }
 
-          <div class="bc-divider"><span>or use email & password</span></div>
+          <div class="bc-divider"><span>or use email &amp; password</span></div>
 
-          <div class="bc-seg bc-seg-full" style="margin-bottom:14px;">
-            <button type="button" class="bc-seg-btn ${authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">Create Account</button>
-            <button type="button" class="bc-seg-btn ${authTab === 'signin' ? 'active' : ''}" data-auth-tab="signin">Sign In</button>
+          <div class="bc-seg bc-seg-full" style="margin-bottom:16px;" role="tablist" aria-label="Account mode">
+            <button type="button" role="tab" aria-selected="${authTab === 'signup'}" class="bc-seg-btn ${authTab === 'signup' ? 'active' : ''}" data-auth-tab="signup">Create Account</button>
+            <button type="button" role="tab" aria-selected="${authTab === 'signin'}" class="bc-seg-btn ${authTab === 'signin' ? 'active' : ''}" data-auth-tab="signin">Sign In</button>
           </div>
 
-          ${errorMsg ? `<div class="bc-auth-alert bc-auth-error">${icon('alert', 15)} <span>${esc(errorMsg)}</span></div>` : ''}
-          ${infoMsg ? `<div class="bc-auth-alert bc-auth-info">${icon('checkCircle', 15)} <span>${esc(infoMsg)}</span></div>` : ''}
+          ${errorMsg ? `<div class="bc-auth-alert bc-auth-error" role="alert">${icon('alert', 15)} <span>${esc(errorMsg)}</span></div>` : ''}
+          ${infoMsg ? `<div class="bc-auth-alert bc-auth-info" role="status">${icon('checkCircle', 15)} <span>${esc(infoMsg)}</span></div>` : ''}
 
           <form class="bc-form-stack" id="auth-email-form" data-next="${esc(next)}">
             ${
@@ -100,7 +127,7 @@ export function renderAuthView(params) {
               <span>Password *</span>
               <div class="bc-pass-wrap">
                 <input type="${showPass ? 'text' : 'password'}" name="password" class="bc-input" required minlength="6" placeholder="${authTab === 'signup' ? 'Min 6 characters' : 'Enter password'}" autocomplete="${authTab === 'signup' ? 'new-password' : 'current-password'}" />
-                <button type="button" class="bc-pass-eye" id="toggle-pass-btn" aria-label="Show password">${icon(showPass ? 'eyeOff' : 'eye', 16)}</button>
+                <button type="button" class="bc-pass-eye" id="toggle-pass-btn" aria-label="${showPass ? 'Hide' : 'Show'} password">${icon(showPass ? 'eyeOff' : 'eye', 17)}</button>
               </div>
             </label>
             ${
@@ -108,10 +135,14 @@ export function renderAuthView(params) {
                 ? `<div class="bc-right"><button type="button" class="bc-link-btn bc-text-xs" id="forgot-pass-btn">Forgot password?</button></div>`
                 : ''
             }
-            <button type="submit" class="bc-btn bc-btn-primary bc-btn-lg bc-btn-block">
-              ${authTab === 'signup' ? 'Create Account & Setup Business' : 'Sign In'} ${icon('arrowRight', 15)}
+            <button type="submit" class="bc-btn bc-btn-primary bc-btn-block bc-auth-submit">
+              ${authTab === 'signup' ? 'Create Account & Setup Business' : 'Sign In'} ${icon('arrowRight', 16)}
             </button>
           </form>
+
+          <div class="bc-auth-card-foot">
+            Your business data belongs to you. <a href="#/privacy">Read how privacy &amp; backups work</a>.
+          </div>
 
           ${
             existingAccounts.length
@@ -133,6 +164,12 @@ export function renderAuthView(params) {
 
 export function bindAuthEvents(root, ctx, params) {
   const next = params?.get('next') || '/setup';
+
+  root.querySelector('#auth-theme-btn')?.addEventListener('click', () => {
+    ctx.updateState((s) => {
+      s.ui.theme = s.ui.theme === 'dark' ? 'light' : 'dark';
+    });
+  });
 
   root.querySelectorAll('[data-auth-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
