@@ -1148,7 +1148,13 @@ async function signUpWithEmail({ name, email, password }) {
         await fb.sendEmailVerification(cred.user, getActionCodeSettings());
         verificationSent = true;
       } catch (verifyErr) {
-        verificationError = friendlyFirebaseError(verifyErr);
+        try {
+          await fb.sendEmailVerification(cred.user);
+          verificationSent = true;
+        } catch (fallbackErr) {
+          verificationError = friendlyFirebaseError(fallbackErr || verifyErr);
+          console.warn('[BillCraft Verify Email]', verificationError);
+        }
       }
       const verified = Boolean(cred.user.emailVerified);
       let welcomeRes = null;
@@ -1404,7 +1410,11 @@ async function sendVerificationEmail() {
       notifyAuth();
       return { ok: true, alreadyVerified: true, message: 'Your email is already verified!' };
     }
-    await fb.sendEmailVerification(fbUser, getActionCodeSettings());
+    try {
+      await fb.sendEmailVerification(fbUser, getActionCodeSettings());
+    } catch {
+      await fb.sendEmailVerification(fbUser);
+    }
     return { ok: true, message: `Verification email sent to ${fbUser.email || currentUser.email}. Check your inbox and spam folder.` };
   } catch (err) {
     return { ok: false, message: friendlyFirebaseError(err) };

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,6 +121,7 @@ bundleParts.push(`  __req(${JSON.stringify(entryId)});`);
 bundleParts.push('})();');
 
 const jsOut = bundleParts.join('\n');
+const appJsHash = crypto.createHash('sha256').update(jsOut).digest('hex').slice(0, 10);
 const publicCssFile = path.join(rootDir, 'src', 'styles', 'public.css');
 const cssOut =
   fs.readFileSync(cssFile, 'utf8') +
@@ -160,6 +162,7 @@ function buildHtmlPage({ routePath = '', title, description, heading, noscriptBo
     </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Cache-Control" content="no-cache, must-revalidate" />
     <title>${escapeHtmlAttr(title)}</title>
     <meta name="description" content="${escapeHtmlAttr(description)}" />
     <meta name="author" content="BillCraft" />
@@ -206,7 +209,7 @@ function buildHtmlPage({ routePath = '', title, description, heading, noscriptBo
         <p><a href="${siteUrl}">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
       </main>
     </noscript>
-    <script src="${assetPrefix}app.js"></script>
+    <script src="${assetPrefix}app.js?v=${appJsHash}"></script>
   </body>
 </html>
 `;
@@ -267,7 +270,10 @@ const htmlOut = buildHtmlPage({
 fs.writeFileSync(path.join(distDir, 'index.html'), htmlOut, 'utf8');
 
 // Also write a single-file portable copy you can open offline or attach anywhere
-const singleFileHtml = htmlOut.replace('<script src="./app.js"></script>', () => `<script>${jsOut.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+const singleFileHtml = htmlOut.replace(
+  `<script src="./app.js?v=${appJsHash}"></script>`,
+  () => `<script>${jsOut.replace(/<\/script>/gi, '<\\/script>')}</script>`,
+);
 fs.writeFileSync(path.join(distDir, 'billcraft-standalone.html'), singleFileHtml, 'utf8');
 
 // Generate static SEO entry HTML pages for GitHub Pages (zero 404s + rich metadata)
