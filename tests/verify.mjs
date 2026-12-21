@@ -623,7 +623,8 @@ await testAsync('deleteCurrentAccount and deleteAllUserData wipe all target user
 
 // 18. 6-Digit EmailJS OTP send/verify/lockout flow
 await testAsync('6-digit OTP sends via EmailJS template, verifies matching code, rejects wrong codes, and locks after 5 attempts', async () => {
-  assert.equal(isEmailOtpConfigured(), false); // blank until owner pastes otpTemplateId
+  assert.equal(isEmailOtpConfigured(), true);
+  assert.equal(APP_CONFIG.emailjs.otpTemplateId, 'template_tunyw3a');
   assert.equal(needsEmailVerification({ uid: 'u9', provider: 'firebase_email', emailVerified: false, otpVerified: true }), false);
 
   const origTpl = APP_CONFIG.emailjs.otpTemplateId;

@@ -58,7 +58,7 @@ export const APP_CONFIG = {
     enabled: true,
     serviceId: 'service_pnxmrwg',
     templateId: 'template_l9ue9su',
-    otpTemplateId: '', // Paste your new EmailJS 6-digit OTP template ID here
+    otpTemplateId: 'template_tunyw3a',
     publicKey: 'qljUvsbq_Q2-KQAhl',
   },
 
