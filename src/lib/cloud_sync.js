@@ -51,11 +51,10 @@ export function setAutoSyncEnabled(enabled) {
 
 export function canUseCloudSync() {
   const user = getCurrentUser();
-  return Boolean(
-    isFirebaseConfigured() &&
-      user?.uid &&
-      (user.provider === 'firebase_google' || user.provider === 'firebase_email'),
-  );
+  if (!isFirebaseConfigured() || !user?.uid) return false;
+  if (user.provider === 'firebase_google') return true;
+  if (user.provider === 'firebase_email') return user.emailVerified === true;
+  return false;
 }
 
 async function ensureFirestore() {
@@ -198,7 +197,9 @@ export const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId}/workspaces/{bizId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
     }
   }
 }`;

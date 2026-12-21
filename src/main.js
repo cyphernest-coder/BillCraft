@@ -1,5 +1,5 @@
 import { APP_CONFIG } from './config/pricing.js';
-import { getCurrentUser, isAuthenticated, refreshEmailVerification, sendVerificationEmail, signOut, subscribeAuth } from './lib/auth.js';
+import { getCurrentUser, isAuthenticated, needsEmailVerification, refreshEmailVerification, sendVerificationEmail, signOut, subscribeAuth } from './lib/auth.js';
 import { downloadFile } from './lib/exports.js';
 import { esc, getEffectiveStatus } from './lib/format.js';
 import { icon } from './lib/icons.js';
@@ -219,6 +219,11 @@ const ctx = {
   onAuthSuccess: (user, isNew, next = '/setup') => {
     verifyBannerDismissed = false;
     backupBannerDismissed = false;
+    if (needsEmailVerification(user)) {
+      window.location.hash = `#/auth?next=${encodeURIComponent(next || '/setup')}`;
+      render();
+      return;
+    }
     setActiveUser(user);
     resetWizard();
     const st = getState();
@@ -553,8 +558,8 @@ function render() {
     noindex: true,
   });
 
-  // Protected routes require login / profile
-  if (!isAuthenticated()) {
+  // Protected routes require login AND verified email for cloud Email/Password accounts
+  if (!isAuthenticated() || needsEmailVerification()) {
     const safeNext = path === '/' ? '/setup' : path;
     window.location.hash = `#/auth?next=${encodeURIComponent(safeNext)}`;
     return;

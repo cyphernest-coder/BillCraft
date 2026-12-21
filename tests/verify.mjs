@@ -36,6 +36,7 @@ import {
   isAuthenticated,
   isEmailJsConfigured,
   isFirebaseConfigured,
+  needsEmailVerification,
   refreshEmailVerification,
   sendVerificationEmail,
   sendWelcomeEmail,
@@ -546,6 +547,32 @@ test('Bank CSV auto-matcher detects credits & ranks invoice matches; Cloud Sync 
   // Cloud sync requires Firebase-signed-in user and enforces per-user Firestore rule snippet
   assert.equal(canUseCloudSync(), false);
   assert.ok(FIRESTORE_RULES_SNIPPET.includes('request.auth.uid == userId'));
+  assert.ok(FIRESTORE_RULES_SNIPPET.includes('request.auth.token.email_verified == true'));
+});
+
+// 16. Hard Email Verification Gate (blocks unverified Firebase email accounts)
+test('Email verification gate blocks unverified cloud email accounts only', () => {
+  assert.equal(needsEmailVerification(null), false);
+  assert.equal(
+    needsEmailVerification({ uid: 'u1', provider: 'firebase_email', emailVerified: false }),
+    true,
+  );
+  assert.equal(
+    needsEmailVerification({ uid: 'u1', provider: 'firebase_email' }),
+    true,
+  );
+  assert.equal(
+    needsEmailVerification({ uid: 'u1', provider: 'firebase_email', emailVerified: true }),
+    false,
+  );
+  assert.equal(
+    needsEmailVerification({ uid: 'u2', provider: 'firebase_google', emailVerified: true }),
+    false,
+  );
+  assert.equal(
+    needsEmailVerification({ uid: 'u3', provider: 'local_email' }),
+    false,
+  );
 });
 
 console.log(`\nAll ${passed} tests passed.\n`);

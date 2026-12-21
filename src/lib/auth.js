@@ -194,6 +194,14 @@ export function isAuthenticated() {
   return Boolean(currentUser?.uid);
 }
 
+/**
+ * True when a cloud Email/Password account has not yet clicked its Firebase
+ * email verification link. Blocks workspace access and Cloud Sync until verified.
+ */
+export function needsEmailVerification(user = currentUser) {
+  return Boolean(user?.uid && user.provider === 'firebase_email' && user.emailVerified !== true);
+}
+
 export function getAuthMode() {
   return isFirebaseConfigured() ? 'firebase' : 'local';
 }
@@ -268,16 +276,20 @@ export async function signUpWithEmail({ name, email, password }) {
       } catch (verifyErr) {
         verificationError = friendlyFirebaseError(verifyErr);
       }
-      const welcomeRes = await sendWelcomeEmail({
-        uid: cred.user.uid,
-        email: cred.user.email || cleanEmail,
-        name: cleanName,
-      });
+      const verified = Boolean(cred.user.emailVerified);
+      let welcomeRes = null;
+      if (verified) {
+        welcomeRes = await sendWelcomeEmail({
+          uid: cred.user.uid,
+          email: cred.user.email || cleanEmail,
+          name: cleanName,
+        });
+      }
       currentUser = {
         uid: cred.user.uid,
         name: cleanName,
         email: cred.user.email || cleanEmail,
-        emailVerified: Boolean(cred.user.emailVerified),
+        emailVerified: verified,
         photoUrl: cred.user.photoURL || '',
         provider: 'firebase_email',
         createdAt: new Date().toISOString(),
@@ -288,6 +300,7 @@ export async function signUpWithEmail({ name, email, password }) {
         ok: true,
         user: currentUser,
         isNew: true,
+        needsVerification: !verified,
         verificationSent,
         verificationError,
         welcomeSent: Boolean(welcomeRes?.sent),
@@ -338,18 +351,19 @@ export async function signInWithEmail({ email, password }) {
     try {
       const { auth, fb } = await ensureFirebase();
       const cred = await fb.signInWithEmailAndPassword(auth, cleanEmail, password);
+      const verified = Boolean(cred.user.emailVerified);
       currentUser = {
         uid: cred.user.uid,
         name: cred.user.displayName || cleanEmail.split('@')[0],
         email: cred.user.email || cleanEmail,
-        emailVerified: Boolean(cred.user.emailVerified),
+        emailVerified: verified,
         photoUrl: cred.user.photoURL || '',
         provider: 'firebase_email',
         createdAt: new Date().toISOString(),
       };
       writeSession(currentUser);
       notifyAuth();
-      return { ok: true, user: currentUser, isNew: false };
+      return { ok: true, user: currentUser, isNew: false, needsVerification: !verified };
     } catch (err) {
       return { ok: false, message: friendlyFirebaseError(err) };
     }
@@ -537,14 +551,29 @@ export async function refreshEmailVerification() {
       return { ok: false, emailVerified: false, message: 'Please sign out and sign in again to refresh verification status.' };
     }
     await fb.reload(fbUser);
+    const wasVerified = Boolean(currentUser.emailVerified);
     const verified = Boolean(auth.currentUser?.emailVerified ?? fbUser.emailVerified);
     currentUser = { ...currentUser, emailVerified: verified };
     writeSession(currentUser);
     notifyAuth();
+    let welcomeSent = false;
+    if (verified && !wasVerified) {
+      const wRes = await sendWelcomeEmail({
+        uid: currentUser.uid,
+        email: currentUser.email,
+        name: currentUser.name,
+      });
+      welcomeSent = Boolean(wRes?.sent);
+    }
     return {
       ok: true,
       emailVerified: verified,
-      message: verified ? 'Email verified! Thank you.' : 'Not verified yet — click the link in your inbox (or spam folder) and try again.',
+      welcomeSent,
+      message: verified
+        ? welcomeSent
+          ? 'Email verified! Welcome to BillCraft — a welcome email has been sent.'
+          : 'Email verified! Thank you.'
+        : 'Not verified yet — click the link in your inbox (or spam folder) and try again.',
     };
   } catch (err) {
     return { ok: false, emailVerified: Boolean(currentUser.emailVerified), message: friendlyFirebaseError(err) };
