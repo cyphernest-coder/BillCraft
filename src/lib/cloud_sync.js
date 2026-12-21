@@ -195,25 +195,24 @@ export async function syncWorkspaceSmart() {
 
 /**
  * Best-effort deletes synced Firestore workspace documents for the given user.
- * Silently skips if Cloud Sync is unavailable or user never enabled Firestore.
+ * Skips Firestore completely if the user never enabled auto-sync or never synced,
+ * deletes in parallel, and enforces a strict 4s timeout so account deletion never hangs.
  */
-export async function deleteAllCloudWorkspaces(bizIds = ['default']) {
+export async function deleteAllCloudWorkspaces(bizIds = ['default'], { force = false } = {}) {
   if (!canUseCloudSync()) return { attempted: false, deleted: 0 };
   const user = getCurrentUser();
   if (!user?.uid) return { attempted: false, deleted: 0 };
+  const localState = getState();
+  if (!force && !isAutoSyncEnabled() && !localState?.lastCloudSyncAt) {
+    return { attempted: false, deleted: 0, skipped: true };
+  }
   const uniqueIds = Array.from(new Set(['default', ...(bizIds || []).filter(Boolean)]));
-  let deleted = 0;
-  try {
+  const work = (async () => {
     const { db, fs } = await ensureFirestore();
-    for (const bizId of uniqueIds) {
-      try {
-        const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
-        await fs.deleteDoc(ref);
-        deleted++;
-      } catch {
-        // continue deleting remaining docs even if one fails or doesn't exist
-      }
-    }
+    const results = await Promise.allSettled(
+      uniqueIds.map((bizId) => fs.deleteDoc(fs.doc(db, 'users', user.uid, 'workspaces', bizId))),
+    );
+    const deleted = results.filter((r) => r.status === 'fulfilled').length;
     try {
       if (typeof localStorage !== 'undefined') localStorage.removeItem(SYNC_PREF_KEY);
     } catch {
@@ -221,8 +220,14 @@ export async function deleteAllCloudWorkspaces(bizIds = ['default']) {
     }
     emitStatus({ state: 'local', message: 'Local storage only', syncedAt: '' });
     return { attempted: true, deleted };
+  })();
+  const timeout = new Promise((resolve) =>
+    setTimeout(() => resolve({ attempted: true, deleted: 0, timedOut: true }), 4000),
+  );
+  try {
+    return await Promise.race([work, timeout]);
   } catch (err) {
-    return { attempted: true, deleted, error: friendlyFirestoreError(err) };
+    return { attempted: true, deleted: 0, error: friendlyFirestoreError(err) };
   }
 }
 

@@ -231,7 +231,7 @@ async function waitForFirebaseUser(auth, fb) {
       clearTimeout(timer);
       resolve(u || null);
     };
-    const timer = setTimeout(() => finish(auth.currentUser), 2000);
+    const timer = setTimeout(() => finish(auth.currentUser), 1500);
     const unsub = fb.onAuthStateChanged(auth, (u) => finish(u), () => finish(null));
   });
 }
@@ -239,8 +239,10 @@ async function waitForFirebaseUser(auth, fb) {
 async function ensureFirebase() {
   if (firebaseAuthInstance && firebaseModule) return { auth: firebaseAuthInstance, fb: firebaseModule };
   const dynamicImport = new Function('u', 'return import(u)');
-  const appMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');
-  const authMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js');
+  const [appMod, authMod] = await Promise.all([
+    dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
+    dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
+  ]);
   const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(APP_CONFIG.auth.firebaseConfig);
   const auth = authMod.getAuth(app);
   firebaseAuthInstance = auth;

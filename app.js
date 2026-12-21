@@ -1105,7 +1105,7 @@ async function waitForFirebaseUser(auth, fb) {
       clearTimeout(timer);
       resolve(u || null);
     };
-    const timer = setTimeout(() => finish(auth.currentUser), 2000);
+    const timer = setTimeout(() => finish(auth.currentUser), 1500);
     const unsub = fb.onAuthStateChanged(auth, (u) => finish(u), () => finish(null));
   });
 }
@@ -1113,8 +1113,10 @@ async function waitForFirebaseUser(auth, fb) {
 async function ensureFirebase() {
   if (firebaseAuthInstance && firebaseModule) return { auth: firebaseAuthInstance, fb: firebaseModule };
   const dynamicImport = new Function('u', 'return import(u)');
-  const appMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');
-  const authMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js');
+  const [appMod, authMod] = await Promise.all([
+    dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
+    dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
+  ]);
   const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(APP_CONFIG.auth.firebaseConfig);
   const auth = authMod.getAuth(app);
   firebaseAuthInstance = auth;
@@ -3840,25 +3842,24 @@ async function syncWorkspaceSmart() {
 
 /**
  * Best-effort deletes synced Firestore workspace documents for the given user.
- * Silently skips if Cloud Sync is unavailable or user never enabled Firestore.
+ * Skips Firestore completely if the user never enabled auto-sync or never synced,
+ * deletes in parallel, and enforces a strict 4s timeout so account deletion never hangs.
  */
-async function deleteAllCloudWorkspaces(bizIds = ['default']) {
+async function deleteAllCloudWorkspaces(bizIds = ['default'], { force = false } = {}) {
   if (!canUseCloudSync()) return { attempted: false, deleted: 0 };
   const user = getCurrentUser();
   if (!user?.uid) return { attempted: false, deleted: 0 };
+  const localState = getState();
+  if (!force && !isAutoSyncEnabled() && !localState?.lastCloudSyncAt) {
+    return { attempted: false, deleted: 0, skipped: true };
+  }
   const uniqueIds = Array.from(new Set(['default', ...(bizIds || []).filter(Boolean)]));
-  let deleted = 0;
-  try {
+  const work = (async () => {
     const { db, fs } = await ensureFirestore();
-    for (const bizId of uniqueIds) {
-      try {
-        const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
-        await fs.deleteDoc(ref);
-        deleted++;
-      } catch {
-        // continue deleting remaining docs even if one fails or doesn't exist
-      }
-    }
+    const results = await Promise.allSettled(
+      uniqueIds.map((bizId) => fs.deleteDoc(fs.doc(db, 'users', user.uid, 'workspaces', bizId))),
+    );
+    const deleted = results.filter((r) => r.status === 'fulfilled').length;
     try {
       if (typeof localStorage !== 'undefined') localStorage.removeItem(SYNC_PREF_KEY);
     } catch {
@@ -3866,8 +3867,14 @@ async function deleteAllCloudWorkspaces(bizIds = ['default']) {
     }
     emitStatus({ state: 'local', message: 'Local storage only', syncedAt: '' });
     return { attempted: true, deleted };
+  })();
+  const timeout = new Promise((resolve) =>
+    setTimeout(() => resolve({ attempted: true, deleted: 0, timedOut: true }), 4000),
+  );
+  try {
+    return await Promise.race([work, timeout]);
   } catch (err) {
-    return { attempted: true, deleted, error: friendlyFirestoreError(err) };
+    return { attempted: true, deleted: 0, error: friendlyFirestoreError(err) };
   }
 }
 
@@ -13051,25 +13058,37 @@ function openDeleteAccountModal(ctx) {
       }
       const password = host.querySelector('#del-confirm-pass')?.value || '';
       const submitBtn = host.querySelector('#del-confirm-submit');
+      const origHtml = submitBtn?.innerHTML || '';
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.classList.add('is-loading');
+        submitBtn.textContent = 'Deleting...';
       }
 
       const targetUid = user.uid;
       const bizIds = bizList.map((b) => b.id);
 
-      const res = await deleteCurrentAccount({
-        password,
-        reauthGoogle: isGoogleCloud && requireReauth,
-        onBeforeDeleteUser: async () => {
-          if (canUseCloudSync()) {
-            await deleteAllCloudWorkspaces(bizIds);
-          }
-        },
-      });
+      let res;
+      try {
+        res = await deleteCurrentAccount({
+          password,
+          reauthGoogle: isGoogleCloud && requireReauth,
+          onBeforeDeleteUser: async () => {
+            if (canUseCloudSync()) {
+              await deleteAllCloudWorkspaces(bizIds);
+            }
+          },
+        });
+      } catch (err) {
+        res = { ok: false, message: err?.message || 'Could not delete account.' };
+      }
 
       if (!res.ok) {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.classList.remove('is-loading');
+          submitBtn.innerHTML = origHtml;
+        }
         if (res.needsReauth) requireReauth = true;
         errMsg = res.message || 'Could not delete account.';
         draw();

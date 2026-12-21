@@ -658,25 +658,37 @@ function openDeleteAccountModal(ctx) {
       }
       const password = host.querySelector('#del-confirm-pass')?.value || '';
       const submitBtn = host.querySelector('#del-confirm-submit');
+      const origHtml = submitBtn?.innerHTML || '';
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.classList.add('is-loading');
+        submitBtn.textContent = 'Deleting...';
       }
 
       const targetUid = user.uid;
       const bizIds = bizList.map((b) => b.id);
 
-      const res = await deleteCurrentAccount({
-        password,
-        reauthGoogle: isGoogleCloud && requireReauth,
-        onBeforeDeleteUser: async () => {
-          if (canUseCloudSync()) {
-            await deleteAllCloudWorkspaces(bizIds);
-          }
-        },
-      });
+      let res;
+      try {
+        res = await deleteCurrentAccount({
+          password,
+          reauthGoogle: isGoogleCloud && requireReauth,
+          onBeforeDeleteUser: async () => {
+            if (canUseCloudSync()) {
+              await deleteAllCloudWorkspaces(bizIds);
+            }
+          },
+        });
+      } catch (err) {
+        res = { ok: false, message: err?.message || 'Could not delete account.' };
+      }
 
       if (!res.ok) {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.classList.remove('is-loading');
+          submitBtn.innerHTML = origHtml;
+        }
         if (res.needsReauth) requireReauth = true;
         errMsg = res.message || 'Could not delete account.';
         draw();
