@@ -1,17 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
   <defs>
-    <linearGradient id="fbg" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#047857"/>
+    <clipPath id="fc"><rect width="32" height="32" rx="8"/></clipPath>
+    <linearGradient id="fbg" x1="2" y1="0" x2="30" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#142f54"/>
+      <stop offset="55%" stop-color="#0b192c"/>
+      <stop offset="100%" stop-color="#06101f"/>
+    </linearGradient>
+    <linearGradient id="fbl" x1="16" y1="8" x2="28" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#2563eb"/>
     </linearGradient>
   </defs>
-  <rect x="1" y="1" width="30" height="30" rx="8" fill="url(#fbg)"/>
-  <path d="M9.5 6h9L23.5 11v13a2.2 2.2 0 0 1-2.2 2.2H9.5A2.2 2.2 0 0 1 7.3 24V8.2A2.2 2.2 0 0 1 9.5 6z" fill="#ffffff"/>
-  <path d="M18.5 6v3.5a1.5 1.5 0 0 0 1.5 1.5h3.5L18.5 6z" fill="#6ee7b7"/>
-  <rect x="10.2" y="11.5" width="5.8" height="2" rx="1" fill="#059669"/>
-  <rect x="10.2" y="15.5" width="9.2" height="2" rx="1" fill="#059669"/>
-  <rect x="10.2" y="19.5" width="6.2" height="2" rx="1" fill="#34d399"/>
-  <circle cx="22" cy="22.2" r="5.6" fill="#047857"/>
-  <circle cx="22" cy="22.2" r="4.4" fill="#0f172a"/>
-  <path d="M19.9 22.3l1.4 1.4 2.7-2.8" fill="none" stroke="#34d399" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <g clip-path="url(#fc)">
+    <rect width="32" height="32" fill="url(#fbg)"/>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M4.2 9.6C4.2 8.55 5.05 7.7 6.1 7.7H10.7C13.08 7.7 15 9.45 15 11.6C15 13.48 13.46 15.05 11.42 15.35H4.2V9.6ZM7.4 10.6V12.85H10.05C10.85 12.85 11.5 12.35 11.5 11.72C11.5 11.1 10.85 10.6 10.05 10.6H7.4Z" fill="#ffffff"/>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M4.2 17H11.65C13.82 17 15.58 18.62 15.58 20.62C15.58 22.62 13.82 24.3 11.65 24.3H6.1C5.05 24.3 4.2 23.45 4.2 22.4V17ZM7.4 19.5V21.75H10.65C11.48 21.75 12.15 21.24 12.15 20.62C12.15 20 11.48 19.5 10.65 19.5H7.4Z" fill="#ffffff"/>
+    <path d="M27.9 12.1L24.7 13.15C24.38 11.65 23.48 10.75 22.25 10.75C20.75 10.75 19.85 11.9 19.85 13.7V18.3C19.85 20.1 20.75 21.25 22.25 21.25C23.48 21.25 24.38 20.35 24.7 18.85L27.9 19.9C27.25 22.6 25.15 24.3 22.25 24.3C18.7 24.3 16.4 21.85 16.4 18.3V13.7C16.4 10.15 18.7 7.7 22.25 7.7C25.15 7.7 27.25 9.4 27.9 12.1Z" fill="url(#fbl)"/>
+  </g>
 </svg>

@@ -282,8 +282,8 @@ function renderShell(activePath, contentHtml) {
       <div class="bc-mobile-bar bc-no-print">
         <button type="button" class="bc-icon-btn" id="mobile-menu-btn" aria-label="Open menu">${icon('menu', 20)}</button>
         <a href="#/" class="bc-brand">
-          <span class="bc-brand-icon">${icon('logo', 18)}</span>
-          <span>${esc(APP_CONFIG.brandName)}</span>
+          <span class="bc-brand-icon">${icon('logo', 28)}</span>
+          <span>Bill<span class="bc-wm-craft">Craft</span></span>
         </a>
         <a href="${state.onboardingComplete ? '#/builder?type=invoice' : '#/setup'}" class="bc-btn bc-btn-primary bc-btn-sm">${icon('plus', 14)} Invoice</a>
       </div>
@@ -291,8 +291,8 @@ function renderShell(activePath, contentHtml) {
       <aside class="bc-sidebar bc-no-print">
         <div class="bc-side-top">
           <a href="#/" class="bc-brand">
-            <span class="bc-brand-icon">${icon('logo', 20)}</span>
-            <span>${esc(APP_CONFIG.brandName)}</span>
+            <span class="bc-brand-icon">${icon('logo', 32)}</span>
+            <span>Bill<span class="bc-wm-craft">Craft</span></span>
           </a>
           <button type="button" class="bc-icon-btn bc-mobile-only" id="mobile-close-btn" aria-label="Close menu">${icon('x', 18)}</button>
         </div>
@@ -3529,7 +3529,7 @@ Object.defineProperty(__exp, "DOC_TYPE_META", { get: () => DOC_TYPE_META, enumer
  * Crisp 24x24 inline SVG icon library (zero external dependencies).
  */
 const PATHS = {
-  logo: '<rect x="3" y="3" width="18" height="18" rx="4" stroke="currentColor" stroke-width="2"/><path d="M8 8h8M8 12h6M8 16h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="2" fill="currentColor"/>',
+  logo: '<path d="M4 6a2 2 0 0 1 2-2h5a3 3 0 0 1 0 6H4V6zM4 13h7.5a3.5 3.5 0 0 1 0 7H6a2 2 0 0 1-2-2v-5z"/><path d="M20 7.5a5 5 0 0 0-4.2-2.2c-2.6 0-4.3 2-4.3 6.7s1.7 6.7 4.3 6.7a5 5 0 0 0 4.2-2.2"/>',
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
@@ -3606,7 +3606,7 @@ let logoSeq = 0;
 
 function logoMark(size = 32, className = '') {
   const id = `bcl_${++logoSeq}`;
-  return `<svg class="bc-icon bc-logo-svg ${className}" width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="${id}_bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#10b981"/><stop offset="52%" stop-color="#059669"/><stop offset="100%" stop-color="#047857"/></linearGradient><linearGradient id="${id}_gl" x1="0" y1="0" x2="0" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient><linearGradient id="${id}_sh" x1="16" y1="12" x2="46" y2="52" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#ecfdf5"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#${id}_bg)"/><rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/><path d="M18 2h28a16 16 0 0 1 16 16v8C48 22 22 24 2 28V18A16 16 0 0 1 18 2z" fill="url(#${id}_gl)"/><g transform="translate(-1.5 0)"><path d="M18.5 12h17.8L46 21.7V47a4.5 4.5 0 0 1-4.5 4.5h-23A4.5 4.5 0 0 1 14 47V16.5A4.5 4.5 0 0 1 18.5 12z" fill="url(#${id}_sh)"/><path d="M36.3 12v6.7a3 3 0 0 0 3 3H46L36.3 12z" fill="#6ee7b7"/><rect x="20" y="22.5" width="11.5" height="3.2" rx="1.6" fill="#059669"/><rect x="20" y="29.5" width="18" height="3.2" rx="1.6" fill="#059669" fill-opacity="0.88"/><rect x="20" y="36.5" width="12.5" height="3.2" rx="1.6" fill="#10b981" fill-opacity="0.65"/><circle cx="43.5" cy="44" r="10.2" fill="#047857"/><circle cx="43.5" cy="44" r="8.2" fill="#0f172a"/><path d="M39.8 44.1l2.5 2.5 4.9-5.1" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
+  return `<svg class="bc-icon bc-logo-svg ${className}" width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><clipPath id="${id}_c"><rect x="2" y="2" width="60" height="60" rx="16"/></clipPath><linearGradient id="${id}_bg" x1="4" y1="0" x2="60" y2="64" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#142f54"/><stop offset="52%" stop-color="#0b192c"/><stop offset="100%" stop-color="#06101f"/></linearGradient><radialGradient id="${id}_gl" cx="14" cy="6" r="44" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#3b82f6" stop-opacity="0.34"/><stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/></radialGradient><linearGradient id="${id}_bl" x1="33" y1="16" x2="55" y2="48" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#60a5fa"/><stop offset="52%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs><g clip-path="url(#${id}_c)"><rect x="2" y="2" width="60" height="60" fill="url(#${id}_bg)"/><rect x="2" y="2" width="60" height="60" fill="url(#${id}_gl)"/><rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#93c5fd" stroke-opacity="0.2" stroke-width="1.5"/><path fill-rule="evenodd" clip-rule="evenodd" d="M9.4 20C9.4 18.067 10.967 16.5 12.9 16.5H21.2C25.62 16.5 29.2 19.72 29.2 23.68C29.2 27.18 26.36 30.08 22.6 30.65H9.4V20ZM15.5 21.75V25.95H20.15C21.62 25.95 22.8 25.02 22.8 23.85C22.8 22.68 21.62 21.75 20.15 21.75H15.5Z" fill="#ffffff"/><path fill-rule="evenodd" clip-rule="evenodd" d="M9.4 33.45H23.15C27.15 33.45 30.4 36.6 30.4 40.48C30.4 44.36 27.15 47.5 23.15 47.5H12.9C10.967 47.5 9.4 45.933 9.4 44V33.45ZM15.5 38.25V42.45H21.45C22.97 42.45 24.2 41.52 24.2 40.35C24.2 39.18 22.97 38.25 21.45 38.25H15.5Z" fill="#ffffff"/><path d="M54.6 24.5L48.7 26.4C48.1 23.6 46.4 21.9 44.1 21.9C41.3 21.9 39.6 24.1 39.6 27.5V36.5C39.6 39.9 41.3 42.1 44.1 42.1C46.4 42.1 48.1 40.4 48.7 37.6L54.6 39.5C53.4 44.5 49.5 47.5 44.1 47.5C37.5 47.5 33.2 42.9 33.2 36.5V27.5C33.2 21.1 37.5 16.5 44.1 16.5C49.5 16.5 53.4 19.5 54.6 24.5Z" fill="url(#${id}_bl)"/></g></svg>`;
 }
 
 function icon(name, size = 18, className = '') {
@@ -4903,9 +4903,9 @@ function renderAuthView(params) {
     <div class="bc-auth-page">
       <div class="bc-auth-left">
         <a href="#/" class="bc-brand bc-auth-brand" aria-label="BillCraft Home">
-          <span class="bc-nav-brand-icon">${icon('logo', 34)}</span>
+          <span class="bc-nav-brand-icon">${icon('logo', 36)}</span>
           <span class="bc-brand-wordmark">
-            <strong>${esc(APP_CONFIG.brandName)}</strong>
+            <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
             <small>Business Workspace</small>
           </span>
         </a>
@@ -10076,7 +10076,7 @@ function renderLandingView(state) {
             </div>
             <div class="bc-frame-shell">
               <div class="bc-frame-rail">
-                <div class="bc-frame-rail-brand">${icon('logo', 18)} <span>BillCraft</span></div>
+                <div class="bc-frame-rail-brand">${icon('logo', 20)} <span>Bill<span class="bc-wm-craft-light">Craft</span></span></div>
                 <button type="button" class="bc-frame-nav-btn ${heroTab === 'overview' ? 'is-active' : ''}" data-hero-tab="overview">${icon('dashboard', 13)} Dashboard</button>
                 <button type="button" class="bc-frame-nav-btn ${heroTab === 'invoices' ? 'is-active' : ''}" data-hero-tab="invoices">${icon('fileText', 13)} Invoices</button>
                 <button type="button" class="bc-frame-nav-btn ${heroTab === 'inventory' ? 'is-active' : ''}" data-hero-tab="inventory">${icon('box', 13)} Inventory</button>
@@ -10459,7 +10459,7 @@ function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
             <a href="#/" class="bc-brand" aria-label="BillCraft Home">
               <span class="bc-nav-brand-icon">${icon('logo', 34)}</span>
               <span class="bc-brand-wordmark">
-                <strong>${esc(APP_CONFIG.brandName)}</strong>
+                <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
                 <small>${esc(t('brand.tagline', lang))}</small>
               </span>
             </a>
@@ -10607,7 +10607,7 @@ function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
         <div class="bc-drawer-head">
           <a href="#/" class="bc-brand" data-drawer-close>
             <span class="bc-nav-brand-icon">${icon('logo', 30)}</span>
-            <strong>${esc(APP_CONFIG.brandName)}</strong>
+            <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
           </a>
           <button type="button" class="bc-nav-util-btn" id="pub-drawer-close" aria-label="Close navigation menu">
             ${icon('x', 18)}
@@ -10664,7 +10664,7 @@ function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
               <a href="#/" class="bc-brand">
                 <span class="bc-nav-brand-icon">${icon('logo', 32)}</span>
                 <span class="bc-brand-wordmark">
-                  <strong>${esc(APP_CONFIG.brandName)}</strong>
+                  <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
                   <small>Built for India · Global Ready</small>
                 </span>
               </a>
@@ -11790,7 +11790,7 @@ function renderPublicPayView(token) {
     return `
       <div class="bc-pay-page">
         <div class="bc-pay-card">
-          <div class="bc-pay-brand">${icon('logo', 32)} <span>${esc(APP_CONFIG.brandName)}</span></div>
+          <div class="bc-pay-brand">${icon('logo', 32)} <span>Bill<span class="bc-wm-craft">Craft</span></span></div>
           <h1>Invalid or Expired Payment Link</h1>
           <p class="bc-text-muted">This payment link could not be decoded. Please ask the sender to share a fresh link from their invoice.</p>
           <a href="#/" class="bc-btn bc-btn-primary">Go to ${esc(APP_CONFIG.brandName)}</a>
@@ -11814,7 +11814,7 @@ function renderPublicPayView(token) {
   return `
     <div class="bc-pay-page">
       <div class="bc-pay-card">
-        <div class="bc-pay-brand">${icon('logo', 30)} <span>${esc(APP_CONFIG.brandName)}</span></div>
+        <div class="bc-pay-brand">${icon('logo', 32)} <span>Bill<span class="bc-wm-craft">Craft</span></span></div>
         <div class="bc-pay-kicker">PAYMENT REQUEST</div>
         <h1 class="bc-pay-biz">${esc(payload.businessName)}</h1>
         ${payload.clientName ? `<p class="bc-text-sm bc-text-muted" style="margin:0;">For: <strong>${esc(payload.clientName)}</strong></p>` : ''}
@@ -12752,7 +12752,7 @@ function renderSettingsView(state) {
         <form class="bc-card bc-form-stack" id="business-settings-form">
           <h3>Company & GST Profile</h3>
           <div class="bc-logo-uploader">
-            <div class="bc-logo-preview">${logoSrc ? `<img src="${logoSrc}" alt="Logo preview">` : icon('logo', 40)}</div>
+            <div class="bc-logo-preview">${logoSrc ? `<img src="${logoSrc}" alt="Logo preview">` : icon('logo', 42)}</div>
             <div>
               <strong>Company Logo</strong>
               <p class="bc-text-xs bc-text-muted">PNG/JPG/WEBP under 300 KB. Free on all A4/A5 PDFs.</p>
@@ -13747,7 +13747,7 @@ function renderWizardView(state) {
   return `
     <div class="bc-wiz-page">
       <div class="bc-wiz-top">
-        <a href="#/" class="bc-brand"><span class="bc-brand-icon">${icon('logo', 18)}</span><span>${esc(APP_CONFIG.brandName)}</span></a>
+        <a href="#/" class="bc-brand"><span class="bc-brand-icon">${icon('logo', 30)}</span><span>Bill<span class="bc-wm-craft">Craft</span></span></a>
         <div class="bc-inline-group">
           <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="wiz-skip-btn">Skip to Dashboard</button>
         </div>

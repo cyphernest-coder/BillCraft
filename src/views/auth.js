@@ -198,9 +198,9 @@ export function renderAuthView(params) {
     <div class="bc-auth-page">
       <div class="bc-auth-left">
         <a href="#/" class="bc-brand bc-auth-brand" aria-label="BillCraft Home">
-          <span class="bc-nav-brand-icon">${icon('logo', 34)}</span>
+          <span class="bc-nav-brand-icon">${icon('logo', 36)}</span>
           <span class="bc-brand-wordmark">
-            <strong>${esc(APP_CONFIG.brandName)}</strong>
+            <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
             <small>Business Workspace</small>
           </span>
         </a>

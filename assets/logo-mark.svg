@@ -1,39 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="BillCraft logo">
   <defs>
-    <linearGradient id="bc-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="52%" stop-color="#059669"/>
-      <stop offset="100%" stop-color="#047857"/>
+    <clipPath id="bc-sq"><rect x="2" y="2" width="60" height="60" rx="16"/></clipPath>
+    <linearGradient id="bc-bg" x1="4" y1="0" x2="60" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#142f54"/>
+      <stop offset="52%" stop-color="#0b192c"/>
+      <stop offset="100%" stop-color="#06101f"/>
     </linearGradient>
-    <linearGradient id="bc-gloss" x1="0" y1="0" x2="0" y2="34" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="bc-sheet" x1="16" y1="12" x2="46" y2="52" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#ecfdf5"/>
+    <radialGradient id="bc-glow" cx="14" cy="6" r="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bc-blue" x1="33" y1="16" x2="55" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="52%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#2563eb"/>
     </linearGradient>
   </defs>
-
-  <!-- Rounded squircle background -->
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bc-bg)"/>
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
-  <path d="M18 2h28a16 16 0 0 1 16 16v8C48 22 22 24 2 28V18A16 16 0 0 1 18 2z" fill="url(#bc-gloss)"/>
-
-  <!-- Folded-corner invoice sheet & badge (optically centered) -->
-  <g transform="translate(-1.5 0)">
-    <path d="M18.5 12h17.8L46 21.7V47a4.5 4.5 0 0 1-4.5 4.5h-23A4.5 4.5 0 0 1 14 47V16.5A4.5 4.5 0 0 1 18.5 12z" fill="url(#bc-sheet)"/>
-    <!-- Folded corner flap -->
-    <path d="M36.3 12v6.7a3 3 0 0 0 3 3H46L36.3 12z" fill="#6ee7b7"/>
-
-    <!-- Invoice ledger lines -->
-    <rect x="20" y="22.5" width="11.5" height="3.2" rx="1.6" fill="#059669"/>
-    <rect x="20" y="29.5" width="18" height="3.2" rx="1.6" fill="#059669" fill-opacity="0.88"/>
-    <rect x="20" y="36.5" width="12.5" height="3.2" rx="1.6" fill="#10b981" fill-opacity="0.65"/>
-
-    <!-- Crisp Paid Checkmark Badge -->
-    <circle cx="43.5" cy="44" r="10.2" fill="#047857"/>
-    <circle cx="43.5" cy="44" r="8.2" fill="#0f172a"/>
-    <path d="M39.8 44.1l2.5 2.5 4.9-5.1" fill="none" stroke="#34d399" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <g clip-path="url(#bc-sq)">
+    <rect x="2" y="2" width="60" height="60" fill="url(#bc-bg)"/>
+    <rect x="2" y="2" width="60" height="60" fill="url(#bc-glow)"/>
+    <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" fill="none" stroke="#93c5fd" stroke-opacity="0.2" stroke-width="1.5"/>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M9.4 20C9.4 18.067 10.967 16.5 12.9 16.5H21.2C25.62 16.5 29.2 19.72 29.2 23.68C29.2 27.18 26.36 30.08 22.6 30.65H9.4V20ZM15.5 21.75V25.95H20.15C21.62 25.95 22.8 25.02 22.8 23.85C22.8 22.68 21.62 21.75 20.15 21.75H15.5Z" fill="#ffffff"/>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M9.4 33.45H23.15C27.15 33.45 30.4 36.6 30.4 40.48C30.4 44.36 27.15 47.5 23.15 47.5H12.9C10.967 47.5 9.4 45.933 9.4 44V33.45ZM15.5 38.25V42.45H21.45C22.97 42.45 24.2 41.52 24.2 40.35C24.2 39.18 22.97 38.25 21.45 38.25H15.5Z" fill="#ffffff"/>
+    <path d="M54.6 24.5L48.7 26.4C48.1 23.6 46.4 21.9 44.1 21.9C41.3 21.9 39.6 24.1 39.6 27.5V36.5C39.6 39.9 41.3 42.1 44.1 42.1C46.4 42.1 48.1 40.4 48.7 37.6L54.6 39.5C53.4 44.5 49.5 47.5 44.1 47.5C37.5 47.5 33.2 42.9 33.2 36.5V27.5C33.2 21.1 37.5 16.5 44.1 16.5C49.5 16.5 53.4 19.5 54.6 24.5Z" fill="url(#bc-blue)"/>
   </g>
 </svg>

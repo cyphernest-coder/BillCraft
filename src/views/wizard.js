@@ -337,7 +337,7 @@ export function renderWizardView(state) {
   return `
     <div class="bc-wiz-page">
       <div class="bc-wiz-top">
-        <a href="#/" class="bc-brand"><span class="bc-brand-icon">${icon('logo', 18)}</span><span>${esc(APP_CONFIG.brandName)}</span></a>
+        <a href="#/" class="bc-brand"><span class="bc-brand-icon">${icon('logo', 30)}</span><span>Bill<span class="bc-wm-craft">Craft</span></span></a>
         <div class="bc-inline-group">
           <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="wiz-skip-btn">Skip to Dashboard</button>
         </div>

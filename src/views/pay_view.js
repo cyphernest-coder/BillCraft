@@ -14,7 +14,7 @@ export function renderPublicPayView(token) {
     return `
       <div class="bc-pay-page">
         <div class="bc-pay-card">
-          <div class="bc-pay-brand">${icon('logo', 32)} <span>${esc(APP_CONFIG.brandName)}</span></div>
+          <div class="bc-pay-brand">${icon('logo', 32)} <span>Bill<span class="bc-wm-craft">Craft</span></span></div>
           <h1>Invalid or Expired Payment Link</h1>
           <p class="bc-text-muted">This payment link could not be decoded. Please ask the sender to share a fresh link from their invoice.</p>
           <a href="#/" class="bc-btn bc-btn-primary">Go to ${esc(APP_CONFIG.brandName)}</a>
@@ -38,7 +38,7 @@ export function renderPublicPayView(token) {
   return `
     <div class="bc-pay-page">
       <div class="bc-pay-card">
-        <div class="bc-pay-brand">${icon('logo', 30)} <span>${esc(APP_CONFIG.brandName)}</span></div>
+        <div class="bc-pay-brand">${icon('logo', 32)} <span>Bill<span class="bc-wm-craft">Craft</span></span></div>
         <div class="bc-pay-kicker">PAYMENT REQUEST</div>
         <h1 class="bc-pay-biz">${esc(payload.businessName)}</h1>
         ${payload.clientName ? `<p class="bc-text-sm bc-text-muted" style="margin:0;">For: <strong>${esc(payload.clientName)}</strong></p>` : ''}

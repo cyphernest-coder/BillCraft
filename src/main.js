@@ -295,8 +295,8 @@ function renderShell(activePath, contentHtml) {
       <div class="bc-mobile-bar bc-no-print">
         <button type="button" class="bc-icon-btn" id="mobile-menu-btn" aria-label="Open menu">${icon('menu', 20)}</button>
         <a href="#/" class="bc-brand">
-          <span class="bc-brand-icon">${icon('logo', 18)}</span>
-          <span>${esc(APP_CONFIG.brandName)}</span>
+          <span class="bc-brand-icon">${icon('logo', 28)}</span>
+          <span>Bill<span class="bc-wm-craft">Craft</span></span>
         </a>
         <a href="${state.onboardingComplete ? '#/builder?type=invoice' : '#/setup'}" class="bc-btn bc-btn-primary bc-btn-sm">${icon('plus', 14)} Invoice</a>
       </div>
@@ -304,8 +304,8 @@ function renderShell(activePath, contentHtml) {
       <aside class="bc-sidebar bc-no-print">
         <div class="bc-side-top">
           <a href="#/" class="bc-brand">
-            <span class="bc-brand-icon">${icon('logo', 20)}</span>
-            <span>${esc(APP_CONFIG.brandName)}</span>
+            <span class="bc-brand-icon">${icon('logo', 32)}</span>
+            <span>Bill<span class="bc-wm-craft">Craft</span></span>
           </a>
           <button type="button" class="bc-icon-btn bc-mobile-only" id="mobile-close-btn" aria-label="Close menu">${icon('x', 18)}</button>
         </div>

@@ -29,7 +29,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
             <a href="#/" class="bc-brand" aria-label="BillCraft Home">
               <span class="bc-nav-brand-icon">${icon('logo', 34)}</span>
               <span class="bc-brand-wordmark">
-                <strong>${esc(APP_CONFIG.brandName)}</strong>
+                <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
                 <small>${esc(t('brand.tagline', lang))}</small>
               </span>
             </a>
@@ -177,7 +177,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
         <div class="bc-drawer-head">
           <a href="#/" class="bc-brand" data-drawer-close>
             <span class="bc-nav-brand-icon">${icon('logo', 30)}</span>
-            <strong>${esc(APP_CONFIG.brandName)}</strong>
+            <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
           </a>
           <button type="button" class="bc-nav-util-btn" id="pub-drawer-close" aria-label="Close navigation menu">
             ${icon('x', 18)}
@@ -234,7 +234,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
               <a href="#/" class="bc-brand">
                 <span class="bc-nav-brand-icon">${icon('logo', 32)}</span>
                 <span class="bc-brand-wordmark">
-                  <strong>${esc(APP_CONFIG.brandName)}</strong>
+                  <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
                   <small>Built for India · Global Ready</small>
                 </span>
               </a>
