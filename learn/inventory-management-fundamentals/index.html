@@ -3536,8 +3536,9 @@ code {
   background: var(--bc-bg);
 }
 .bc-frame-rail {
-  background: var(--bc-navy-900);
-  color: rgba(226, 232, 240, 0.8);
+  background: var(--bc-surface);
+  color: var(--bc-text-muted);
+  border-right: 1px solid var(--bc-border);
   padding: 14px 10px;
   display: flex;
   flex-direction: column;
@@ -3548,11 +3549,12 @@ code {
   align-items: center;
   gap: 7px;
   font-size: 13px;
-  font-weight: 700;
-  color: #ffffff;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--bc-text);
   padding: 4px 8px 12px;
   margin-bottom: 4px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--bc-border);
 }
 .bc-frame-nav-btn {
   display: flex;
@@ -3562,7 +3564,7 @@ code {
   border-radius: 8px;
   border: none;
   background: transparent;
-  color: rgba(203, 213, 225, 0.78);
+  color: var(--bc-text-muted);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
@@ -3570,13 +3572,33 @@ code {
   transition: background-color var(--bc-dur-fast), color var(--bc-dur-fast);
 }
 .bc-frame-nav-btn:hover {
+  background: var(--bc-surface-2);
+  color: var(--bc-text);
+}
+.bc-frame-nav-btn.is-active {
+  background: var(--bc-primary-soft);
+  color: var(--bc-primary-text);
+  font-weight: 600;
+}
+[data-theme="dark"] .bc-frame-rail {
+  background: var(--bc-navy-900);
+  color: rgba(226, 232, 240, 0.8);
+  border-right-color: rgba(148, 163, 184, 0.12);
+}
+[data-theme="dark"] .bc-frame-rail-brand {
+  color: #ffffff;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+[data-theme="dark"] .bc-frame-nav-btn {
+  color: rgba(203, 213, 225, 0.78);
+}
+[data-theme="dark"] .bc-frame-nav-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
 }
-.bc-frame-nav-btn.is-active {
+[data-theme="dark"] .bc-frame-nav-btn.is-active {
   background: rgba(59, 130, 246, 0.25);
   color: #ffffff;
-  font-weight: 600;
 }
 .bc-frame-body {
   padding: 18px;
@@ -4615,6 +4637,11 @@ code {
     padding: 8px;
     gap: 4px;
     overflow: hidden;
+    border-right: none;
+    border-bottom: 1px solid var(--bc-border);
+  }
+  [data-theme="dark"] .bc-frame-rail {
+    border-bottom-color: rgba(148, 163, 184, 0.12);
   }
   .bc-frame-rail-brand {
     display: none;
@@ -5237,6 +5264,6 @@ code {
         <p><a href="https://cyphernest-coder.github.io/BillCraft/">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
       </main>
     </noscript>
-    <script src="../../app.js?v=b2fa01eeba"></script>
+    <script src="../../app.js?v=3bdf875b40"></script>
   </body>
 </html>

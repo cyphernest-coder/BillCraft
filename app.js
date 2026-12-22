@@ -10076,7 +10076,7 @@ function renderLandingView(state) {
             </div>
             <div class="bc-frame-shell">
               <div class="bc-frame-rail">
-                <div class="bc-frame-rail-brand">${icon('logo', 20)} <span>Bill<span class="bc-wm-craft-light">Craft</span></span></div>
+                <div class="bc-frame-rail-brand">${icon('logo', 20)} <span>Bill<span class="bc-wm-craft">Craft</span></span></div>
                 <button type="button" class="bc-frame-nav-btn ${heroTab === 'overview' ? 'is-active' : ''}" data-hero-tab="overview">${icon('dashboard', 13)} Dashboard</button>
                 <button type="button" class="bc-frame-nav-btn ${heroTab === 'invoices' ? 'is-active' : ''}" data-hero-tab="invoices">${icon('fileText', 13)} Invoices</button>
                 <button type="button" class="bc-frame-nav-btn ${heroTab === 'inventory' ? 'is-active' : ''}" data-hero-tab="inventory">${icon('box', 13)} Inventory</button>
