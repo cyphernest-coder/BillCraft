@@ -31,6 +31,8 @@ Click **Publish**. These rules ensure **only the signed-in owner** can read or w
 3. Click **Sync Now (Push / Pull)** or turn on **Auto-Sync**.
 
 ## Honest Notes & Limits (Spark Free Tier)
+- **Prerequisite:** Cloud Sync only activates once **Cloud Firestore** and the security rules above are published in Firebase Console for project `billcraft-b1368`. If Firestore is not yet enabled or rules deny access, BillCraft reports a friendly error and keeps all data safely in `localStorage`.
+- **Verified accounts only:** `canUseCloudSync()` requires either **Google Sign-In** or a **verified Cloud Email/Password** account (`email_verified == true`).
 - Free tier includes **1 GiB storage**, **50,000 reads/day**, and **20,000 writes/day** — plenty for hundreds of small businesses.
-- Each business workspace syncs as a single document (`users/{uid}/workspaces/{bizId}`, max **1 MB**). Keep uploaded logos/signatures small (< 200 KB) or continue using JSON v2.0 backups for huge archives.
+- Each business workspace syncs as a single document (`users/{uid}/workspaces/{bizId}`, **900 KB client-side safety cap** under Firestore's 1 MB limit). Keep uploaded logos/signatures small (< 200 KB) or continue using JSON v2.0 backups for huge archives.
 - Always keep periodic **Export Full Backup (.json)** copies for extra safety.

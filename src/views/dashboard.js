@@ -91,16 +91,27 @@ export function renderDashboardView(state) {
       </div>
 
       ${
-        needsSetup
-          ? `<div class="bc-setup-cta-card">
-              <div>
-                <h3>${icon('wand', 18)} Finish your 60-second Company & GST Setup</h3>
-                <p>Add your company name, GSTIN, state (for auto CGST/SGST vs IGST), UPI ID, and signature before sending your first invoice.</p>
-              </div>
-              <div class="bc-inline-group">
-                <a href="#/setup" class="bc-btn bc-btn-primary">${icon('arrowRight', 15)} Start Setup Wizard</a>
-              </div>
-            </div>`
+        needsSetup || state.clients.length === 0 || state.documents.length === 0
+          ? (() => {
+              const hasBiz = Boolean(state.onboardingComplete && state.business.name);
+              const hasClient = state.clients.length > 0;
+              const hasDoc = state.documents.length > 0;
+              const doneCount = [hasBiz, hasClient, hasDoc].filter(Boolean).length;
+              return `<div class="bc-setup-cta-card">
+                <div style="flex:1;min-width:240px;">
+                  <h3>${icon('wand', 18)} Getting Started (${doneCount}/3 complete)</h3>
+                  <p style="margin-bottom:10px;">Set up your GST profile, add a customer, and create your first invoice — everything saves locally automatically.</p>
+                  <div class="bc-inline-group" style="flex-wrap:wrap;gap:8px;">
+                    <a href="#/setup" class="bc-badge ${hasBiz ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="text-decoration:none;padding:6px 10px;">${hasBiz ? '✓' : '1.'} Business &amp; GST Setup</a>
+                    <a href="#/clients" class="bc-badge ${hasClient ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="text-decoration:none;padding:6px 10px;">${hasClient ? '✓' : '2.'} Add First Customer</a>
+                    <a href="${needsSetup ? '#/setup' : '#/builder?type=invoice'}" class="bc-badge ${hasDoc ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="text-decoration:none;padding:6px 10px;">${hasDoc ? '✓' : '3.'} Create First Invoice</a>
+                  </div>
+                </div>
+                <div class="bc-inline-group">
+                  <a href="${!hasBiz ? '#/setup' : !hasClient ? '#/clients' : '#/builder?type=invoice'}" class="bc-btn bc-btn-primary">${icon('arrowRight', 15)} ${!hasBiz ? 'Start Setup Wizard' : !hasClient ? 'Add Customer' : 'Create Invoice'}</a>
+                </div>
+              </div>`;
+            })()
           : ''
       }
 

@@ -9,7 +9,8 @@
 export const APP_CONFIG = {
   brandName: 'BillCraft',
   tagline: 'Free GST Invoices, Quotes & Profit Ledger for India & Global Freelancers',
-  supportEmail: 'hello@yourdomain.com',
+  supportEmail: '',
+  supportUrl: 'https://github.com/cyphernest-coder/BillCraft/issues',
   websiteUrl: 'https://cyphernest-coder.github.io/BillCraft/',
 
   /**

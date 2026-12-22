@@ -745,7 +745,8 @@ if (document.readyState !== 'loading') render();
 const APP_CONFIG = {
   brandName: 'BillCraft',
   tagline: 'Free GST Invoices, Quotes & Profit Ledger for India & Global Freelancers',
-  supportEmail: 'hello@yourdomain.com',
+  supportEmail: '',
+  supportUrl: 'https://github.com/cyphernest-coder/BillCraft/issues',
   websiteUrl: 'https://cyphernest-coder.github.io/BillCraft/',
 
   /**
@@ -3967,6 +3968,15 @@ async function syncWorkspaceSmart() {
       replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt || new Date().toISOString() });
       emitStatus({ state: 'synced', message: 'Pulled from cloud', syncedAt: cloud.updatedAt || '' });
       return { ok: true, action: 'pulled', message: 'Loaded your workspace from Cloud Firestore!' };
+    }
+    if (cloudAt > 0 && localAt === 0 && localHasData) {
+      emitStatus({ state: 'ready', message: 'Conflict: choose Push or Pull' });
+      return {
+        ok: false,
+        conflict: true,
+        updatedAt: cloud.updatedAt || '',
+        message: 'Both this browser and Cloud Firestore have unsynced data. Choose "Push → Cloud" to keep local or "Pull ← Cloud" to load cloud.',
+      };
     }
     if (cloudAt > localAt && localAt > 0 && cloud?.data) {
       replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt });
@@ -8433,16 +8443,27 @@ function renderDashboardView(state) {
       </div>
 
       ${
-        needsSetup
-          ? `<div class="bc-setup-cta-card">
-              <div>
-                <h3>${icon('wand', 18)} Finish your 60-second Company & GST Setup</h3>
-                <p>Add your company name, GSTIN, state (for auto CGST/SGST vs IGST), UPI ID, and signature before sending your first invoice.</p>
-              </div>
-              <div class="bc-inline-group">
-                <a href="#/setup" class="bc-btn bc-btn-primary">${icon('arrowRight', 15)} Start Setup Wizard</a>
-              </div>
-            </div>`
+        needsSetup || state.clients.length === 0 || state.documents.length === 0
+          ? (() => {
+              const hasBiz = Boolean(state.onboardingComplete && state.business.name);
+              const hasClient = state.clients.length > 0;
+              const hasDoc = state.documents.length > 0;
+              const doneCount = [hasBiz, hasClient, hasDoc].filter(Boolean).length;
+              return `<div class="bc-setup-cta-card">
+                <div style="flex:1;min-width:240px;">
+                  <h3>${icon('wand', 18)} Getting Started (${doneCount}/3 complete)</h3>
+                  <p style="margin-bottom:10px;">Set up your GST profile, add a customer, and create your first invoice — everything saves locally automatically.</p>
+                  <div class="bc-inline-group" style="flex-wrap:wrap;gap:8px;">
+                    <a href="#/setup" class="bc-badge ${hasBiz ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="text-decoration:none;padding:6px 10px;">${hasBiz ? '✓' : '1.'} Business &amp; GST Setup</a>
+                    <a href="#/clients" class="bc-badge ${hasClient ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="text-decoration:none;padding:6px 10px;">${hasClient ? '✓' : '2.'} Add First Customer</a>
+                    <a href="${needsSetup ? '#/setup' : '#/builder?type=invoice'}" class="bc-badge ${hasDoc ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="text-decoration:none;padding:6px 10px;">${hasDoc ? '✓' : '3.'} Create First Invoice</a>
+                  </div>
+                </div>
+                <div class="bc-inline-group">
+                  <a href="${!hasBiz ? '#/setup' : !hasClient ? '#/clients' : '#/builder?type=invoice'}" class="bc-btn bc-btn-primary">${icon('arrowRight', 15)} ${!hasBiz ? 'Start Setup Wizard' : !hasClient ? 'Add Customer' : 'Create Invoice'}</a>
+                </div>
+              </div>`;
+            })()
           : ''
       }
 
@@ -9688,32 +9709,32 @@ function renderHelpView() {
         </div>
 
         <div class="bc-card bc-form-stack">
-          <h3>${icon('shield', 17)} Privacy, Backup & Restore (v2.0)</h3>
+          <h3>${icon('shield', 17)} Privacy, Security &amp; Backup (v2.0)</h3>
           <ul class="bc-help-list">
-            <li><strong>Zero-Backend Storage:</strong> All invoices, clients, suppliers, inventory, expenses, and purchases stay strictly in your browser's <code>localStorage</code>.</li>
-            <li><strong>Stateless View & Pay Links:</strong> Shareable <code>?pay=...</code> links encode only minimal payment details (Business Name, UPI ID, Invoice #, Amount Due, Due Date) in URL-safe Base64 — no database needed.</li>
-            <li><strong>Regular Backups:</strong> Use <em>Settings → Export Full Backup (.json)</em> regularly (a subtle reminder appears after &gt;5 invoices if unbacked for 7 days).</li>
-            <li><strong>Merge vs Overwrite:</strong> Restoring a v2.0 (or legacy v1.0) backup lets you safely merge new records by ID or overwrite the workspace.</li>
+            <li><strong>Default Local Storage:</strong> Invoices, clients, suppliers, inventory, expenses, and purchases stay in your browser's <code>localStorage</code> by default (unencrypted at rest — lock shared devices).</li>
+            <li><strong>Optional Cloud Sync:</strong> Verified Google or Cloud Email/Password users can opt into Firebase Cloud Firestore sync inside Settings (scoped to <code>users/{uid}/workspaces/{bizId}</code>, 900 KB cap).</li>
+            <li><strong>Stateless View &amp; Pay Links:</strong> Shareable <code>?pay=...</code> links encode minimal payment details (Business Name, UPI ID, Invoice #, Amount Due, Due Date) in URL-safe Base64 — no database needed. Anyone with the exact URL can view those fields.</li>
+            <li><strong>Regular Backups:</strong> Use <em>Settings → Export Full Backup (.json)</em> regularly (a reminder appears after &gt;5 invoices if unbacked for 7 days). Restores support both Merge and Overwrite.</li>
           </ul>
         </div>
       </div>
 
       <div class="bc-card">
-        <h3>Integrations & Honest Limitations</h3>
+        <h3>Integrations, Security Scope &amp; Honest Limitations</h3>
         <div class="bc-table-wrap">
           <table class="bc-table">
             <thead><tr><th>Capability</th><th>Status</th><th>Notes</th></tr></thead>
             <tbody>
-              <tr><td><strong>Firebase Auth (Google + Email/Password)</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isFirebaseConfigured() ? 'Configured' : 'Needs Keys'}</span></td><td>Public client config in <code>src/config/pricing.js</code>.</td></tr>
-              <tr><td><strong>EmailJS Welcome Emails</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isEmailJsConfigured() ? 'Configured' : 'Needs Keys'}</span></td><td>Triggers on new Google / Email signups.</td></tr>
-              <tr><td><strong>Direct GST Portal Filing (GSP API)</strong></td><td><span class="bc-badge bc-badge-neutral">Prep Only</span></td><td>Requires licensed GST Suvidha Provider backend.</td></tr>
-              <tr><td><strong>Cloud Multi-Device Sync (Firestore/DB)</strong></td><td><span class="bc-badge bc-badge-partial">Optional Opt-In</span></td><td>Available in Settings for Google / Cloud Email accounts when Firestore rules are enabled. Default is localStorage + JSON v2.0 backups.</td></tr>
-              <tr><td><strong>External LLM AI API</strong></td><td><span class="bc-badge bc-badge-neutral">Deterministic Local</span></td><td>Assistant computes exact math locally — never sends data out.</td></tr>
+              <tr><td><strong>Firebase Auth (Google + Email/Password)</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isFirebaseConfigured() ? 'Active' : 'Local Mode'}</span></td><td>Live public client config in <code>src/config/pricing.js</code>; offline <code>PBKDF2-SHA256</code> local mode available.</td></tr>
+              <tr><td><strong>EmailJS Welcome &amp; 6-Digit OTP</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isEmailJsConfigured() ? 'Active' : 'Needs Keys'}</span></td><td>Welcome email + signup OTP (10-min expiry, 5-attempt lockout). Client-side OTP deters casual spam; Firebase links enforce server-side verification.</td></tr>
+              <tr><td><strong>Cloud Multi-Device Sync (Firestore)</strong></td><td><span class="bc-badge bc-badge-partial">Opt-In Only</span></td><td>Requires verified Google / Cloud Email login plus active Firestore rules in Firebase Console (<code>CLOUD_SYNC_SETUP.md</code>).</td></tr>
+              <tr><td><strong>Direct GST Portal Filing (GSP API)</strong></td><td><span class="bc-badge bc-badge-neutral">Prep Only</span></td><td>Requires a licensed GST Suvidha Provider backend. Always verify tax filings with your CA before submitting.</td></tr>
+              <tr><td><strong>External LLM AI API</strong></td><td><span class="bc-badge bc-badge-neutral">Deterministic Local</span></td><td>Assistant computes exact math locally — never sends financial records out.</td></tr>
               <tr><td><strong>Background Cron Reminders</strong></td><td><span class="bc-badge bc-badge-neutral">In-App Only</span></td><td>Use Automation Center when open; no server cron on GitHub Pages.</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Website: <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
+        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Provided as-is without warranty · Support &amp; bug reports: <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
       </div>
     </div>`;
 }
@@ -10279,7 +10300,7 @@ function renderLandingView(state) {
             .join('')}
         </div>
         <div style="text-align:center;margin-top:32px;">
-          <a href="#/templates" class="bc-btn bc-btn-secondary bc-btn-lg">Compare All 7 Invoice Designs ${icon('arrowRight', 15)}</a>
+          <a href="#/templates" class="bc-btn bc-btn-secondary bc-btn-lg">Compare All 6 Templates (7 Presets) ${icon('arrowRight', 15)}</a>
         </div>
       </div>
     </section>
@@ -12165,14 +12186,24 @@ function renderPrivacyPage(state) {
             <table class="bc-table">
               <thead><tr><th>Service</th><th>Status</th><th>Purpose &amp; Data Scope</th></tr></thead>
               <tbody>
-                <tr><td><strong>Firebase Authentication</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isFirebaseConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Optional Google Sign-In &amp; Cloud Email/Password accounts. Public client config lives in <code>src/config/pricing.js</code>.</td></tr>
-                <tr><td><strong>Firebase Cloud Firestore</strong></td><td><span class="bc-badge bc-badge-neutral">Opt-in Only</span></td><td>Optional cross-device sync only when you explicitly turn it on in Settings. Requires your Firebase project rules to be active.</td></tr>
-                <tr><td><strong>EmailJS</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isEmailJsConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Sends one-time welcome email on new account signup (name, email, app URL). Never receives invoice contents.</td></tr>
+                <tr><td><strong>Firebase Authentication</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isFirebaseConfigured() ? 'Active' : 'Local Mode'}</span></td><td>Live Google Sign-In &amp; Cloud Email/Password accounts (<code>billcraft-b1368</code>). Public client config lives in <code>src/config/pricing.js</code>. Offline <code>PBKDF2-SHA256</code> local mode is available as a fallback.</td></tr>
+                <tr><td><strong>Firebase Cloud Firestore</strong></td><td><span class="bc-badge bc-badge-neutral">Opt-In Only</span></td><td>Optional cross-device sync only when a verified Google or Cloud Email user explicitly turns it on in Settings, subject to Firestore security rules (900 KB cap per business).</td></tr>
+                <tr><td><strong>EmailJS</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isEmailJsConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Sends one-time welcome email and 6-digit signup OTP code (name, email, OTP/app URL). Never receives invoice contents.</td></tr>
                 <tr><td><strong>Google Tag (GTM-PVPF2HDN)</strong></td><td><span class="bc-badge bc-badge-neutral">Loaded in Head</span></td><td>Site-level tag configured in the repository HTML header. BillCraft never pushes invoice records, GSTINs, or client financial values to analytics.</td></tr>
                 <tr><td><strong>Google Fonts</strong></td><td><span class="bc-badge bc-badge-neutral">Optional CDN</span></td><td>Loads Inter, Plus Jakarta Sans &amp; JetBrains Mono with automatic system font fallbacks if offline.</td></tr>
               </tbody>
             </table>
           </div>
+        </div>
+
+        <div class="bc-tool-panel" style="margin-top:24px;">
+          <h2 style="font-size:20px;margin:0 0 12px;">Security Scope, Terms &amp; Support</h2>
+          <ul class="bc-help-list">
+            <li><strong>Browser Storage Security:</strong> <code>localStorage</code> is stored unencrypted inside your browser profile. Anyone with physical access to an unlocked device/browser profile or a malicious browser extension could read it. Lock shared devices and keep offline JSON v2.0 backups.</li>
+            <li><strong>Authentication Scope:</strong> Client-side EmailJS 6-digit OTP (10-minute expiry, 5-attempt lockout) deters casual fake signups but is <em>not</em> tamper-proof server-side verification. Server-enforced identity and cloud isolation rely on Firebase Auth verification links and Firestore Security Rules.</li>
+            <li><strong>Tax &amp; Legal Disclaimer (Terms Summary):</strong> BillCraft is provided as-is without warranty. GSTR-1 JSON, GSTR-3B summaries, and calculators are preparation aids — always verify figures with a qualified Chartered Accountant before filing with <code>gst.gov.in</code>.</li>
+            <li><strong>Support &amp; Issue Reporting:</strong> Report bugs or security concerns via <a href="https://github.com/cyphernest-coder/BillCraft/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
+          </ul>
         </div>
       </div>
     </section>

@@ -292,14 +292,24 @@ export function renderPrivacyPage(state) {
             <table class="bc-table">
               <thead><tr><th>Service</th><th>Status</th><th>Purpose &amp; Data Scope</th></tr></thead>
               <tbody>
-                <tr><td><strong>Firebase Authentication</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isFirebaseConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Optional Google Sign-In &amp; Cloud Email/Password accounts. Public client config lives in <code>src/config/pricing.js</code>.</td></tr>
-                <tr><td><strong>Firebase Cloud Firestore</strong></td><td><span class="bc-badge bc-badge-neutral">Opt-in Only</span></td><td>Optional cross-device sync only when you explicitly turn it on in Settings. Requires your Firebase project rules to be active.</td></tr>
-                <tr><td><strong>EmailJS</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isEmailJsConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Sends one-time welcome email on new account signup (name, email, app URL). Never receives invoice contents.</td></tr>
+                <tr><td><strong>Firebase Authentication</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isFirebaseConfigured() ? 'Active' : 'Local Mode'}</span></td><td>Live Google Sign-In &amp; Cloud Email/Password accounts (<code>billcraft-b1368</code>). Public client config lives in <code>src/config/pricing.js</code>. Offline <code>PBKDF2-SHA256</code> local mode is available as a fallback.</td></tr>
+                <tr><td><strong>Firebase Cloud Firestore</strong></td><td><span class="bc-badge bc-badge-neutral">Opt-In Only</span></td><td>Optional cross-device sync only when a verified Google or Cloud Email user explicitly turns it on in Settings, subject to Firestore security rules (900 KB cap per business).</td></tr>
+                <tr><td><strong>EmailJS</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isEmailJsConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Sends one-time welcome email and 6-digit signup OTP code (name, email, OTP/app URL). Never receives invoice contents.</td></tr>
                 <tr><td><strong>Google Tag (GTM-PVPF2HDN)</strong></td><td><span class="bc-badge bc-badge-neutral">Loaded in Head</span></td><td>Site-level tag configured in the repository HTML header. BillCraft never pushes invoice records, GSTINs, or client financial values to analytics.</td></tr>
                 <tr><td><strong>Google Fonts</strong></td><td><span class="bc-badge bc-badge-neutral">Optional CDN</span></td><td>Loads Inter, Plus Jakarta Sans &amp; JetBrains Mono with automatic system font fallbacks if offline.</td></tr>
               </tbody>
             </table>
           </div>
+        </div>
+
+        <div class="bc-tool-panel" style="margin-top:24px;">
+          <h2 style="font-size:20px;margin:0 0 12px;">Security Scope, Terms &amp; Support</h2>
+          <ul class="bc-help-list">
+            <li><strong>Browser Storage Security:</strong> <code>localStorage</code> is stored unencrypted inside your browser profile. Anyone with physical access to an unlocked device/browser profile or a malicious browser extension could read it. Lock shared devices and keep offline JSON v2.0 backups.</li>
+            <li><strong>Authentication Scope:</strong> Client-side EmailJS 6-digit OTP (10-minute expiry, 5-attempt lockout) deters casual fake signups but is <em>not</em> tamper-proof server-side verification. Server-enforced identity and cloud isolation rely on Firebase Auth verification links and Firestore Security Rules.</li>
+            <li><strong>Tax &amp; Legal Disclaimer (Terms Summary):</strong> BillCraft is provided as-is without warranty. GSTR-1 JSON, GSTR-3B summaries, and calculators are preparation aids — always verify figures with a qualified Chartered Accountant before filing with <code>gst.gov.in</code>.</li>
+            <li><strong>Support &amp; Issue Reporting:</strong> Report bugs or security concerns via <a href="https://github.com/cyphernest-coder/BillCraft/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
+          </ul>
         </div>
       </div>
     </section>

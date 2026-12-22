@@ -4,11 +4,11 @@
 
 **[Try BillCraft Free (Live Web App) →](https://cyphernest-coder.github.io/BillCraft/)**
 
-A zero-dependency, privacy-first **GST Invoicing, Inventory, Accounting & Business Intelligence** web app built for Indian freelancers, retail shops, agencies, and small businesses (with multi-currency USD/EUR/GBP/AUD/CAD support). Runs 100% client-side on GitHub Pages with no external database.
+A zero-dependency, privacy-conscious **GST Invoicing, Inventory, Accounting & Business Intelligence** web app built for Indian freelancers, retail shops, agencies, and small businesses (with multi-currency USD/EUR/GBP/AUD/CAD support). Hosted statically on GitHub Pages: **browser `localStorage` is the default workspace storage**, **Firebase Auth** handles live accounts, and **Firebase Cloud Firestore** sync is strictly opt-in.
 
 ## Completed Features
-- **100% Free & Privacy-First** (`freeForNow: true` in [src/config/pricing.js](./src/config/pricing.js)) — unlimited documents, clients, catalog items, suppliers, logo & signature upload, GST reports, and zero watermarks.
-- **Sign In / Auth** (`#/auth`): Real **Google Sign-In** & **Email/Password** via Firebase Auth, automated **EmailJS** welcome emails, verification & password-reset emails (see [AUTH_SETUP.md](./AUTH_SETUP.md)), plus offline `PBKDF2-SHA256` fallback.
+- **100% Free & Privacy-Conscious** (`freeForNow: true` in [src/config/pricing.js](./src/config/pricing.js)) — unlimited documents, clients, catalog items, suppliers, logo & signature upload, GST reports, and zero watermarks.
+- **Sign In / Auth** (`#/auth`): Currently configured in **`firebase` mode** (`billcraft-b1368`) for real **Google Sign-In** & **Email/Password** login, automated **EmailJS** welcome emails and **6-digit email OTP verification** (see [AUTH_SETUP.md](./AUTH_SETUP.md)). Also supports an offline **`local` mode** using Web Crypto `PBKDF2-SHA256` salted password hashing if you switch `auth.mode` to `'local'`.
 - **5-Step Guided Setup Wizard** (`#/setup`): Company details & logo, **Mod-36 GSTIN validator** (auto State/PAN), HSN/SAC & GST slab defaults, Bank & **UPI ID (live scannable QR)**, template/signature, and first client.
 - **Complete Document Suite** (`#/documents`, `#/builder`):
   - **6 Document Types**: Tax Invoice, Proforma Invoice, Quote/Estimate, Credit Note (linked to original invoice), Debit Note, and Delivery Challan.
@@ -36,11 +36,15 @@ A zero-dependency, privacy-first **GST Invoicing, Inventory, Accounting & Busine
 2. To restore on the same or another device, click **Import / Restore Backup**, choose the `.json` file (supports v2.0 and legacy v1.0), and pick **Merge with Existing Data** or **Overwrite Workspace**.
 3. BillCraft displays a subtle reminder banner when you have `>5` invoices and haven't exported a backup in `7` days.
 
-## Integrations & Known Client-Side Limitations
-Because BillCraft is deployed as a static zero-backend app on GitHub Pages:
-- **Configured (public client keys):** Firebase Auth (`billcraft-b1368`), EmailJS welcome emails (`service_pnxmrwg` / `template_l9ue9su`), Google Tag (`GTM-PVPF2HDN`). Never put private API secrets in frontend files.
+## Data Architecture, Integrations & Honest Limitations
+Because BillCraft is deployed as a static frontend on GitHub Pages (no custom application server):
+- **Primary Workspace Storage (Default):** Invoices, quotes, clients, suppliers, inventory, expenses, and settings are stored in each browser profile's **`localStorage`**, isolated by user UID. `localStorage` is **not encrypted** at rest — lock shared devices and keep regular JSON v2.0 backups.
+- **Authentication & Email (Live Config in `src/config/pricing.js`):**
+  - **Firebase Auth** (`billcraft-b1368`, public client config) for Google Sign-In & Cloud Email/Password accounts.
+  - **EmailJS** (`service_pnxmrwg`) for one-time welcome emails (`template_l9ue9su`) and 6-digit signup OTP codes (`template_tunyw3a`). Note: client-side OTP deters casual fake signups, while server-enforced email verification is handled by Firebase verification links + Firestore security rules.
+  - **Google Tag** (`GTM-PVPF2HDN`) loaded in page `<head>`. Invoice records, GSTINs, and client financial values are never pushed to analytics. Never put private API secrets in frontend files.
+- **Optional Cloud Sync (Firebase Firestore):** Disabled unless a signed-in, **email-verified** Firebase user (Google or verified Cloud Email/Password) enables or triggers sync in **Settings → Cloud Sync**, and Firestore + rules are active in Firebase Console (see [CLOUD_SYNC_SETUP.md](./CLOUD_SYNC_SETUP.md)). Each workspace is scoped to `users/{uid}/workspaces/{bizId}` with a 900 KB safety cap (under Firestore's 1 MB document limit).
 - **GST Filing:** Generates GSTR-1 JSON/CSV & GSTR-3B prep summaries for review with your CA / GST Offline Tool — it does **not** file returns directly with `gst.gov.in` (requires a licensed GSP backend).
-- **Storage & Sync:** Data lives in each browser profile's `localStorage` (not a cloud database). Use JSON v2.0 backups to transfer data across devices.
 - **AI Assistant & Automation:** Deterministic local calculations and in-app checks only — no external LLM API calls and no background server cron emails.
 
 ## Commands

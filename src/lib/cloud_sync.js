@@ -180,6 +180,15 @@ export async function syncWorkspaceSmart() {
       emitStatus({ state: 'synced', message: 'Pulled from cloud', syncedAt: cloud.updatedAt || '' });
       return { ok: true, action: 'pulled', message: 'Loaded your workspace from Cloud Firestore!' };
     }
+    if (cloudAt > 0 && localAt === 0 && localHasData) {
+      emitStatus({ state: 'ready', message: 'Conflict: choose Push or Pull' });
+      return {
+        ok: false,
+        conflict: true,
+        updatedAt: cloud.updatedAt || '',
+        message: 'Both this browser and Cloud Firestore have unsynced data. Choose "Push → Cloud" to keep local or "Pull ← Cloud" to load cloud.',
+      };
+    }
     if (cloudAt > localAt && localAt > 0 && cloud?.data) {
       replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt });
       emitStatus({ state: 'synced', message: 'Pulled newer cloud copy', syncedAt: cloud.updatedAt });

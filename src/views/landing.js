@@ -564,7 +564,7 @@ export function renderLandingView(state) {
             .join('')}
         </div>
         <div style="text-align:center;margin-top:32px;">
-          <a href="#/templates" class="bc-btn bc-btn-secondary bc-btn-lg">Compare All 7 Invoice Designs ${icon('arrowRight', 15)}</a>
+          <a href="#/templates" class="bc-btn bc-btn-secondary bc-btn-lg">Compare All 6 Templates (7 Presets) ${icon('arrowRight', 15)}</a>
         </div>
       </div>
     </section>

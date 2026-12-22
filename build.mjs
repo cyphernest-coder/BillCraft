@@ -263,7 +263,7 @@ const htmlOut = buildHtmlPage({
     <li>6 Document Types (Tax Invoice, Proforma, Quote, Credit Note, Debit Note, Delivery Challan) in A4, A5 Compact &amp; 80mm Thermal POS</li>
     <li>Smart India GST (CGST/SGST/IGST, Mod-36 GSTIN, RCM, TDS, tax-inclusive), GSTR-1 JSON &amp; GSTR-3B prep with purchase ITC</li>
     <li>10 Free Tools including GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator &amp; HSN/SAC Lookup</li>
-    <li>7 Watermark-Free Invoice Templates &amp; BillCraft Business School educational guides</li>
+    <li>6 Core Invoice Templates (7 Gallery Presets) &amp; BillCraft Business School educational guides</li>
   </ul>`,
   jsonLdObj: homeJsonLd,
   assetPrefix: './',
@@ -299,8 +299,8 @@ const staticPages = [
   },
   {
     routePath: 'templates',
-    title: 'Free Invoice Template Gallery — Minimal, GST, Agency & 80mm Retail | BillCraft',
-    description: 'Preview and compare 7 watermark-free invoice templates including Minimal, Professional, GST Boxed (CA), Freelancer, Agency, 80mm Thermal POS, and Service.',
+    title: 'Free Invoice Template Gallery — 6 Core Templates (7 Presets) | BillCraft',
+    description: 'Preview and compare 6 core watermark-free invoice templates across 7 presets (Minimal, Professional, GST Boxed, Freelancer, Agency, 80mm Thermal POS, and Service).',
     heading: 'Free Invoice Template Gallery',
     priority: '0.9',
   },
@@ -427,6 +427,15 @@ for (const sp of staticPages) {
     title: sp.title,
     description: sp.description,
     heading: sp.heading,
+    noscriptBody: `<nav aria-label="BillCraft Sections"><ul style="display:flex;flex-wrap:wrap;gap:12px;list-style:none;padding:0;margin:16px 0;">
+      <li><a href="${siteUrl}">Home</a></li>
+      <li><a href="${siteUrl}product/">Product</a></li>
+      <li><a href="${siteUrl}templates/">Templates</a></li>
+      <li><a href="${siteUrl}tools/">Free Tools</a></li>
+      <li><a href="${siteUrl}learn/">Business School</a></li>
+      <li><a href="${siteUrl}privacy/">Privacy &amp; Security</a></li>
+      <li><a href="${siteUrl}about/">About</a></li>
+    </ul></nav>`,
     jsonLdObj: ld,
     assetPrefix,
     initialRoute: `/${sp.routePath}`,

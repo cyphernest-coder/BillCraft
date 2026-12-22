@@ -29,32 +29,32 @@ export function renderHelpView() {
         </div>
 
         <div class="bc-card bc-form-stack">
-          <h3>${icon('shield', 17)} Privacy, Backup & Restore (v2.0)</h3>
+          <h3>${icon('shield', 17)} Privacy, Security &amp; Backup (v2.0)</h3>
           <ul class="bc-help-list">
-            <li><strong>Zero-Backend Storage:</strong> All invoices, clients, suppliers, inventory, expenses, and purchases stay strictly in your browser's <code>localStorage</code>.</li>
-            <li><strong>Stateless View & Pay Links:</strong> Shareable <code>?pay=...</code> links encode only minimal payment details (Business Name, UPI ID, Invoice #, Amount Due, Due Date) in URL-safe Base64 — no database needed.</li>
-            <li><strong>Regular Backups:</strong> Use <em>Settings → Export Full Backup (.json)</em> regularly (a subtle reminder appears after &gt;5 invoices if unbacked for 7 days).</li>
-            <li><strong>Merge vs Overwrite:</strong> Restoring a v2.0 (or legacy v1.0) backup lets you safely merge new records by ID or overwrite the workspace.</li>
+            <li><strong>Default Local Storage:</strong> Invoices, clients, suppliers, inventory, expenses, and purchases stay in your browser's <code>localStorage</code> by default (unencrypted at rest — lock shared devices).</li>
+            <li><strong>Optional Cloud Sync:</strong> Verified Google or Cloud Email/Password users can opt into Firebase Cloud Firestore sync inside Settings (scoped to <code>users/{uid}/workspaces/{bizId}</code>, 900 KB cap).</li>
+            <li><strong>Stateless View &amp; Pay Links:</strong> Shareable <code>?pay=...</code> links encode minimal payment details (Business Name, UPI ID, Invoice #, Amount Due, Due Date) in URL-safe Base64 — no database needed. Anyone with the exact URL can view those fields.</li>
+            <li><strong>Regular Backups:</strong> Use <em>Settings → Export Full Backup (.json)</em> regularly (a reminder appears after &gt;5 invoices if unbacked for 7 days). Restores support both Merge and Overwrite.</li>
           </ul>
         </div>
       </div>
 
       <div class="bc-card">
-        <h3>Integrations & Honest Limitations</h3>
+        <h3>Integrations, Security Scope &amp; Honest Limitations</h3>
         <div class="bc-table-wrap">
           <table class="bc-table">
             <thead><tr><th>Capability</th><th>Status</th><th>Notes</th></tr></thead>
             <tbody>
-              <tr><td><strong>Firebase Auth (Google + Email/Password)</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isFirebaseConfigured() ? 'Configured' : 'Needs Keys'}</span></td><td>Public client config in <code>src/config/pricing.js</code>.</td></tr>
-              <tr><td><strong>EmailJS Welcome Emails</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isEmailJsConfigured() ? 'Configured' : 'Needs Keys'}</span></td><td>Triggers on new Google / Email signups.</td></tr>
-              <tr><td><strong>Direct GST Portal Filing (GSP API)</strong></td><td><span class="bc-badge bc-badge-neutral">Prep Only</span></td><td>Requires licensed GST Suvidha Provider backend.</td></tr>
-              <tr><td><strong>Cloud Multi-Device Sync (Firestore/DB)</strong></td><td><span class="bc-badge bc-badge-partial">Optional Opt-In</span></td><td>Available in Settings for Google / Cloud Email accounts when Firestore rules are enabled. Default is localStorage + JSON v2.0 backups.</td></tr>
-              <tr><td><strong>External LLM AI API</strong></td><td><span class="bc-badge bc-badge-neutral">Deterministic Local</span></td><td>Assistant computes exact math locally — never sends data out.</td></tr>
+              <tr><td><strong>Firebase Auth (Google + Email/Password)</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isFirebaseConfigured() ? 'Active' : 'Local Mode'}</span></td><td>Live public client config in <code>src/config/pricing.js</code>; offline <code>PBKDF2-SHA256</code> local mode available.</td></tr>
+              <tr><td><strong>EmailJS Welcome &amp; 6-Digit OTP</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-partial'}">${isEmailJsConfigured() ? 'Active' : 'Needs Keys'}</span></td><td>Welcome email + signup OTP (10-min expiry, 5-attempt lockout). Client-side OTP deters casual spam; Firebase links enforce server-side verification.</td></tr>
+              <tr><td><strong>Cloud Multi-Device Sync (Firestore)</strong></td><td><span class="bc-badge bc-badge-partial">Opt-In Only</span></td><td>Requires verified Google / Cloud Email login plus active Firestore rules in Firebase Console (<code>CLOUD_SYNC_SETUP.md</code>).</td></tr>
+              <tr><td><strong>Direct GST Portal Filing (GSP API)</strong></td><td><span class="bc-badge bc-badge-neutral">Prep Only</span></td><td>Requires a licensed GST Suvidha Provider backend. Always verify tax filings with your CA before submitting.</td></tr>
+              <tr><td><strong>External LLM AI API</strong></td><td><span class="bc-badge bc-badge-neutral">Deterministic Local</span></td><td>Assistant computes exact math locally — never sends financial records out.</td></tr>
               <tr><td><strong>Background Cron Reminders</strong></td><td><span class="bc-badge bc-badge-neutral">In-App Only</span></td><td>Use Automation Center when open; no server cron on GitHub Pages.</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Website: <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
+        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Provided as-is without warranty · Support &amp; bug reports: <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
       </div>
     </div>`;
 }

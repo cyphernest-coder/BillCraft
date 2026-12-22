@@ -1,10 +1,11 @@
 # Real Google Login & Email/Password Setup (Free Tier — $0/mo)
 
-Right now, **BillCraft** runs in **`local` mode** so it works immediately with zero setup:
-- **Email & Password Sign Up / Sign In** uses real Web Crypto **PBKDF2-SHA256 salted password hashing** stored inside the user's browser, with **isolated workspaces per user**.
-- **Google Sign-In** does **not** fake OAuth — it shows a clearly labeled local profile option until you connect Firebase.
+**Current status in this repo (`src/config/pricing.js`):**
+- `auth.mode` is currently set to **`'firebase'`** (project: **`billcraft-b1368`**) for real **Google OAuth popups**, **Cloud Email/Password login**, verification emails, and password resets.
+- `emailjs.enabled` is **`true`** for automated **welcome emails** (`template_l9ue9su`) and **6-digit signup OTP codes** (`template_tunyw3a`).
+- **Offline fallback (`'local'` mode):** If you change `auth.mode` to `'local'` (or remove `firebaseConfig`), BillCraft switches cleanly to browser-local accounts using Web Crypto **PBKDF2-SHA256 salted password hashing** with per-user isolated `localStorage` workspaces (and labels Google Sign-In as a local profile option rather than faking OAuth).
 
-To turn on **real Google OAuth popups + cloud Email/Password login across devices** for **$0/month** (Firebase Auth free tier includes 50,000 monthly active users):
+To configure your **own** Firebase project for **$0/month** (Firebase Auth free tier includes 50,000 monthly active users):
 
 ## Step 1: Create a Free Firebase Project (~2 min)
 1. Go to https://console.firebase.google.com and click **Add project**.
@@ -50,6 +51,6 @@ To make that email feel like a warm **Welcome to BillCraft** email (still $0/mon
 3. (Optional) Repeat for **Password reset** to set **Sender name:** `BillCraft`.
 
 > **Good to know:**
-> - **Branded Welcome Emails (EmailJS):** Configured in `src/config/pricing.js` under `emailjs` (`enabled: true`). Every **new** Google Sign-In or Email/Password signup automatically receives the welcome email template (`{{to_email}}`, `{{to_name}}`, `{{app_url}}`) once — deduplicated per user UID so returning logins aren't spammed. Set `enabled: false` to disable.
+> - **Branded Welcome & OTP Emails (EmailJS):** Configured in `src/config/pricing.js` under `emailjs` (`enabled: true`). Every **new** Google Sign-In or Email/Password signup automatically receives the welcome email template (`template_l9ue9su`: `{{to_email}}`, `{{to_name}}`, `{{app_url}}`) once — deduplicated per user UID so returning logins aren't spammed. Email signup also uses a 6-digit OTP template (`template_tunyw3a`) with a 10-minute expiry and 5-attempt lockout. Note: client-side OTP deters casual fake signups, while tamper-proof server-side verification requires Firebase email verification links and/or a backend function. Set `enabled: false` to disable.
 > - **Google Sign-In** accounts are already verified by Google, so Firebase does not send a separate verification email (they only receive the EmailJS welcome email).
-> - Firebase Auth handles user identity & login securely. Invoice data itself remains privacy-first inside each user's browser (keyed by their unique Firebase `uid`) unless you also add Firestore/Supabase cloud sync later.
+> - **Data Storage & Sync:** Firebase Auth handles user identity only. Invoice/business data defaults to each user's browser `localStorage` (keyed by Firebase `uid`). Cross-device cloud sync via Firestore is opt-in — see [CLOUD_SYNC_SETUP.md](./CLOUD_SYNC_SETUP.md).
