@@ -5226,6 +5226,22 @@ code {
   gap: 24px;
   align-items: start;
 }
+.bc-contact-grid > *,
+.bc-form-grid-2 > *,
+.bc-contact-grid .bc-tool-panel,
+.bc-contact-grid .bc-form-stack,
+.bc-contact-grid .bc-field {
+  min-width: 0;
+  max-width: 100%;
+}
+.bc-contact-grid select,
+.bc-contact-grid input,
+.bc-contact-grid textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
 .bc-form-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5339,20 +5355,20 @@ code {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .bc-contact-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 720px) {
   .bc-steps-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .bc-form-grid-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 520px) {
   .bc-who-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .bc-share-strip {
     padding: 18px;
