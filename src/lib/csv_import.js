@@ -60,6 +60,7 @@ export function previewClientsCsvImport(csvText, existingClients = []) {
   const existingNames = new Set(existingClients.map((c) => String(c.name || '').trim().toLowerCase()));
   const existingGstins = new Set(existingClients.map((c) => String(c.taxId || '').trim().toUpperCase()).filter(Boolean));
   const seenNames = new Set();
+  const seenGstins = new Set();
 
   const validRows = [];
   const invalidRows = [];
@@ -87,7 +88,10 @@ export function previewClientsCsvImport(csvText, existingClients = []) {
       }
     }
     const lowerName = name.toLowerCase();
-    const isDup = existingNames.has(lowerName) || seenNames.has(lowerName) || (rawGst && existingGstins.has(rawGst));
+    const isDup =
+      existingNames.has(lowerName) ||
+      seenNames.has(lowerName) ||
+      (rawGst && (existingGstins.has(rawGst) || seenGstins.has(rawGst)));
 
     const record = {
       id: uid('cl'),
@@ -110,6 +114,7 @@ export function previewClientsCsvImport(csvText, existingClients = []) {
       invalidRows.push({ rowNum, record, issues });
     } else {
       seenNames.add(lowerName);
+      if (rawGst) seenGstins.add(rawGst);
       validRows.push({ rowNum, record, duplicate: isDup });
     }
   }
@@ -141,6 +146,7 @@ export function previewCatalogCsvImport(csvText, existingCatalog = [], defaultCu
   }
 
   const existingNames = new Set(existingCatalog.map((c) => String(c.name || '').trim().toLowerCase()));
+  const seenNames = new Set();
   const validRows = [];
   const invalidRows = [];
 
@@ -148,10 +154,12 @@ export function previewCatalogCsvImport(csvText, existingCatalog = [], defaultCu
     const line = rows[r];
     const rowNum = r + 1;
     const name = String(line[iName] || '').trim();
-    const rawRate = Number(line[iRate]);
+    const rateCell = String(line[iRate] ?? '').trim();
+    const rawRate = rateCell === '' ? NaN : Number(rateCell);
     const rawType = iType >= 0 ? String(line[iType] || '').trim().toLowerCase() : 'service';
     const itemType = rawType.startsWith('prod') || rawType === 'goods' ? 'product' : 'service';
-    const taxRate = iGst >= 0 && line[iGst] !== '' ? Number(line[iGst]) : 18;
+    const gstCell = iGst >= 0 ? String(line[iGst] ?? '').trim() : '';
+    const taxRate = gstCell !== '' ? Number(gstCell) : 18;
     const purchasePrice = iCost >= 0 ? Math.max(0, Number(line[iCost]) || 0) : 0;
     const stockQty = iStock >= 0 && itemType === 'product' ? Math.max(0, Number(line[iStock]) || 0) : 0;
     const minStock = iMin >= 0 && itemType === 'product' ? Math.max(0, Number(line[iMin]) || 0) : 0;
@@ -178,8 +186,14 @@ export function previewCatalogCsvImport(csvText, existingCatalog = [], defaultCu
       currency: defaultCurrency || 'INR',
     };
 
-    if (issues.length) invalidRows.push({ rowNum, record, issues });
-    else validRows.push({ rowNum, record, duplicate: existingNames.has(name.toLowerCase()) });
+    const lowerName = name.toLowerCase();
+    if (issues.length) {
+      invalidRows.push({ rowNum, record, issues });
+    } else {
+      const isDup = existingNames.has(lowerName) || seenNames.has(lowerName);
+      seenNames.add(lowerName);
+      validRows.push({ rowNum, record, duplicate: isDup });
+    }
   }
 
   return { ok: true, validRows, invalidRows };

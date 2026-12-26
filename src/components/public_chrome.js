@@ -281,8 +281,9 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
               <ul>
                 <li><a href="#/about">About BillCraft</a></li>
                 <li><a href="#/privacy">Privacy &amp; Data Ownership</a></li>
+                <li><a href="#/terms">Terms of Service</a></li>
                 <li><a href="#/referral">Share &amp; Referral Info</a></li>
-                <li><a href="#/auth?next=/help">Help &amp; Architecture</a></li>
+                <li><a href="#/auth?next=/help">Help &amp; Feedback</a></li>
               </ul>
             </div>
           </div>
@@ -390,7 +391,7 @@ export function bindPublicChrome(root, ctx) {
   const toggleTheme = () => {
     ctx.updateState((s) => {
       s.ui.theme = s.ui.theme === 'dark' ? 'light' : 'dark';
-    });
+    }, { uiOnly: true });
   };
   root.querySelector('#pub-theme-btn')?.addEventListener('click', toggleTheme);
   root.querySelectorAll('[data-pub-theme-toggle]').forEach((btn) => btn.addEventListener('click', toggleTheme));
@@ -401,7 +402,7 @@ export function bindPublicChrome(root, ctx) {
       const next = e.target.value;
       ctx.updateState((s) => {
         s.ui.lang = next;
-      });
+      }, { uiOnly: true });
       const meta = SUPPORTED_LANGS.find((l) => l.code === next);
       ctx.toast?.(`Language switched to ${meta?.label || next}. Core UI translated; long guides remain in English.`, 'info');
     });

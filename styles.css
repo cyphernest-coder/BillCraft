@@ -1687,9 +1687,19 @@ code {
     border-radius: 0 !important;
     padding: 8mm 6mm !important;
     width: 100% !important;
-    page-break-inside: avoid;
+    page-break-inside: auto;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+  .doc-table tr,
+  .doc-summary-wrap,
+  .doc-pay-grid,
+  .doc-bottom-split,
+  .doc-header,
+  .doc-modern-band,
+  .doc-exec-band {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .doc-tpl-modern, .doc-tpl-executive { padding: 0 !important; }
   .doc-tpl-modern > *:not(.doc-modern-band),
@@ -1700,6 +1710,12 @@ code {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
+}
+
+/* Keyboard focus clarity */
+:is(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--bc-primary, #059669);
+  outline-offset: 2px;
 }
 
 /* =====================================================================

@@ -303,7 +303,7 @@ export function computeDocumentTotals(doc) {
       });
     }
 
-    if (taxTotal > 0 || fallbackRate > 0) {
+    if (taxTotal > 0 || (!hasLineTax && fallbackRate > 0)) {
       if (taxMode === 'gst_intra') {
         cgst = round2(taxTotal / 2);
         sgst = round2(taxTotal - cgst);

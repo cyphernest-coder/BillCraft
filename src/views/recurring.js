@@ -168,10 +168,14 @@ export function bindRecurringEvents(root, ctx) {
 
   root.querySelectorAll('[data-action="delete-rec"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      ctx.updateState((st) => {
-        st.recurring = st.recurring.filter((r) => r.id !== btn.dataset.id);
+      const rec = ctx.getState().recurring.find((r) => r.id === btn.dataset.id);
+      if (!rec) return;
+      ctx.confirm(`Delete retainer "${rec.title}"?`, 'Previously generated invoices stay intact.', () => {
+        ctx.updateState((st) => {
+          st.recurring = st.recurring.filter((r) => r.id !== rec.id);
+        });
+        ctx.toast('Retainer removed.', 'info');
       });
-      ctx.toast('Retainer removed.', 'info');
     });
   });
 }

@@ -1732,9 +1732,19 @@ code {
     border-radius: 0 !important;
     padding: 8mm 6mm !important;
     width: 100% !important;
-    page-break-inside: avoid;
+    page-break-inside: auto;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+  .doc-table tr,
+  .doc-summary-wrap,
+  .doc-pay-grid,
+  .doc-bottom-split,
+  .doc-header,
+  .doc-modern-band,
+  .doc-exec-band {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .doc-tpl-modern, .doc-tpl-executive { padding: 0 !important; }
   .doc-tpl-modern > *:not(.doc-modern-band),
@@ -1745,6 +1755,12 @@ code {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
+}
+
+/* Keyboard focus clarity */
+:is(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--bc-primary, #059669);
+  outline-offset: 2px;
 }
 
 /* =====================================================================
@@ -5267,11 +5283,12 @@ code {
       <li><a href="https://cyphernest-coder.github.io/BillCraft/tools/">Free Tools</a></li>
       <li><a href="https://cyphernest-coder.github.io/BillCraft/learn/">Business School</a></li>
       <li><a href="https://cyphernest-coder.github.io/BillCraft/privacy/">Privacy &amp; Security</a></li>
+      <li><a href="https://cyphernest-coder.github.io/BillCraft/terms/">Terms of Service</a></li>
       <li><a href="https://cyphernest-coder.github.io/BillCraft/about/">About</a></li>
     </ul></nav>
         <p><a href="https://cyphernest-coder.github.io/BillCraft/">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
       </main>
     </noscript>
-    <script src="../../app.js?v=e82ae7e52b"></script>
+    <script src="../../app.js?v=ff9abd3780"></script>
   </body>
 </html>

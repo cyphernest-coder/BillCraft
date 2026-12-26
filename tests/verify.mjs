@@ -674,4 +674,212 @@ await testAsync('6-digit OTP sends via EmailJS template, verifies matching code,
   }
 });
 
+// 19. Regression tests for Production Readiness audit fixes
+test('Mixed 0% line items emit no zero-tax CGST/SGST lines', () => {
+  const zeroDoc = {
+    type: 'invoice',
+    taxMode: 'gst_intra',
+    taxRate: 18,
+    items: [{ description: 'Exempt Book', qty: 2, rate: 500, discountPct: 0, taxRate: 0 }],
+    payments: [],
+  };
+  const t = computeDocumentTotals(zeroDoc);
+  assert.equal(t.taxTotal, 0);
+  assert.equal(t.taxLines.length, 0);
+});
+
+test('GSTR-1 nets B2C credit notes against b2cs, respects explicit taxMode, and GSTR-3B handles RCM notes', () => {
+  const docs = [
+    {
+      id: 'inv_b2c_1',
+      type: 'invoice',
+      number: 'INV/26-27/101',
+      issueDate: '2026-11-10',
+      dueDate: '2026-11-24',
+      status: 'sent',
+      currency: 'INR',
+      placeOfSupply: '29',
+      taxMode: 'gst_intra',
+      taxRate: 18,
+      items: [{ description: 'Retail Service', hsn: '998314', qty: 1, rate: 10000, discountPct: 0, taxRate: 18 }],
+      payments: [],
+    },
+    {
+      id: 'cn_b2c_1',
+      type: 'credit_note',
+      number: 'CN/26-27/101',
+      originalInvoiceNumber: 'INV/26-27/101',
+      originalInvoiceDate: '2026-11-10',
+      issueDate: '2026-11-15',
+      dueDate: '2026-11-15',
+      status: 'issued',
+      currency: 'INR',
+      placeOfSupply: '29',
+      taxMode: 'gst_intra',
+      taxRate: 18,
+      items: [{ description: 'Retail Service', hsn: '998314', qty: 1, rate: 2000, discountPct: 0, taxRate: 18 }],
+      payments: [],
+    },
+    {
+      id: 'inv_rcm_1',
+      type: 'invoice',
+      number: 'INV/26-27/102',
+      issueDate: '2026-11-12',
+      dueDate: '2026-11-26',
+      status: 'sent',
+      currency: 'INR',
+      placeOfSupply: '27',
+      taxMode: 'gst_intra',
+      taxRate: 18,
+      rcm: true,
+      items: [{ description: 'GTA Freight', hsn: '9965', qty: 1, rate: 5000, discountPct: 0, taxRate: 18 }],
+      payments: [],
+    },
+    {
+      id: 'cn_rcm_1',
+      type: 'credit_note',
+      number: 'CN/26-27/102',
+      issueDate: '2026-11-18',
+      dueDate: '2026-11-18',
+      status: 'issued',
+      currency: 'INR',
+      placeOfSupply: '27',
+      taxMode: 'gst_intra',
+      taxRate: 18,
+      rcm: true,
+      items: [{ description: 'GTA Freight', hsn: '9965', qty: 1, rate: 1000, discountPct: 0, taxRate: 18 }],
+      payments: [],
+    },
+  ];
+  const biz = { taxId: '', stateCode: '29', defaultHsn: '' };
+  const g1 = buildGstr1Json(docs, biz, [], '112026');
+  assert.equal(g1.fp, '112026');
+  // B2CS row for 29 intra 18% should be 10000 - 2000 = 8000 (matching HSN!)
+  const b2cs29 = g1.b2cs.find((r) => r.pos === '29' && r.rt === 18);
+  assert.equal(b2cs29.txval, 8000);
+  assert.equal(b2cs29.camt, 720);
+  assert.equal(b2cs29.samt, 720);
+  // Explicit taxMode gst_intra respected even if pos=27 (matches PDF invoice tax split)
+  const b2cs27 = g1.b2cs.find((r) => r.pos === '27' && r.rt === 18);
+  assert.equal(b2cs27.sply_ty, 'INTRA');
+  assert.equal(b2cs27.txval, 4000);
+
+  const g3b = computeGstr3bSummary(docs, [], 'INR');
+  assert.equal(g3b.taxableOut, 8000);
+  assert.equal(g3b.rcmOut, 4000);
+  assert.equal(g3b.cgstOut, 720);
+  assert.equal(g3b.sgstOut, 720);
+  assert.equal(g3b.igstOut, 0);
+
+  // Assistant must exclude RCM tax from output GST collected
+  const aiGst = answerBusinessQuestion('How much GST have I collected?', {
+    business: { defaultCurrency: 'INR' },
+    documents: docs,
+    clients: [],
+    expenses: [],
+    purchases: [],
+  });
+  assert.ok(aiGst.title.includes('1,440.00'), `Expected ₹1,440.00 non-RCM GST in assistant title, got: ${aiGst.title}`);
+  assert.ok(aiGst.answer.includes('RCM Tax'));
+});
+
+test('convertDocToInvoice decrements stock; generateNextNumber skips collisions; backup merge preserves stockMovements & reconciles sequences', () => {
+  setActiveUser({ uid: 'test_reg_1', name: 'Reg User', email: 'reg@example.in' });
+  const base = createEmptyState({ name: 'Reg User', email: 'reg@example.in' });
+  base.catalog.push({ id: 'p_reg', itemType: 'product', name: 'Widget', rate: 1000, purchasePrice: 500, taxRate: 18, stockQty: 10, minStock: 2 });
+  base.clients.push({ id: 'c_reg', name: 'Client Reg', stateCode: '29', state: 'Karnataka', currency: 'INR' });
+  base.documents.push({
+    id: 'inv_col_1',
+    type: 'invoice',
+    number: 'INV/26-27/001',
+    issueDate: '2026-12-20',
+    dueDate: '2026-12-30',
+    status: 'sent',
+    currency: 'INR',
+    taxMode: 'gst_intra',
+    taxRate: 18,
+    items: [{ description: 'Item', qty: 1, rate: 100 }],
+    payments: [],
+  });
+  base.documents.push({
+    id: 'qt_reg_1',
+    type: 'quote',
+    number: 'QT/26-27/001',
+    clientId: 'c_reg',
+    issueDate: '2026-12-20',
+    dueDate: '2027-01-20',
+    status: 'sent',
+    currency: 'INR',
+    taxMode: 'gst_intra',
+    taxRate: 18,
+    items: [{ catalogItemId: 'p_reg', description: 'Widget', qty: 3, rate: 1000 }],
+    payments: [],
+  });
+  replaceState(base);
+
+  // Next number skips existing INV/26-27/001 even when nextInvoiceSeq is 1
+  assert.equal(generateNextNumber('invoice', '2026-12-20'), 'INV/26-27/002');
+  const convId = convertDocToInvoice('qt_reg_1');
+  assert.ok(convId);
+  assert.equal(getState().documents.find((d) => d.id === convId).number, 'INV/26-27/002');
+  assert.equal(getState().catalog.find((i) => i.id === 'p_reg').stockQty, 7);
+  assert.ok(getState().stockMovements.length >= 1);
+
+  // Merge backup with stockMovements & higher doc sequence
+  const incoming = JSON.stringify({
+    version: '2.0',
+    data: {
+      ...createEmptyState(),
+      documents: [{ id: 'imp_99', type: 'invoice', number: 'INV/26-27/015', issueDate: '2026-12-20', status: 'sent', currency: 'INR', items: [{ qty: 1, rate: 100 }] }],
+      clients: [],
+      stockMovements: [{ id: 'stk_imp_1', date: '2026-12-20', itemId: 'p_reg', itemName: 'Widget', delta: 5, balance: 12, reason: 'Restock' }],
+    },
+  });
+  importJsonBackup(incoming, 'merge');
+  assert.ok(getState().stockMovements.some((m) => m.id === 'stk_imp_1'));
+  assert.equal(generateNextNumber('invoice', '2026-12-20'), 'INV/26-27/016');
+});
+
+test('Catalog CSV rejects empty rate and detects intra-file duplicates; Client CSV detects intra-file GSTIN duplicates', () => {
+  const catCsv = 'Item Name,Type,Rate,GST %\nItem A,service,,18\nItem B,service,500,18\nItem B,service,600,18\n';
+  const cp = previewCatalogCsvImport(catCsv, []);
+  assert.equal(cp.invalidRows.length, 1);
+  assert.equal(cp.validRows.length, 2);
+  assert.equal(cp.validRows[0].duplicate, false);
+  assert.equal(cp.validRows[1].duplicate, true);
+
+  const validGst = '29ABCDE1234F1Z' + computeGstinCheckDigit('29ABCDE1234F1Z');
+  const clCsv = `Name,GSTIN,State\nAlpha Co,${validGst},Karnataka\nBeta Co,${validGst},Karnataka\n`;
+  const clp = previewClientsCsvImport(clCsv, []);
+  assert.equal(clp.validRows.length, 2);
+  assert.equal(clp.validRows[0].duplicate, false);
+  assert.equal(clp.validRows[1].duplicate, true);
+});
+
+await testAsync('OTP resend cooldown blocks rapid duplicate requests for the same email', async () => {
+  const origTpl = APP_CONFIG.emailjs.otpTemplateId;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => 'OK' });
+  APP_CONFIG.emailjs.otpTemplateId = 'template_otp_rl';
+  try {
+    const r1 = await sendSignupOtpCode({ name: 'Rate Test', email: 'ratelimit@example.in' });
+    assert.equal(r1.ok, true);
+    const r2 = await sendSignupOtpCode({ name: 'Rate Test', email: 'ratelimit@example.in' });
+    assert.equal(r2.ok, false);
+    assert.equal(r2.rateLimited, true);
+  } finally {
+    APP_CONFIG.emailjs.otpTemplateId = origTpl;
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Generated static SEO pages include terms/ and match sitemap.xml', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  assert.ok(fs.existsSync(path.join(rootDir, 'dist', 'terms', 'index.html')));
+  const sm = fs.readFileSync(path.join(rootDir, 'dist', 'sitemap.xml'), 'utf8');
+  assert.ok(sm.includes('/BillCraft/terms/'));
+  assert.ok(sm.includes('/BillCraft/tools/gst-calculator/'));
+  assert.ok(sm.includes('/BillCraft/privacy/'));
+});
+
 console.log(`\nAll ${passed} tests passed.\n`);

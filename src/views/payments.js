@@ -303,6 +303,15 @@ export function bindPaymentsEvents(root, ctx) {
     btn.addEventListener('click', () => {
       const r = reconRows[Number(btn.dataset.reconApply)];
       if (!r?.match || r.applied) return;
+      const targetCheck = ctx.getState().documents.find((d) => d.id === r.match.docId);
+      if (!targetCheck || getEffectiveStatus(targetCheck) === 'paid' || getEffectiveStatus(targetCheck) === 'void') {
+        r.ignored = true;
+        ctx.toast(`${r.match.docNumber} is already paid or void.`, 'info');
+        ctx.rerender();
+        return;
+      }
+      // Mark applied BEFORE updateState so the synchronous subscribe() rerender reflects the updated row
+      r.applied = true;
       ctx.updateState((s) => {
         const target = s.documents.find((d) => d.id === r.match.docId);
         if (!target) return;
@@ -319,7 +328,6 @@ export function bindPaymentsEvents(root, ctx) {
         target.status = nt.balanceDue <= 0.005 ? 'paid' : 'partial';
         logAudit('Bank CSV Match', `${target.number}: ${formatMoney(r.amount, target.currency)}`);
       });
-      r.applied = true;
       ctx.toast(`Matched ${formatMoney(r.amount, r.match.currency)} to ${r.match.docNumber}!`, 'success');
     });
   });

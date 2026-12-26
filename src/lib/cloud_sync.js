@@ -10,7 +10,11 @@ import { getActiveBusinessId, getState, replaceState, updateState } from './stor
  * - Never silently deletes or overwrites local data without explicit timestamp checks or user choice.
  */
 
-const SYNC_PREF_KEY = 'billcraft_cloud_sync_pref_v1';
+const SYNC_PREF_KEY_PREFIX = 'billcraft_cloud_sync_pref_v2';
+
+function syncPrefKey(uid = getCurrentUser()?.uid) {
+  return uid ? `${SYNC_PREF_KEY_PREFIX}_${uid}` : '';
+}
 
 let firestoreCache = null;
 let lastStatus = { state: 'local', message: 'Local storage only', syncedAt: '' };
@@ -32,8 +36,10 @@ export function getSyncStatus() {
 
 export function isAutoSyncEnabled() {
   if (typeof localStorage === 'undefined') return false;
+  const key = syncPrefKey();
+  if (!key) return false;
   try {
-    return localStorage.getItem(SYNC_PREF_KEY) === 'on';
+    return localStorage.getItem(key) === 'on';
   } catch {
     return false;
   }
@@ -41,8 +47,10 @@ export function isAutoSyncEnabled() {
 
 export function setAutoSyncEnabled(enabled) {
   if (typeof localStorage === 'undefined') return;
+  const key = syncPrefKey();
+  if (!key) return;
   try {
-    localStorage.setItem(SYNC_PREF_KEY, enabled ? 'on' : 'off');
+    localStorage.setItem(key, enabled ? 'on' : 'off');
   } catch {
     // ignore quota errors
   }
@@ -59,13 +67,18 @@ export function canUseCloudSync() {
 
 async function ensureFirestore() {
   if (firestoreCache) return firestoreCache;
-  const dynamicImport = new Function('u', 'return import(u)');
-  const appMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');
-  const fsMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');
+  const appUrl = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+  const fsUrl = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+  const [appMod, fsMod] = await Promise.all([import(appUrl), import(fsUrl)]);
   const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(APP_CONFIG.auth.firebaseConfig);
   const db = fsMod.getFirestore(app);
   firestoreCache = { db, fs: fsMod };
   return firestoreCache;
+}
+
+function utf8ByteLength(str) {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).byteLength;
+  return str.length * 2;
 }
 
 function friendlyFirestoreError(err) {
@@ -85,7 +98,7 @@ function friendlyFirestoreError(err) {
 
 export async function pushWorkspaceToCloud() {
   if (!canUseCloudSync()) {
-    return { ok: false, message: 'Sign in with Google or Cloud Email/Password to use Cloud Sync.' };
+    return { ok: false, message: 'Sign in with Google or verified Cloud Email/Password to use Cloud Sync.' };
   }
   const user = getCurrentUser();
   const bizId = getActiveBusinessId() || 'default';
@@ -94,13 +107,13 @@ export async function pushWorkspaceToCloud() {
     const { db, fs } = await ensureFirestore();
     const state = getState();
     const nowIso = new Date().toISOString();
-    // Strip large inline image data URLs only if > 900KB safety cap (Firestore doc limit is 1MB)
     const payload = JSON.parse(JSON.stringify(state));
-    const jsonSize = JSON.stringify(payload).length;
-    if (jsonSize > 900000) {
+    // Measure actual UTF-8 byte size (Firestore doc cap is 1 MiB; keep 900 KB safety ceiling)
+    const byteSize = utf8ByteLength(JSON.stringify(payload));
+    if (byteSize > 900000) {
       return {
         ok: false,
-        message: 'Workspace exceeds Firestore 1 MB single-document limit. Remove huge uploaded logos or use JSON v2.0 backup.',
+        message: 'Workspace exceeds Firestore 1 MB single-document limit. Remove large uploaded logos or use JSON v2.0 backup.',
       };
     }
     const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
@@ -112,7 +125,7 @@ export async function pushWorkspaceToCloud() {
     });
     updateState((s) => {
       s.lastCloudSyncAt = nowIso;
-    });
+    }, { skipEditStamp: true });
     emitStatus({ state: 'synced', message: 'Synced to cloud', syncedAt: nowIso });
     return { ok: true, syncedAt: nowIso, message: 'Workspace saved to Firebase Cloud Firestore!' };
   } catch (err) {
@@ -124,7 +137,7 @@ export async function pushWorkspaceToCloud() {
 
 export async function pullWorkspaceFromCloud() {
   if (!canUseCloudSync()) {
-    return { ok: false, message: 'Sign in with Google or Cloud Email/Password to use Cloud Sync.' };
+    return { ok: false, message: 'Sign in with Google or verified Cloud Email/Password to use Cloud Sync.' };
   }
   const user = getCurrentUser();
   const bizId = getActiveBusinessId() || 'default';
@@ -153,12 +166,12 @@ export async function pullWorkspaceFromCloud() {
 }
 
 /**
- * Smart sync: compares cloud updatedAt vs local lastCloudSyncAt so it never
- * silently wipes newer local changes.
+ * Smart sync: compares cloud updatedAt vs local lastCloudSyncAt / lastLocalEditAt
+ * so it never silently wipes newer local changes.
  */
 export async function syncWorkspaceSmart() {
   if (!canUseCloudSync()) {
-    return { ok: false, message: 'Sign in with Google or Cloud Email/Password first.' };
+    return { ok: false, message: 'Sign in with Google or verified Cloud Email/Password first.' };
   }
   const user = getCurrentUser();
   const bizId = getActiveBusinessId() || 'default';
@@ -174,13 +187,14 @@ export async function syncWorkspaceSmart() {
     }
     const cloud = snap.data();
     const cloudAt = Date.parse(cloud?.updatedAt || '') || 0;
-    const localAt = Date.parse(localState?.lastCloudSyncAt || '') || 0;
+    const localSyncAt = Date.parse(localState?.lastCloudSyncAt || '') || 0;
+    const localEditAt = Date.parse(localState?.lastLocalEditAt || '') || 0;
     if (!localHasData && cloud?.data) {
       replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt || new Date().toISOString() });
       emitStatus({ state: 'synced', message: 'Pulled from cloud', syncedAt: cloud.updatedAt || '' });
       return { ok: true, action: 'pulled', message: 'Loaded your workspace from Cloud Firestore!' };
     }
-    if (cloudAt > 0 && localAt === 0 && localHasData) {
+    if (cloudAt > 0 && localSyncAt === 0 && localHasData) {
       emitStatus({ state: 'ready', message: 'Conflict: choose Push or Pull' });
       return {
         ok: false,
@@ -189,7 +203,16 @@ export async function syncWorkspaceSmart() {
         message: 'Both this browser and Cloud Firestore have unsynced data. Choose "Push → Cloud" to keep local or "Pull ← Cloud" to load cloud.',
       };
     }
-    if (cloudAt > localAt && localAt > 0 && cloud?.data) {
+    if (cloudAt > localSyncAt && localSyncAt > 0 && localEditAt > localSyncAt) {
+      emitStatus({ state: 'ready', message: 'Conflict: choose Push or Pull' });
+      return {
+        ok: false,
+        conflict: true,
+        updatedAt: cloud.updatedAt || '',
+        message: 'Both local and cloud copies changed since your last sync. Choose "Push → Cloud" or "Pull ← Cloud".',
+      };
+    }
+    if (cloudAt > localSyncAt && localSyncAt > 0 && cloud?.data) {
       replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt });
       emitStatus({ state: 'synced', message: 'Pulled newer cloud copy', syncedAt: cloud.updatedAt });
       return { ok: true, action: 'pulled', message: 'Pulled newer changes from Cloud Firestore!' };
@@ -223,7 +246,8 @@ export async function deleteAllCloudWorkspaces(bizIds = ['default'], { force = f
     );
     const deleted = results.filter((r) => r.status === 'fulfilled').length;
     try {
-      if (typeof localStorage !== 'undefined') localStorage.removeItem(SYNC_PREF_KEY);
+      const key = syncPrefKey(user.uid);
+      if (typeof localStorage !== 'undefined' && key) localStorage.removeItem(key);
     } catch {
       // ignore
     }

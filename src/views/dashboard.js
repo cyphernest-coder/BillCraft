@@ -1,8 +1,8 @@
 import { getCurrentUser } from '../lib/auth.js';
 import { renderCashflowChart, renderStatusDonut } from '../lib/charts.js';
-import { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, monthKey, todayIso } from '../lib/format.js';
+import { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, monthKey, round2, todayIso, uid } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
-import { getClientById } from '../lib/store.js';
+import { DOC_TYPE_META, bumpSequence, generateNextNumber, getClientById, logAudit } from '../lib/store.js';
 
 export function renderDashboardView(state) {
   const defaultCur = state.business.defaultCurrency || 'INR';
@@ -10,9 +10,11 @@ export function renderDashboardView(state) {
   const primaryInvoices = invoices.filter((d) => (d.currency || defaultCur) === defaultCur);
   const otherCurInvoices = invoices.filter((d) => (d.currency || defaultCur) !== defaultCur);
   const primaryExpenses = state.expenses.filter((e) => (e.currency || defaultCur) === defaultCur);
+  const primaryPurchases = (state.purchases || []).filter((p) => (p.currency || defaultCur) === defaultCur);
 
   let totalBilled = 0;
-  let totalCollected = 0;
+  let totalCashCollected = 0;
+  let totalTds = 0;
   let totalPending = 0;
   let totalOverdue = 0;
   let totalGst = 0;
@@ -26,15 +28,21 @@ export function renderDashboardView(state) {
   for (const inv of primaryInvoices) {
     const t = computeDocumentTotals(inv);
     const st = getEffectiveStatus(inv);
-    totalBilled += t.total;
-    totalCollected += t.amountPaid;
-    totalGst += t.taxTotal;
-    if (st === 'overdue') totalOverdue += t.balanceDue;
-    else if (st !== 'paid' && st !== 'draft') totalPending += t.balanceDue;
+    totalBilled = round2(totalBilled + t.total);
+    if (inv.payments?.length) {
+      totalCashCollected = round2(totalCashCollected + t.netCashPaid);
+      totalTds = round2(totalTds + t.tdsTotal);
+    } else if (inv.status === 'paid') {
+      totalCashCollected = round2(totalCashCollected + t.total);
+    }
+    if (!t.rcm) totalGst = round2(totalGst + t.taxTotal);
+    if (st === 'overdue') totalOverdue = round2(totalOverdue + t.balanceDue);
+    else if (st !== 'paid' && st !== 'draft') totalPending = round2(totalPending + t.balanceDue);
   }
 
-  const totalExpenses = primaryExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-  const netProfit = totalCollected - totalExpenses;
+  const totalExpenses = round2(primaryExpenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+  const totalPurchases = round2(primaryPurchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+  const netProfit = round2(totalCashCollected - totalExpenses - totalPurchases);
 
   const now = new Date();
   const series = [];
@@ -52,7 +60,8 @@ export function renderDashboardView(state) {
       }
     }
     const expenses = primaryExpenses.filter((e) => monthKey(e.date) === key).reduce((s, e) => s + Number(e.amount || 0), 0);
-    series.push({ key, label, revenue, expenses });
+    const purchases = primaryPurchases.filter((p) => monthKey(p.date) === key).reduce((s, p) => s + Number(p.totalAmount || 0), 0);
+    series.push({ key, label, revenue: round2(revenue), expenses: round2(expenses + purchases) });
   }
 
   const overdueList = invoices
@@ -107,7 +116,8 @@ export function renderDashboardView(state) {
                     <a href="${needsSetup ? '#/setup' : '#/builder?type=invoice'}" class="bc-badge ${hasDoc ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="text-decoration:none;padding:6px 10px;">${hasDoc ? '✓' : '3.'} Create First Invoice</a>
                   </div>
                 </div>
-                <div class="bc-inline-group">
+                <div class="bc-inline-group" style="flex-wrap:wrap;">
+                  ${!hasDoc ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="create-sample-invoice">${icon('fileText', 15)} Try Sample Invoice</button>` : ''}
                   <a href="${!hasBiz ? '#/setup' : !hasClient ? '#/clients' : '#/builder?type=invoice'}" class="bc-btn bc-btn-primary">${icon('arrowRight', 15)} ${!hasBiz ? 'Start Setup Wizard' : !hasClient ? 'Add Customer' : 'Create Invoice'}</a>
                 </div>
               </div>`;
@@ -117,9 +127,9 @@ export function renderDashboardView(state) {
 
       <div class="bc-kpi-grid">
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">Collected Revenue (${esc(defaultCur)})</div>
-          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalCollected, defaultCur))}</div>
-          <div class="bc-kpi-meta">Out of ${esc(formatMoney(totalBilled, defaultCur))} billed</div>
+          <div class="bc-kpi-label">Cash Collected (${esc(defaultCur)})</div>
+          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalCashCollected, defaultCur))}</div>
+          <div class="bc-kpi-meta">Of ${esc(formatMoney(totalBilled, defaultCur))} billed${totalTds > 0 ? ` · TDS ${esc(formatMoney(totalTds, defaultCur))}` : ''}</div>
         </div>
         <div class="bc-kpi-card">
           <div class="bc-kpi-label">Pending Payment</div>
@@ -132,8 +142,8 @@ export function renderDashboardView(state) {
           <div class="bc-kpi-meta">${statusCounts.overdue} invoice(s) past due</div>
         </div>
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">Net Profit / GST</div>
-          <div class="bc-kpi-val">${esc(formatMoney(netProfit, defaultCur))}</div>
+          <div class="bc-kpi-label">Cash Net Profit / GST</div>
+          <div class="bc-kpi-val ${netProfit < 0 ? 'bc-kpi-danger' : ''}">${esc(formatMoney(netProfit, defaultCur))}</div>
           <div class="bc-kpi-meta"><a href="#/gst-report" class="bc-link-sm">GST collected: ${esc(formatMoney(totalGst, defaultCur))}</a></div>
         </div>
       </div>
@@ -185,7 +195,7 @@ export function renderDashboardView(state) {
                   <tbody>
                     ${overdueList
                       .map((doc) => {
-                        const c = getClientById(doc.clientId);
+                        const c = getClientById(doc.clientId) || doc.clientSnapshot;
                         const t = computeDocumentTotals(doc);
                         return `<tr>
                           <td><a href="#/builder?id=${encodeURIComponent(doc.id)}" class="bc-row-link">${esc(doc.number)}</a></td>
@@ -207,7 +217,7 @@ export function renderDashboardView(state) {
 
       <div class="bc-card">
         <div class="bc-card-head">
-          <h3>Recent Invoices & Quotes</h3>
+          <h3>Recent Invoices &amp; Documents</h3>
           <a href="#/documents" class="bc-link-sm">All documents ${icon('arrowRight', 13)}</a>
         </div>
         ${
@@ -218,12 +228,13 @@ export function renderDashboardView(state) {
                   <tbody>
                     ${recentDocs
                       .map((doc) => {
-                        const c = getClientById(doc.clientId);
+                        const c = getClientById(doc.clientId) || doc.clientSnapshot;
                         const t = computeDocumentTotals(doc);
                         const st = getEffectiveStatus(doc);
+                        const meta = DOC_TYPE_META[doc.type] || DOC_TYPE_META.invoice;
                         return `<tr>
                           <td><a href="#/builder?id=${encodeURIComponent(doc.id)}" class="bc-row-link">${esc(doc.number)}</a></td>
-                          <td><span class="bc-type-tag">${doc.type === 'quote' ? 'Quote' : 'Invoice'}</span></td>
+                          <td><span class="bc-type-tag">${esc(meta.short)}</span></td>
                           <td>${esc(c?.name || '—')}</td>
                           <td>${esc(formatDate(doc.issueDate))}</td>
                           <td><span class="bc-badge bc-badge-${esc(st)}">${esc(st)}</span></td>
@@ -235,8 +246,9 @@ export function renderDashboardView(state) {
                 </table>
               </div>`
             : `<div class="bc-empty">
-                <p>No invoices yet. Set up your company & GST details or create your first invoice now.</p>
-                <div class="bc-inline-group" style="justify-content:center;">
+                <p>No invoices yet. Create your first invoice or load a sample draft invoice to explore the builder and PDF print layout.</p>
+                <div class="bc-inline-group" style="justify-content:center;flex-wrap:wrap;">
+                  <button type="button" class="bc-btn bc-btn-secondary" data-action="create-sample-invoice">${icon('fileText', 15)} Try Sample Draft</button>
                   <a href="${needsSetup ? '#/setup' : '#/builder?type=invoice'}" class="bc-btn bc-btn-primary">Make First Invoice</a>
                 </div>
               </div>`
@@ -249,5 +261,75 @@ export function renderDashboardView(state) {
 export function bindDashboardEvents(root, ctx) {
   root.querySelectorAll('[data-action="remind-doc"]').forEach((b) =>
     b.addEventListener('click', () => ctx.openReminderModal(b.dataset.id)),
+  );
+
+  root.querySelectorAll('[data-action="create-sample-invoice"]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const s = ctx.getState();
+      const cur = s.business.defaultCurrency || 'INR';
+      const sampleDocId = uid('doc');
+      ctx.updateState((st) => {
+        let clientId = st.clients[0]?.id || '';
+        if (!clientId) {
+          clientId = uid('cl');
+          st.clients.unshift({
+            id: clientId,
+            name: 'Sample Client Pvt Ltd',
+            contactName: 'Accounts Team',
+            email: 'accounts@example.in',
+            phone: '',
+            address: 'MG Road, Bengaluru',
+            state: st.business.state || 'Karnataka',
+            stateCode: st.business.stateCode || '29',
+            taxId: '',
+            currency: cur,
+            category: 'Sample',
+            notes: 'Sample customer — edit or delete anytime.',
+            createdAt: todayIso(),
+          });
+        }
+        const number = generateNextNumber('invoice');
+        const termsDays = Math.max(0, Number(st.business.defaultTermsDays) || 14);
+        st.documents.unshift({
+          id: sampleDocId,
+          type: 'invoice',
+          number,
+          poNumber: 'SAMPLE-DEMO',
+          clientId,
+          placeOfSupply: st.business.stateCode || '29',
+          issueDate: todayIso(),
+          dueDate: addDaysIso(todayIso(), termsDays),
+          status: 'draft',
+          currency: cur,
+          taxMode: st.business.defaultTaxMode || 'gst_intra',
+          pricingMode: 'exclusive',
+          rcm: false,
+          shippingCharge: 0,
+          roundOffEnabled: false,
+          taxLabel: st.business.defaultTaxLabel || 'GST',
+          taxRate: st.business.defaultTaxMode === 'none' ? 0 : Number(st.business.defaultTaxRate ?? 18),
+          discountType: 'percent',
+          discountValue: 0,
+          template: st.business.template || 'studio',
+          printFormat: st.business.printFormat || 'a4',
+          accentColor: st.business.accentColor || '#059669',
+          items: [
+            { id: uid('it'), catalogItemId: '', description: 'Website Design & Development (Sample)', hsn: '998314', qty: 1, rate: cur === 'INR' ? 25000 : 800, discountPct: 0, taxRate: '' },
+            { id: uid('it'), catalogItemId: '', description: 'Monthly Maintenance Support (Sample)', hsn: '998313', qty: 1, rate: cur === 'INR' ? 5000 : 200, discountPct: 0, taxRate: '' },
+          ],
+          payments: [],
+          notes: 'Sample draft invoice for exploration — edit or delete anytime.',
+          terms: termsDays === 0 ? 'Due on receipt.' : `Net ${termsDays} days.`,
+          showUpiQr: Boolean(cur === 'INR' && st.business.upiId),
+          showPayLink: Boolean(st.business.paymentLink),
+          payLink: st.business.paymentLink || '',
+          createdAt: todayIso(),
+        });
+        bumpSequence('invoice');
+        logAudit('Created Sample Invoice', number);
+      });
+      ctx.toast('Sample draft invoice created — feel free to edit, print, or delete it.', 'success');
+      window.location.hash = `#/builder?id=${encodeURIComponent(sampleDocId)}`;
+    }),
   );
 }

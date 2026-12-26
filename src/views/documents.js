@@ -1,5 +1,5 @@
 import { exportDocumentsCsv } from '../lib/exports.js';
-import { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, round2, todayIso, uid } from '../lib/format.js';
+import { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, round2, todayIso, uid } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { buildStatelessPayUrl } from '../lib/paylink.js';
 import {
@@ -28,7 +28,7 @@ export function renderDocumentsView(state) {
     if (['paid', 'overdue', 'draft', 'sent', 'partial', 'void'].includes(activeFilter) && st !== activeFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      const c = getClientById(doc.clientId);
+      const c = getClientById(doc.clientId) || doc.clientSnapshot;
       const hay = `${doc.number} ${doc.poNumber || ''} ${doc.originalInvoiceNumber || ''} ${c?.name || ''} ${c?.email || ''} ${doc.notes || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -333,9 +333,11 @@ export function bindDocumentsEvents(root, ctx) {
       const newId = uid('doc');
       ctx.updateState((s) => {
         const copy = JSON.parse(JSON.stringify(orig));
+        const termsDays = Math.max(0, Number(s.business.defaultTermsDays) || 14);
         copy.id = newId;
         copy.number = generateNextNumber(orig.type);
         copy.issueDate = todayIso();
+        copy.dueDate = addDaysIso(todayIso(), orig.type === 'quote' || orig.type === 'proforma' ? 30 : orig.type === 'challan' || orig.type === 'credit_note' ? 0 : termsDays);
         copy.status = 'draft';
         copy.payments = [];
         copy.createdAt = todayIso();
@@ -353,7 +355,8 @@ export function bindDocumentsEvents(root, ctx) {
     btn.addEventListener('click', () => {
       const doc = getDocumentById(btn.dataset.id);
       if (!doc) return;
-      ctx.confirm(`Delete ${doc.number}?`, 'This cannot be undone.', () => {
+      const payNote = doc.payments?.length ? ` This document has ${doc.payments.length} recorded payment(s) that will also be deleted.` : '';
+      ctx.confirm(`Delete ${doc.number}?`, `This cannot be undone.${payNote}`, () => {
         ctx.updateState((s) => {
           s.documents = s.documents.filter((d) => d.id !== doc.id);
           logAudit('Deleted Document', doc.number);

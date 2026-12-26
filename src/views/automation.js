@@ -1,4 +1,4 @@
-import { addDaysIso, daysUntil, esc, formatDate, getEffectiveStatus, todayIso, uid } from '../lib/format.js';
+import { addDaysIso, addIntervalIso, daysUntil, esc, formatDate, getEffectiveStatus, todayIso, uid } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { generateNextNumber, logAudit, shouldRemindBackup } from '../lib/store.js';
 
@@ -107,6 +107,10 @@ export function bindAutomationEvents(root, ctx) {
         const client = s.clients.find((c) => c.id === rec.clientId);
         const num = generateNextNumber('invoice');
         const days = Math.max(0, Number(s.business.defaultTermsDays) || 14);
+        const items =
+          Array.isArray(rec.items) && rec.items.length
+            ? JSON.parse(JSON.stringify(rec.items))
+            : [{ id: uid('it'), description: rec.description || rec.title || 'Monthly Retainer', hsn: s.business.defaultHsn || '', qty: 1, rate: Number(rec.amount) || 0, discountPct: 0, taxRate: '' }];
         s.documents.unshift({
           id: uid('doc'),
           type: 'invoice',
@@ -117,22 +121,37 @@ export function bindAutomationEvents(root, ctx) {
           dueDate: addDaysIso(today, days),
           status: 'draft',
           currency: rec.currency || s.business.defaultCurrency || 'INR',
-          taxMode: s.business.defaultTaxMode || 'gst_intra',
-          taxLabel: s.business.defaultTaxLabel || 'GST',
-          taxRate: Number(s.business.defaultTaxRate ?? 18),
+          taxMode: rec.taxMode || s.business.defaultTaxMode || 'gst_intra',
+          taxLabel: rec.taxLabel || s.business.defaultTaxLabel || 'GST',
+          taxRate: Number(rec.taxRate ?? s.business.defaultTaxRate ?? 18),
           discountType: 'percent',
           discountValue: 0,
           template: s.business.template || 'studio',
+          printFormat: s.business.printFormat || 'a4',
           accentColor: s.business.accentColor || '#059669',
-          items: [{ id: uid('it'), description: rec.description || rec.title || 'Monthly Retainer', hsn: s.business.defaultHsn || '', qty: 1, rate: Number(rec.amount) || 0, discountPct: 0, taxRate: '' }],
+          items,
           payments: [],
-          notes: s.business.defaultNotes || '',
+          notes: rec.notes || s.business.defaultNotes || '',
           terms: `Net ${days} days.`,
-          showUpiQr: Boolean((rec.currency || 'INR') === 'INR' && s.business.upiId),
+          showUpiQr: Boolean((rec.currency || s.business.defaultCurrency || 'INR') === 'INR' && s.business.upiId),
+          showPayLink: Boolean(s.business.paymentLink),
+          payLink: s.business.paymentLink || '',
+          clientSnapshot: client
+            ? { name: client.name, taxId: client.taxId || '', state: client.state || '', stateCode: client.stateCode || '', address: client.address || '', email: client.email || '', phone: client.phone || '' }
+            : null,
+          businessSnapshot: {
+            name: s.business.name || '',
+            taxId: s.business.taxId || '',
+            pan: s.business.pan || '',
+            state: s.business.state || '',
+            stateCode: s.business.stateCode || '',
+            address: s.business.address || '',
+            city: s.business.city || '',
+          },
           createdAt: today,
         });
         s.business.nextInvoiceSeq = Math.max(1, Number(s.business.nextInvoiceSeq) || 1) + 1;
-        rec.nextDate = addDaysIso(rec.nextDate, rec.interval === 'quarterly' ? 90 : rec.interval === 'yearly' ? 365 : 30);
+        rec.nextDate = addIntervalIso(rec.nextDate, rec.interval || 'monthly');
         generated++;
       }
 

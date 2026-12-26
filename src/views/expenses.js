@@ -197,6 +197,12 @@ function openExpenseModal(expId, ctx) {
   host.querySelector('#exp-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
+    const amount = round2(Number(f.amount.value) || 0);
+    const taxAmount = round2(Number(f.taxAmount.value) || 0);
+    if (taxAmount > amount) {
+      ctx.toast('GST / tax portion cannot exceed the total expense amount.', 'warning');
+      return;
+    }
     const item = {
       id: existing?.id || uid('exp'),
       date: f.date.value || todayIso(),
@@ -204,8 +210,8 @@ function openExpenseModal(expId, ctx) {
       category: f.category.value,
       method: f.method.value,
       currency: f.currency.value,
-      amount: Number(f.amount.value) || 0,
-      taxAmount: Number(f.taxAmount.value) || 0,
+      amount,
+      taxAmount,
       note: f.note.value.trim(),
       recurring: f.recurring.checked,
     };
@@ -245,11 +251,15 @@ export function bindExpensesEvents(root, ctx) {
   );
   root.querySelectorAll('[data-action="delete-expense"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.expenses = s.expenses.filter((e) => e.id !== btn.dataset.id);
-        logAudit('Deleted Expense', btn.dataset.id);
+      const exp = ctx.getState().expenses.find((e) => e.id === btn.dataset.id);
+      if (!exp) return;
+      ctx.confirm(`Delete expense "${exp.vendor || 'Expense'}"?`, 'This will update your profit summary immediately.', () => {
+        ctx.updateState((s) => {
+          s.expenses = s.expenses.filter((e) => e.id !== exp.id);
+          logAudit('Deleted Expense', exp.vendor || exp.id);
+        });
+        ctx.toast('Expense removed.', 'info');
       });
-      ctx.toast('Expense removed.', 'info');
     });
   });
 }

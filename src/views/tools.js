@@ -1,6 +1,7 @@
 import { bindPublicChrome, getStartFreeHref, renderPublicShell } from '../components/public_chrome.js';
 import { HSN_SAC_DATABASE } from '../data/hsn_sac.js';
 import { buildExampleDoc, EXAMPLE_BUSINESS, EXAMPLE_CLIENT } from '../data/sample_preview.js';
+import { trackEvent } from '../lib/analytics.js';
 import {
   amountInWords,
   buildUpiUri,
@@ -397,7 +398,7 @@ function renderMarginBody() {
             ${[0, 5, 12, 18, 28].map((r) => `<option value="${r}" ${r === marginState.gstRate ? 'selected' : ''}>${r}% GST</option>`).join('')}
           </select>
         </label>
-        <label class="bc-checkbox">
+        <label class="bc-check">
           <input type="checkbox" id="pm-incl" ${marginState.gstIncluded ? 'checked' : ''} />
           <span>My selling price already includes GST (MRP / Tax-Inclusive)</span>
         </label>
@@ -459,7 +460,8 @@ function renderUpiBody() {
                  <div class="bc-text-sm" style="font-weight:600;">${esc(upiState.payeeName || 'UPI Payment')}</div>
                  <div class="bc-text-xs bc-text-muted">${esc(upiState.upiId)}${Number(upiState.amount) > 0 ? ` · ${esc(formatMoney(Number(upiState.amount), 'INR'))}` : ''}</div>
                  <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:6px;">
-                   <button type="button" class="bc-btn bc-btn-primary" id="uq-dl-svg">${icon('download', 15)} Download SVG</button>
+                   <button type="button" class="bc-btn bc-btn-primary" id="uq-dl-png">${icon('download', 15)} Download PNG</button>
+                   <button type="button" class="bc-btn bc-btn-secondary" id="uq-dl-svg">${icon('download', 15)} Download SVG</button>
                    <button type="button" class="bc-btn bc-btn-secondary" id="uq-copy-uri">${icon('copy', 15)} Copy UPI Link</button>
                  </div>`
               : `<div style="padding:36px 12px;" class="bc-text-muted">Enter a valid UPI ID containing <code>@</code> (e.g. <code>business@okaxis</code>) to generate a scannable QR code offline.</div>`
@@ -701,6 +703,58 @@ function renderTemplateCustomizerBody() {
   `;
 }
 
+function renderToolGuideSection(slug) {
+  const guides = {
+    'gst-calculator': {
+      title: 'How Indian GST calculation works',
+      points: [
+        ['Exclusive vs Inclusive', 'Use Exclusive to add GST on top of your base price (Base × Rate/100). Use Inclusive when you have an MRP or total bill and need the taxable base (Gross ÷ (1 + Rate/100)).'],
+        ['CGST + SGST vs IGST', 'Intra-state supplies (seller and buyer in the same state) split GST equally into CGST and SGST. Inter-state supplies charge the full rate as IGST.'],
+        ['Verify before filing', 'Always confirm the applicable HSN/SAC slab and place-of-supply rules with your Chartered Accountant or official CBIC notifications.'],
+      ],
+      guideLink: ['#/learn/gst-basics-for-small-businesses', 'Read GST Basics Guide'],
+    },
+    'gst-invoice-generator': {
+      title: 'What a GST tax invoice should include',
+      points: [
+        ['Mandatory fields', 'Include supplier name, address, GSTIN, sequential FY invoice number, issue date, buyer details, Place of Supply, HSN/SAC codes, taxable value, and CGST/SGST or IGST breakdown.'],
+        ['Zero watermarks', 'Print directly to PDF from your browser (`Ctrl+P` / `Cmd+P` → Save as PDF) with no login required and zero BillCraft watermarks.'],
+        ['Need client saving?', 'Open the free BillCraft workspace to save clients, track payments, deduct TDS, and export GSTR-1 JSON.'],
+      ],
+      guideLink: ['#/learn/how-to-prepare-a-gst-invoice', 'Read GST Invoice Checklist'],
+    },
+    'quotation-generator': {
+      title: 'Tips for winning client approvals faster',
+      points: [
+        ['Clear scope & validity', 'Itemize deliverables clearly, specify whether GST is extra, and set a validity date (e.g. 30 days) to encourage timely decisions.'],
+        ['1-click invoice conversion', 'Inside the BillCraft workspace, convert an accepted quotation directly into a Tax Invoice without retyping line items.'],
+      ],
+      guideLink: ['#/learn/freelancer-finances-india', 'Read Freelancer Finance Guide'],
+    },
+  };
+  const g = guides[slug];
+  if (!g) return '';
+  return `
+    <section class="bc-sec bc-no-print" style="padding-top:0;">
+      <div class="bc-container">
+        <div class="bc-tool-panel">
+          <h2 style="font-size:20px;margin:0 0 14px;">${esc(g.title)}</h2>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+            ${g.points
+              .map(
+                ([h, p]) => `<div><h3 style="font-size:15px;margin:0 0 6px;">${esc(h)}</h3><p class="bc-text-sm bc-text-muted" style="margin:0;line-height:1.6;">${esc(p)}</p></div>`,
+              )
+              .join('')}
+          </div>
+          <div style="margin-top:16px;">
+            <a href="${g.guideLink[0]}" class="bc-btn bc-btn-secondary bc-btn-sm">${esc(g.guideLink[1])} ${icon('arrowRight', 14)}</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 export function renderToolsView(state, slug = '') {
   if (!slug) return renderDirectoryView(state);
   const meta = getToolMeta(slug);
@@ -731,6 +785,7 @@ export function renderToolsView(state, slug = '') {
         ${toolHtml}
       </div>
     </section>
+    ${renderToolGuideSection(slug)}
     ${renderRelatedToolsBar(slug)}
   `;
   return renderPublicShell({ state, activePath: `/tools/${slug}`, contentHtml: body });
@@ -739,6 +794,7 @@ export function renderToolsView(state, slug = '') {
 export function bindToolsEvents(root, ctx, slug = '') {
   bindPublicChrome(root, ctx);
   if (!slug) return;
+  trackEvent('tool_used', { tool: slug });
 
   if (slug === 'gst-calculator') {
     const refresh = () => {
@@ -816,6 +872,39 @@ export function bindToolsEvents(root, ctx, slug = '') {
 
   if (slug === 'upi-qr-generator') {
     const bindQrActions = () => {
+      root.querySelector('#uq-dl-png')?.addEventListener('click', () => {
+        const svgEl = root.querySelector('#uq-results svg');
+        if (!svgEl) return;
+        const svgBlob = new Blob([svgEl.outerHTML], { type: 'image/svg+xml;charset=utf-8' });
+        const svgUrl = URL.createObjectURL(svgBlob);
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 512;
+          canvas.height = 512;
+          const ctx2d = canvas.getContext('2d');
+          ctx2d.fillStyle = '#ffffff';
+          ctx2d.fillRect(0, 0, 512, 512);
+          ctx2d.imageSmoothingEnabled = false;
+          ctx2d.drawImage(img, 0, 0, 512, 512);
+          URL.revokeObjectURL(svgUrl);
+          canvas.toBlob((pngBlob) => {
+            if (!pngBlob) return;
+            const pngUrl = URL.createObjectURL(pngBlob);
+            const a = document.createElement('a');
+            a.href = pngUrl;
+            a.download = `upi-qr-${(upiState.payeeName || 'billcraft').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+            ctx.toast?.('UPI QR PNG downloaded!', 'success');
+          }, 'image/png');
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(svgUrl);
+          ctx.toast?.('PNG export failed — try SVG download.', 'warning');
+        };
+        img.src = svgUrl;
+      });
       root.querySelector('#uq-dl-svg')?.addEventListener('click', () => {
         const svgEl = root.querySelector('#uq-results svg');
         if (!svgEl) return;

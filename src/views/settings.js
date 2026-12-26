@@ -376,6 +376,15 @@ export function bindSettingsEvents(root, ctx) {
   root.querySelector('#business-settings-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
+    const rawTaxId = f.taxId.value.trim().toUpperCase();
+    const taxMode = f.defaultTaxMode.value;
+    if (rawTaxId && (taxMode === 'gst_intra' || taxMode === 'gst_inter')) {
+      const check = validateGstin(rawTaxId);
+      if (!check.valid) {
+        ctx.toast(`Invalid GSTIN: ${check.message}`, 'warning');
+        return;
+      }
+    }
     const stObj = getStateByCode(f.stateCode.value);
     ctx.updateState((s) => {
       s.business.name = f.name.value.trim();
@@ -386,7 +395,7 @@ export function bindSettingsEvents(root, ctx) {
       s.business.city = f.city.value.trim();
       s.business.stateCode = stObj?.code || '';
       s.business.state = stObj?.name || '';
-      s.business.taxId = f.taxId.value.trim().toUpperCase();
+      s.business.taxId = rawTaxId;
       s.business.pan = f.pan.value.trim().toUpperCase();
       s.business.website = f.website.value.trim();
       s.business.bankHolder = f.bankHolder.value.trim();

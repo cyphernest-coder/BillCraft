@@ -62,6 +62,15 @@ export function answerBusinessQuestion(question, state) {
     return round2(sum);
   };
 
+  const sumTotalCash = () =>
+    round2(
+      invoiceTotals.reduce((s, { doc, t }) => {
+        if (doc.payments?.length) return s + t.netCashPaid;
+        if (doc.status === 'paid') return s + t.total;
+        return s;
+      }, 0),
+    );
+
   const sumBilledForMonth = (mk) =>
     round2(invoiceTotals.filter((x) => monthKey(x.doc.issueDate) === mk).reduce((s, x) => s + x.t.total, 0));
 
@@ -82,7 +91,7 @@ export function answerBusinessQuestion(question, state) {
       title: `${overdue.length} overdue invoice(s) totaling ${formatMoney(total, cur)}`,
       answer: overdue
         .slice(0, 6)
-        .map((x) => `• ${x.doc.number} (${clientsMap.get(x.doc.clientId)?.name || 'Client'}) — ${formatMoney(x.t.balanceDue, cur)} due ${x.doc.dueDate}`)
+        .map((x) => `• ${x.doc.number} (${clientsMap.get(x.doc.clientId)?.name || x.doc.clientSnapshot?.name || 'Client'}) — ${formatMoney(x.t.balanceDue, cur)} due ${x.doc.dueDate}`)
         .join('\n'),
       range: `As of ${today}`,
       formula: 'Sum of balanceDue for non-void invoices with dueDate < today',
@@ -91,11 +100,11 @@ export function answerBusinessQuestion(question, state) {
   }
 
   // 2. Who owes money / Outstanding
-  if (q.includes('owe') || q.includes('outstanding') || q.includes('pending') || q.includes('receivable') && !q.includes('tds')) {
+  if (q.includes('owe') || q.includes('outstanding') || q.includes('pending') || (q.includes('receivable') && !q.includes('tds'))) {
     const byClient = new Map();
     for (const x of invoiceTotals) {
       if (x.t.balanceDue > 0 && x.st !== 'draft') {
-        const name = clientsMap.get(x.doc.clientId)?.name || 'Unassigned Client';
+        const name = clientsMap.get(x.doc.clientId)?.name || x.doc.clientSnapshot?.name || 'Unassigned Client';
         byClient.set(name, round2((byClient.get(name) || 0) + x.t.balanceDue));
       }
     }
@@ -115,7 +124,7 @@ export function answerBusinessQuestion(question, state) {
   // 3. TDS Receivable
   if (q.includes('tds')) {
     const tds = round2(invoiceTotals.reduce((s, x) => s + x.t.tdsTotal, 0));
-    const cash = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+    const cash = sumTotalCash();
     return {
       title: `TDS Receivable: ${formatMoney(tds, cur)}`,
       answer: `Across your ${cur} invoices, you recorded ${formatMoney(cash, cur)} in net cash received and ${formatMoney(tds, cur)} deducted as TDS (claimable against Form 26AS / AIS).`,
@@ -129,33 +138,35 @@ export function answerBusinessQuestion(question, state) {
   if (q.includes('stock') || q.includes('inventory')) {
     const products = (state.catalog || []).filter((i) => i.itemType === 'product');
     const low = products.filter((p) => Number(p.stockQty || 0) <= Number(p.minStock || 0));
-    const val = round2(products.reduce((s, p) => s + Number(p.stockQty || 0) * Number(p.purchasePrice || p.rate || 0), 0));
+    const val = round2(products.filter((p) => (p.currency || cur) === cur).reduce((s, p) => s + Number(p.stockQty || 0) * Number(p.purchasePrice || p.rate || 0), 0));
     return {
       title: low.length ? `${low.length} product(s) at or below min stock` : `All ${products.length} tracked products are stocked`,
       answer: low.length
         ? low.slice(0, 8).map((p) => `• ${p.name}: ${p.stockQty || 0} ${p.unit || 'pcs'} left (min ${p.minStock || 0})`).join('\n')
-        : `Total estimated inventory valuation: ${formatMoney(val, cur)}.`,
+        : `Total estimated inventory valuation (${cur}): ${formatMoney(val, cur)}.`,
       range: `Current snapshot`,
       formula: 'Products where stockQty ≤ minStock; valuation = Σ(stockQty × purchasePrice || rate)',
       links: [{ label: 'Products & Inventory', href: '#/catalog' }],
     };
   }
 
-  // 5. GST collected / tax
+  // 5. GST collected / tax (excludes RCM where recipient pays GST directly)
   if (q.includes('gst') || q.includes('tax') || q.includes('gstr')) {
-    const cgst = round2(invoiceTotals.reduce((s, x) => s + x.t.cgst, 0));
-    const sgst = round2(invoiceTotals.reduce((s, x) => s + x.t.sgst, 0));
-    const igst = round2(invoiceTotals.reduce((s, x) => s + x.t.igst, 0));
-    const cnTax = round2(creditNotes.reduce((s, d) => s + computeDocumentTotals(d).taxTotal, 0));
-    const dnTax = round2(debitNotes.reduce((s, d) => s + computeDocumentTotals(d).taxTotal, 0));
+    const nonRcm = invoiceTotals.filter((x) => !x.t.rcm);
+    const rcmTax = round2(invoiceTotals.filter((x) => x.t.rcm).reduce((s, x) => s + x.t.taxTotal, 0));
+    const cgst = round2(nonRcm.reduce((s, x) => s + x.t.cgst, 0));
+    const sgst = round2(nonRcm.reduce((s, x) => s + x.t.sgst, 0));
+    const igst = round2(nonRcm.reduce((s, x) => s + x.t.igst, 0));
+    const cnTax = round2(creditNotes.map(computeDocumentTotals).filter((t) => !t.rcm).reduce((s, t) => s + t.taxTotal, 0));
+    const dnTax = round2(debitNotes.map(computeDocumentTotals).filter((t) => !t.rcm).reduce((s, t) => s + t.taxTotal, 0));
     const itc = round2(purchases.reduce((s, p) => s + Number(p.taxAmount || 0), 0));
     const netOut = round2(cgst + sgst + igst - cnTax + dnTax);
     const estPayable = round2(Math.max(0, netOut - itc));
     return {
       title: `Output GST: ${formatMoney(netOut, cur)} · Est. Net Payable: ${formatMoney(estPayable, cur)}`,
-      answer: `• CGST: ${formatMoney(cgst, cur)}\n• SGST: ${formatMoney(sgst, cur)}\n• IGST: ${formatMoney(igst, cur)}\n• Credit/Debit Note Adj.: ${formatMoney(dnTax - cnTax, cur)}\n• Input Tax Credit (Purchases): ${formatMoney(itc, cur)}\n\nNote: Prepare & verify with your CA before filing on gst.gov.in.`,
+      answer: `• CGST: ${formatMoney(cgst, cur)}\n• SGST: ${formatMoney(sgst, cur)}\n• IGST: ${formatMoney(igst, cur)}\n• Credit/Debit Note Adj.: ${formatMoney(dnTax - cnTax, cur)}${rcmTax > 0 ? `\n• RCM Tax (paid by recipient, excl.): ${formatMoney(rcmTax, cur)}` : ''}\n• Input Tax Credit (Purchases): ${formatMoney(itc, cur)}\n\nNote: Prepare & verify with your CA before filing on gst.gov.in.`,
       range: `All non-void ${cur} invoices & notes`,
-      formula: '(Outward GST − Credit Note GST + Debit Note GST) − Purchase Input GST',
+      formula: '(Outward non-RCM GST − Credit Note GST + Debit Note GST) − Purchase Input GST',
       links: [{ label: 'Open GST & Tax Center', href: '#/gst-report' }],
     };
   }
@@ -163,7 +174,7 @@ export function answerBusinessQuestion(question, state) {
   // 6. Best-selling products / services
   if (q.includes('product') || q.includes('service') || q.includes('best') || q.includes('top item') || q.includes('sell')) {
     const map = new Map();
-    for (const { doc, t } of invoiceTotals) {
+    for (const { t } of invoiceTotals) {
       for (const it of t.items) {
         const key = (it.description || 'Untitled Item').trim();
         const prev = map.get(key) || { qty: 0, revenue: 0 };
@@ -223,7 +234,7 @@ export function answerBusinessQuestion(question, state) {
 
   // 9. Net Profit
   if (q.includes('profit') || q.includes('margin') || q.includes('p&l')) {
-    const collected = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+    const collected = sumTotalCash();
     const tds = round2(invoiceTotals.reduce((s, x) => s + x.t.tdsTotal, 0));
     const billed = round2(invoiceTotals.reduce((s, x) => s + x.t.total, 0) - cnTotal + dnTotal);
     const exp = round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
@@ -243,7 +254,7 @@ export function answerBusinessQuestion(question, state) {
   const thisMonthBilled = sumBilledForMonth(curM);
   const thisMonthCash = sumCashForMonth(curM);
   const totalBilled = round2(invoiceTotals.reduce((s, x) => s + x.t.total, 0) - cnTotal + dnTotal);
-  const totalCash = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+  const totalCash = sumTotalCash();
   return {
     title: `This month (${curM}): ${formatMoney(thisMonthCash, cur)} collected · ${formatMoney(thisMonthBilled, cur)} billed`,
     answer: `All-time (${curFy} included): ${formatMoney(totalCash, cur)} net cash received across ${invoiceTotals.length} non-void invoice(s) (${formatMoney(totalBilled, cur)} net billed after Credit/Debit Notes).\n\nAsk me about overdue invoices, profit, GST payable, top products, biggest expenses, TDS receivable, low stock, or month-over-month comparison!`,

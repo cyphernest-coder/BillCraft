@@ -48,7 +48,9 @@ export function isEmailOtpConfigured() {
 
 const OTP_EXPIRY_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
 let pendingOtp = null; // { email, hash, expiresAt, attempts }
+let lastOtpSent = { email: '', at: 0 };
 
 async function sha256Hex(text) {
   const c = globalThis.crypto;
@@ -83,6 +85,11 @@ export async function sendSignupOtpCode({ name, email }) {
   if (!validateEmail(cleanEmail)) return { ok: false, message: 'Please enter a valid email address.' };
   if (!isEmailOtpConfigured()) {
     return { ok: false, needsConfig: true, message: 'OTP EmailJS template is not configured yet.' };
+  }
+  const now = Date.now();
+  if (lastOtpSent.email === cleanEmail && now - lastOtpSent.at < OTP_RESEND_COOLDOWN_MS) {
+    const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - lastOtpSent.at)) / 1000);
+    return { ok: false, rateLimited: true, message: `Please wait ${waitSec}s before requesting another code.` };
   }
   const cfg = APP_CONFIG.emailjs;
   const code = generateSixDigitCode();
@@ -119,6 +126,7 @@ export async function sendSignupOtpCode({ name, email }) {
       expiresAt: Date.now() + OTP_EXPIRY_MS,
       attempts: 0,
     };
+    lastOtpSent = { email: cleanEmail, at: Date.now() };
     return { ok: true, expiresAt: pendingOtp.expiresAt };
   } catch (err) {
     return { ok: false, message: err?.message || 'Could not send verification code. Check your connection and try again.' };
@@ -149,6 +157,7 @@ export async function verifySignupOtpCode({ email, code }) {
     return { ok: false, message: `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} remaining.` };
   }
   pendingOtp = null;
+  lastOtpSent = { email: '', at: 0 };
   return { ok: true };
 }
 
@@ -354,11 +363,9 @@ async function waitForFirebaseUser(auth, fb) {
 
 async function ensureFirebase() {
   if (firebaseAuthInstance && firebaseModule) return { auth: firebaseAuthInstance, fb: firebaseModule };
-  const dynamicImport = new Function('u', 'return import(u)');
-  const [appMod, authMod] = await Promise.all([
-    dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
-    dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
-  ]);
+  const appUrl = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+  const authUrl = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+  const [appMod, authMod] = await Promise.all([import(appUrl), import(authUrl)]);
   const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(APP_CONFIG.auth.firebaseConfig);
   const auth = authMod.getAuth(app);
   firebaseAuthInstance = auth;
@@ -715,11 +722,13 @@ export function listLocalAccounts() {
 }
 
 export async function signOut() {
-  if (isFirebaseConfigured() && firebaseAuthInstance && firebaseModule) {
+  const wasCloud = currentUser?.provider === 'firebase_email' || currentUser?.provider === 'firebase_google';
+  if (isFirebaseConfigured() && (firebaseAuthInstance || wasCloud)) {
     try {
-      await firebaseModule.signOut(firebaseAuthInstance);
+      const { auth, fb } = await ensureFirebase();
+      await fb.signOut(auth);
     } catch {
-      // ignore sign out error
+      // ignore sign out error (e.g. offline)
     }
   }
   currentUser = null;

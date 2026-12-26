@@ -1,6 +1,7 @@
 import { APP_CONFIG } from '../config/pricing.js';
+import { trackEvent } from '../lib/analytics.js';
 import { getCurrentUser } from '../lib/auth.js';
-import { buildUpiUri, esc, safeUrl, todayIso, uid } from '../lib/format.js';
+import { buildUpiUri, esc, getIndianFYShort, safeUrl, todayIso, uid } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, resolveGstMode, validateGstin } from '../lib/india.js';
 import { qrSvg } from '../lib/qr.js';
@@ -53,6 +54,10 @@ function renderMiniPreview() {
   const logoSrc = safeUrl(b.logoDataUrl, true);
   const sigSrc = safeUrl(b.signatureDataUrl, true);
   const upiUri = b.upiId ? buildUpiUri({ upiId: b.upiId, payeeName: b.name || 'Your Business', amount: 1000, note: 'Test QR' }) : '';
+  const sampleNum =
+    b.numberingStyle === 'year'
+      ? `${b.invoicePrefix || 'INV'}-${new Date().getFullYear()}-${String(b.nextInvoiceSeq || 1).padStart(3, '0')}`
+      : `${b.invoicePrefix || 'INV'}/${getIndianFYShort()}/${String(b.nextInvoiceSeq || 1).padStart(3, '0')}`;
 
   return `
     <div class="bc-wiz-preview-card">
@@ -68,7 +73,7 @@ function renderMiniPreview() {
           </div>
           <div style="text-align:right;">
             <div class="${b.template === 'modern' ? 'doc-kicker-inv' : b.template === 'executive' ? 'doc-exec-pill' : 'doc-kicker'}" style="${b.template === 'executive' ? `background:${esc(accent)}` : b.template !== 'modern' ? `color:${esc(accent)}` : ''}">${isGst ? 'TAX INVOICE' : 'INVOICE'}</div>
-            <div style="font-weight:800;font-size:13px;${b.template === 'modern' || b.template === 'executive' ? 'color:#fff;' : ''}">${esc(b.invoicePrefix || 'INV')}-${new Date().getFullYear()}-${String(b.nextInvoiceSeq || 1).padStart(3, '0')}</div>
+            <div style="font-weight:800;font-size:13px;${b.template === 'modern' || b.template === 'executive' ? 'color:#fff;' : ''}">${esc(sampleNum)}</div>
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:12px;font-size:11px;">
@@ -562,15 +567,18 @@ export function bindWizardEvents(root, ctx) {
       if (!s.catalog.length && draftBiz.defaultHsn) {
         s.catalog.push({
           id: uid('cat'),
+          itemType: 'service',
           name: 'Professional Services',
           description: 'Standard consulting / project work',
           hsn: draftBiz.defaultHsn,
+          unit: 'service',
           rate: draftBiz.defaultCurrency === 'INR' ? 10000 : 500,
           taxRate: draftBiz.defaultTaxMode === 'none' ? 0 : Number(draftBiz.defaultTaxRate) || 18,
           currency: draftBiz.defaultCurrency || 'INR',
         });
       }
     });
+    trackEvent('onboarding_completed', { source: 'wizard' });
     resetWizard();
     ctx.toast('Business profile saved! Ready to build your invoice.', 'success');
     window.location.hash = createdClientId

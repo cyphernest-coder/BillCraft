@@ -12,12 +12,12 @@ let filterMode = 'all'; // 'all' | 'due' | 'b2b'
 
 export function renderClientsView(state) {
   const enriched = state.clients.map((c) => {
-    const invoices = state.documents.filter((d) => d.clientId === c.id && d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
-    const creditNotes = state.documents.filter((d) => d.clientId === c.id && d.type === 'credit_note' && getEffectiveStatus(d) !== 'void');
     const cur = c.currency || state.business.defaultCurrency || 'INR';
+    const invoices = state.documents.filter((d) => d.clientId === c.id && d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
+    const creditNotes = state.documents.filter((d) => d.clientId === c.id && d.type === 'credit_note' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
     const billed = invoices.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
     const cnSum = creditNotes.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
-    const due = invoices.reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0);
+    const due = Math.max(0, invoices.reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0) - cnSum);
     const overdueCount = invoices.filter((d) => getEffectiveStatus(d) === 'overdue').length;
     return { c, cur, billed, cnSum, due, invoicesCount: invoices.length, overdueCount };
   });
@@ -119,9 +119,7 @@ function openStatementModal(clientId, ctx) {
   const client = getClientById(clientId);
   if (!client) return;
   const s = ctx.getState();
-  const invoices = s.documents.filter((d) => d.clientId === client.id && (d.type === 'invoice' || d.type === 'debit_note'));
-  const creditNotes = s.documents.filter((d) => d.clientId === client.id && d.type === 'credit_note' && getEffectiveStatus(d) !== 'void');
-  const cnTotal = creditNotes.reduce((sum, d) => sum + computeDocumentTotals(d).total, 0);
+  const stmtDocs = s.documents.filter((d) => d.clientId === client.id && ['invoice', 'debit_note', 'credit_note'].includes(d.type));
   const host = document.getElementById('modal-host');
   host.innerHTML = `
     <div class="bc-modal-backdrop" data-modal-close>
@@ -134,8 +132,7 @@ function openStatementModal(clientId, ctx) {
           </div>
         </div>
         <div class="bc-modal-body" id="stmt-print-area">
-          ${renderClientStatementHtml(client, invoices, s.business)}
-          ${cnTotal > 0 ? `<p class="bc-text-sm bc-text-muted" style="margin-top:10px;">Note: ${creditNotes.length} Credit Note(s) totaling <strong>${esc(formatMoney(cnTotal, client.currency || s.business.defaultCurrency || 'INR'))}</strong> are issued against this customer.</p>` : ''}
+          ${renderClientStatementHtml(client, stmtDocs, s.business)}
         </div>
       </div>
     </div>`;

@@ -5,6 +5,7 @@ import {
   formatDate,
   formatMoney,
   getEffectiveStatus,
+  getGstr1Period,
   getIndianFY,
   getIndianQuarter,
   monthKey,
@@ -12,7 +13,7 @@ import {
   todayIso,
 } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
-import { formatPlaceOfSupply } from '../lib/india.js';
+import { formatPlaceOfSupply, validateGstin } from '../lib/india.js';
 import { getClientById } from '../lib/store.js';
 
 let periodFilter = 'all'; // 'all' | 'month' | 'quarter' | 'fy'
@@ -51,22 +52,28 @@ export function renderGstReportView(state) {
   let grossSum = 0;
   let b2bCount = 0;
   let rcmCount = 0;
+  let missingHsnCount = 0;
   const hsnMap = new Map();
 
   const rows = validInvoices.map((doc) => {
     const t = computeDocumentTotals(doc);
     const c = getClientById(doc.clientId) || doc.clientSnapshot;
-    taxableSum += t.taxableAmount;
-    cgstSum += t.cgst;
-    sgstSum += t.sgst;
-    igstSum += t.igst;
-    totalTaxSum += t.taxTotal;
-    grossSum += t.total;
-    if (c?.taxId) b2bCount++;
-    if (t.rcm) rcmCount++;
+    taxableSum = round2(taxableSum + t.taxableAmount);
+    grossSum = round2(grossSum + t.total);
+    if (!t.rcm) {
+      cgstSum = round2(cgstSum + t.cgst);
+      sgstSum = round2(sgstSum + t.sgst);
+      igstSum = round2(igstSum + t.igst);
+      totalTaxSum = round2(totalTaxSum + t.taxTotal);
+    } else {
+      rcmCount++;
+    }
+    if (c?.taxId && validateGstin(c.taxId).valid) b2bCount++;
 
     for (const it of t.items) {
-      const code = String(it.hsn || '9983').trim();
+      const rawCode = String(it.hsn || state.business?.defaultHsn || '').trim();
+      if (!rawCode) missingHsnCount++;
+      const code = rawCode || 'UNSPECIFIED';
       const rt = Number(it.effectiveTaxRate || 0);
       const key = `${code}|${rt}`;
       const prev = hsnMap.get(key) || { hsn: code, rate: rt, qty: 0, taxable: 0, tax: 0 };
@@ -77,6 +84,22 @@ export function renderGstReportView(state) {
     }
     return { doc, t, c };
   });
+
+  // Net Credit/Debit Notes into HSN summary so this tab matches exported GSTR-1 JSON Table 12
+  for (const nd of notesDocs) {
+    const t = computeDocumentTotals(nd);
+    const sign = nd.type === 'credit_note' ? -1 : 1;
+    for (const it of t.items) {
+      const code = String(it.hsn || state.business?.defaultHsn || '').trim() || 'UNSPECIFIED';
+      const rt = Number(it.effectiveTaxRate || 0);
+      const key = `${code}|${rt}`;
+      const prev = hsnMap.get(key) || { hsn: code, rate: rt, qty: 0, taxable: 0, tax: 0 };
+      prev.qty = round2(prev.qty + sign * Number(it.qty || 0));
+      prev.taxable = round2(prev.taxable + sign * Number(it.lineTaxable ?? it.net ?? 0));
+      prev.tax = round2(prev.tax + sign * Number(it.itemTaxAmt || 0));
+      hsnMap.set(key, prev);
+    }
+  }
 
   const hsnRows = [...hsnMap.values()].sort((a, b) => b.taxable - a.taxable);
   const periodDocs = [...validInvoices, ...notesDocs];
@@ -107,7 +130,7 @@ export function renderGstReportView(state) {
 
       <div class="bc-banner-info">
         ${icon('shield', 16)}
-        <span><strong>Preparation Report Only:</strong> BillCraft does not submit returns directly to the GST Portal. Upload the exported JSON/CSV to the official GST Offline Tool or review with your CA before filing.</span>
+        <span><strong>Preparation Report Only:</strong> BillCraft does not submit returns directly to the GST Portal. Upload the exported JSON/CSV to the official GST Offline Tool or review with your CA before filing.${missingHsnCount > 0 ? ` <strong>Note:</strong> ${missingHsnCount} line item(s) lack an HSN/SAC code and appear as <code>UNSPECIFIED</code>.` : ''}</span>
       </div>
 
       <div class="bc-toolbar" style="margin-bottom:12px;">
@@ -138,17 +161,17 @@ export function renderGstReportView(state) {
         <div class="bc-kpi-card">
           <div class="bc-kpi-label">CGST Collected</div>
           <div class="bc-kpi-val">${esc(formatMoney(cgstSum, primaryCur))}</div>
-          <div class="bc-kpi-meta">Intra-state central share</div>
+          <div class="bc-kpi-meta">Intra-state (excl. RCM)</div>
         </div>
         <div class="bc-kpi-card">
           <div class="bc-kpi-label">SGST Collected</div>
           <div class="bc-kpi-val">${esc(formatMoney(sgstSum, primaryCur))}</div>
-          <div class="bc-kpi-meta">Intra-state state share</div>
+          <div class="bc-kpi-meta">Intra-state (excl. RCM)</div>
         </div>
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">IGST / Total Output GST</div>
+          <div class="bc-kpi-label">IGST / Output GST</div>
           <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalTaxSum, primaryCur))}</div>
-          <div class="bc-kpi-meta">IGST: ${esc(formatMoney(igstSum, primaryCur))} · Gross: ${esc(formatMoney(grossSum, primaryCur))}</div>
+          <div class="bc-kpi-meta">IGST: ${esc(formatMoney(igstSum, primaryCur))}${rcmTaxSum > 0 ? ` · RCM: ${esc(formatMoney(rcmTaxSum, primaryCur))}` : ` · Gross: ${esc(formatMoney(grossSum, primaryCur))}`}</div>
         </div>
       </div>
 
@@ -200,6 +223,7 @@ export function renderGstReportView(state) {
           : activeTab === 'hsn'
             ? `<div class="bc-card">
                 <h3>HSN / SAC Summary (${hsnRows.length})</h3>
+                <p class="bc-text-xs bc-text-muted" style="margin:0 0 10px;">Net of Credit &amp; Debit Notes for the selected period.</p>
                 ${
                   hsnRows.length
                     ? `<div class="bc-table-wrap">
@@ -320,18 +344,25 @@ export function bindGstReportEvents(root, ctx) {
     });
   });
 
+  const getFilteredDocs = (s) => {
+    const curMonth = monthKey(todayIso());
+    const curQ = getIndianQuarter(todayIso());
+    const curFy = getIndianFY(todayIso());
+    const primaryCur = s.business.defaultCurrency || 'INR';
+    return s.documents.filter((d) => (d.currency || primaryCur) === primaryCur && matchPeriod(d.issueDate, curMonth, curQ, curFy));
+  };
+
   root.querySelector('[data-action="export-gst-csv"]')?.addEventListener('click', () => {
-    exportGstReportCsv(ctx.getState().documents, periodFilter);
-    ctx.toast('Exported GST register CSV.', 'success');
+    const s = ctx.getState();
+    exportGstReportCsv(getFilteredDocs(s), periodFilter);
+    ctx.toast(`Exported GST register CSV (${periodFilter}).`, 'success');
   });
 
   root.querySelector('[data-action="export-gstr1-json"]')?.addEventListener('click', () => {
     const s = ctx.getState();
-    const curMonth = monthKey(todayIso());
-    const curQ = getIndianQuarter(todayIso());
-    const curFy = getIndianFY(todayIso());
-    const filteredDocs = s.documents.filter((d) => matchPeriod(d.issueDate, curMonth, curQ, curFy));
-    exportGstr1Json(filteredDocs, s.business, s.clients, periodFilter);
+    const filteredDocs = getFilteredDocs(s);
+    const fp = periodFilter === 'month' ? getGstr1Period(todayIso()) : '';
+    exportGstr1Json(filteredDocs, s.business, s.clients, periodFilter, fp);
     ctx.toast('Exported GSTR-1 JSON (b2b, b2cs, cdnr, hsn).', 'success');
   });
 }

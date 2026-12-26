@@ -15,7 +15,8 @@ const { downloadFile } = __req("src/lib/exports.js");
 const { esc, getEffectiveStatus } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { buildReminderTemplates, mailtoUrl, whatsappUrl } = __req("src/lib/reminders.js");
-const { createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, getClientById, getDocumentById, getState, listBusinesses, setActiveUser, shouldRemindBackup, subscribe, switchBusinessWorkspace, updateState } = __req("src/lib/store.js");
+const { createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, getClientById, getDocumentById, getState, listBusinesses, setActiveUser, shouldRemindBackup, subscribe, subscribeStorageError, switchBusinessWorkspace, updateState } = __req("src/lib/store.js");
+const { trackEvent } = __req("src/lib/analytics.js");
 const { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } = __req("src/lib/cloud_sync.js");
 const { setPageMeta } = __req("src/components/seo.js");
 const { getArticleBySlug } = __req("src/data/articles.js");
@@ -33,7 +34,7 @@ const { renderHelpView } = __req("src/views/help.js");
 const { bindLandingEvents, renderLandingView } = __req("src/views/landing.js");
 const { bindPaymentsEvents, renderPaymentsView } = __req("src/views/payments.js");
 const { bindPublicPayEvents, renderPublicPayView } = __req("src/views/pay_view.js");
-const { bindPublicPageEvents, renderAboutPage, renderArticlePage, renderLearnHubPage, renderPrivacyPage, renderProductPage, renderReferralPage, renderSnapshotPage, renderSolutionsPage } = __req("src/views/public_pages.js");
+const { bindPublicPageEvents, renderAboutPage, renderArticlePage, renderLearnHubPage, renderPrivacyPage, renderProductPage, renderReferralPage, renderSnapshotPage, renderSolutionsPage, renderTermsPage } = __req("src/views/public_pages.js");
 const { bindRecurringEvents, renderRecurringView } = __req("src/views/recurring.js");
 const { bindReportsEvents, renderReportsView } = __req("src/views/reports.js");
 const { bindSettingsEvents, renderSettingsView } = __req("src/views/settings.js");
@@ -505,6 +506,17 @@ function render() {
     return;
   }
 
+  if (path === '/terms') {
+    setPageMeta({
+      title: 'Terms of Service — BillCraft',
+      description: 'Plain-language terms covering BillCraft free software scope, local storage, backups, GST disclaimers, acceptable use, and account deletion.',
+      canonicalPath: 'terms',
+    });
+    root.innerHTML = renderTermsPage(getState());
+    bindPublicPageEvents(root, ctx, 'terms');
+    return;
+  }
+
   if (path === '/snapshot') {
     setPageMeta({
       title: 'Monthly Business Snapshot — Printable Financial Summary | BillCraft',
@@ -639,13 +651,44 @@ function render() {
   root.querySelector('#side-biz-select')?.addEventListener('change', (e) => {
     const val = e.target.value;
     if (val === '__new__') {
-      const name = window.prompt('Enter new business name:');
-      if (name && name.trim()) {
-        createBusinessWorkspace(name.trim());
-        showToast(`Created workspace "${name.trim()}".`, 'success');
-      } else {
+      const host = document.getElementById('modal-host');
+      if (!host) {
         render();
+        return;
       }
+      host.innerHTML = `
+        <div class="bc-modal-backdrop" data-modal-close>
+          <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="New Business Workspace">
+            <div class="bc-modal-head">
+              <h2 class="bc-modal-title">New Business Workspace</h2>
+              <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+            </div>
+            <form class="bc-modal-body bc-form-stack" id="quick-new-biz-form">
+              <p class="bc-text-sm bc-text-muted" style="margin:0;">Create an isolated workspace with separate GSTIN, clients, invoices, and inventory.</p>
+              <label class="bc-field"><span>Business Name *</span><input type="text" name="bizName" class="bc-input" required placeholder="e.g. Second Retail Co" autofocus /></label>
+              <div class="bc-modal-foot">
+                <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
+                <button type="submit" class="bc-btn bc-btn-primary">Create Workspace</button>
+              </div>
+            </form>
+          </div>
+        </div>`;
+      host.querySelectorAll('[data-modal-close]').forEach((el) =>
+        el.addEventListener('click', (ev) => {
+          if (ev.target === el || el.closest('button[data-modal-close]')) {
+            host.innerHTML = '';
+            render();
+          }
+        }),
+      );
+      host.querySelector('#quick-new-biz-form')?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const name = ev.target.bizName.value.trim();
+        if (!name) return;
+        host.innerHTML = '';
+        createBusinessWorkspace(name);
+        showToast(`Created workspace "${name}".`, 'success');
+      });
       return;
     }
     switchBusinessWorkspace(val);
@@ -688,7 +731,7 @@ function render() {
     window.location.hash = '#/auth?next=/dashboard';
   });
   root.querySelector('#theme-toggle-btn')?.addEventListener('click', () => {
-    updateState((s) => (s.ui.theme = s.ui.theme === 'dark' ? 'light' : 'dark'));
+    updateState((s) => (s.ui.theme = s.ui.theme === 'dark' ? 'light' : 'dark'), { uiOnly: true });
   });
 }
 
@@ -698,19 +741,41 @@ window.addEventListener('hashchange', () => {
   window.scrollTo(0, 0);
 });
 
+// Close active app modals via Escape key for accessibility
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const host = document.getElementById('modal-host');
+    if (host && host.innerHTML.trim()) {
+      host.innerHTML = '';
+    }
+  }
+});
+
+let lastStorageToastAt = 0;
+subscribeStorageError(() => {
+  const now = Date.now();
+  if (now - lastStorageToastAt < 4000) return;
+  lastStorageToastAt = now;
+  showToast('Browser storage is full! Export a JSON backup and remove large logos/old data.', 'error');
+});
+
 subscribeAuth((user) => {
   setActiveUser(user);
 });
 
 let autoSyncTimer = null;
 let lastPushedSyncStamp = '';
+let lastObservedEditStamp = getState()?.lastLocalEditAt || '';
 
 subscribe((st) => {
   if (canUseCloudSync() && isAutoSyncEnabled()) {
-    const stamp = st?.lastCloudSyncAt || '';
-    if (stamp !== lastPushedSyncStamp) {
-      lastPushedSyncStamp = stamp;
-    } else {
+    const syncStamp = st?.lastCloudSyncAt || '';
+    const editStamp = st?.lastLocalEditAt || '';
+    if (syncStamp !== lastPushedSyncStamp) {
+      lastPushedSyncStamp = syncStamp;
+      lastObservedEditStamp = editStamp;
+    } else if (editStamp && editStamp !== lastObservedEditStamp) {
+      lastObservedEditStamp = editStamp;
       clearTimeout(autoSyncTimer);
       autoSyncTimer = setTimeout(() => {
         if (canUseCloudSync() && isAutoSyncEnabled() && getSyncStatus().state !== 'syncing') {
@@ -729,6 +794,7 @@ subscribe((st) => {
   render();
 });
 
+trackEvent('app_boot');
 document.addEventListener('DOMContentLoaded', () => render());
 if (document.readyState !== 'loading') render();
 
@@ -925,7 +991,9 @@ function isEmailOtpConfigured() {
 
 const OTP_EXPIRY_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
 let pendingOtp = null; // { email, hash, expiresAt, attempts }
+let lastOtpSent = { email: '', at: 0 };
 
 async function sha256Hex(text) {
   const c = globalThis.crypto;
@@ -960,6 +1028,11 @@ async function sendSignupOtpCode({ name, email }) {
   if (!validateEmail(cleanEmail)) return { ok: false, message: 'Please enter a valid email address.' };
   if (!isEmailOtpConfigured()) {
     return { ok: false, needsConfig: true, message: 'OTP EmailJS template is not configured yet.' };
+  }
+  const now = Date.now();
+  if (lastOtpSent.email === cleanEmail && now - lastOtpSent.at < OTP_RESEND_COOLDOWN_MS) {
+    const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - lastOtpSent.at)) / 1000);
+    return { ok: false, rateLimited: true, message: `Please wait ${waitSec}s before requesting another code.` };
   }
   const cfg = APP_CONFIG.emailjs;
   const code = generateSixDigitCode();
@@ -996,6 +1069,7 @@ async function sendSignupOtpCode({ name, email }) {
       expiresAt: Date.now() + OTP_EXPIRY_MS,
       attempts: 0,
     };
+    lastOtpSent = { email: cleanEmail, at: Date.now() };
     return { ok: true, expiresAt: pendingOtp.expiresAt };
   } catch (err) {
     return { ok: false, message: err?.message || 'Could not send verification code. Check your connection and try again.' };
@@ -1026,6 +1100,7 @@ async function verifySignupOtpCode({ email, code }) {
     return { ok: false, message: `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} remaining.` };
   }
   pendingOtp = null;
+  lastOtpSent = { email: '', at: 0 };
   return { ok: true };
 }
 
@@ -1231,11 +1306,9 @@ async function waitForFirebaseUser(auth, fb) {
 
 async function ensureFirebase() {
   if (firebaseAuthInstance && firebaseModule) return { auth: firebaseAuthInstance, fb: firebaseModule };
-  const dynamicImport = new Function('u', 'return import(u)');
-  const [appMod, authMod] = await Promise.all([
-    dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
-    dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
-  ]);
+  const appUrl = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+  const authUrl = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+  const [appMod, authMod] = await Promise.all([import(appUrl), import(authUrl)]);
   const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(APP_CONFIG.auth.firebaseConfig);
   const auth = authMod.getAuth(app);
   firebaseAuthInstance = auth;
@@ -1592,11 +1665,13 @@ function listLocalAccounts() {
 }
 
 async function signOut() {
-  if (isFirebaseConfigured() && firebaseAuthInstance && firebaseModule) {
+  const wasCloud = currentUser?.provider === 'firebase_email' || currentUser?.provider === 'firebase_google';
+  if (isFirebaseConfigured() && (firebaseAuthInstance || wasCloud)) {
     try {
-      await firebaseModule.signOut(firebaseAuthInstance);
+      const { auth, fb } = await ensureFirebase();
+      await fb.signOut(auth);
     } catch {
-      // ignore sign out error
+      // ignore sign out error (e.g. offline)
     }
   }
   currentUser = null;
@@ -1922,7 +1997,7 @@ function toGstrDate(iso) {
  */
 function buildGstr1Json(documents, business, clients = [], fp = getGstr1Period(todayIso())) {
   const sellerGstin = String(business?.taxId || '').trim().toUpperCase();
-  const sellerPos = business?.stateCode || validateGstin(sellerGstin).stateCode || '29';
+  const sellerPos = String(business?.stateCode || validateGstin(sellerGstin).stateCode || '29').padStart(2, '0');
   const clientMap = new Map(clients.map((c) => [c.id, c]));
 
   const b2bMap = new Map();
@@ -1941,7 +2016,13 @@ function buildGstr1Json(documents, business, clients = [], fp = getGstr1Period(t
     const ctin = String(client?.taxId || '').trim().toUpperCase();
     const isB2b = validateGstin(ctin).valid;
     const pos = String(doc.placeOfSupply || client?.stateCode || validateGstin(ctin).stateCode || sellerPos).padStart(2, '0');
-    const isInter = doc.taxMode === 'gst_inter' || pos !== sellerPos;
+    // Respect explicit taxMode on the saved document so GSTR-1 matches issued invoice PDFs.
+    const isInter =
+      doc.taxMode === 'gst_inter'
+        ? true
+        : doc.taxMode === 'gst_intra'
+          ? false
+          : pos !== sellerPos;
     const sign = doc.type === 'credit_note' ? -1 : 1;
 
     // Group invoice items by effective GST slab
@@ -1962,7 +2043,7 @@ function buildGstr1Json(documents, business, clients = [], fp = getGstr1Period(t
       rateBuckets.set(rt, prev);
 
       // HSN/SAC summary
-      const hsnCode = String(it.hsn || business?.defaultHsn || '998314').trim();
+      const hsnCode = String(it.hsn || business?.defaultHsn || '').trim() || 'UNSPECIFIED';
       const hsnKey = `${hsnCode}|${rt}`;
       const hPrev = hsnMap.get(hsnKey) || { hsn_sc: hsnCode, desc: String(it.description || '').slice(0, 30), uqc: 'OTH', qty: 0, val: 0, txval: 0, iamt: 0, camt: 0, samt: 0, rt };
       hPrev.qty = round2(hPrev.qty + sign * Number(it.qty || 0));
@@ -2027,6 +2108,18 @@ function buildGstr1Json(documents, business, clients = [], fp = getGstr1Period(t
         rchrg: t.rcm ? 'Y' : 'N',
         itms,
       });
+    } else {
+      // Unregistered (B2C) Credit/Debit Notes adjust Table 7 (b2cs) so B2CS matches HSN summary.
+      for (const [rt, b] of rateBuckets.entries()) {
+        const sply_ty = isInter ? 'INTER' : 'INTRA';
+        const key = `${sply_ty}|${pos}|${rt}`;
+        const prev = b2csMap.get(key) || { sply_ty, pos, typ: 'OE', rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+        prev.txval = round2(prev.txval + sign * b.txval);
+        prev.iamt = round2(prev.iamt + sign * b.iamt);
+        prev.camt = round2(prev.camt + sign * b.camt);
+        prev.samt = round2(prev.samt + sign * b.samt);
+        b2csMap.set(key, prev);
+      }
     }
   }
 
@@ -2046,8 +2139,10 @@ function buildGstr1Json(documents, business, clients = [], fp = getGstr1Period(t
   };
 }
 
-function exportGstr1Json(documents, business, clients = [], periodLabel = 'all') {
-  const fp = getGstr1Period(todayIso());
+function exportGstr1Json(documents, business, clients = [], periodLabel = 'all', fpOverride = '') {
+  const validDocs = (documents || []).filter((d) => ['invoice', 'credit_note', 'debit_note'].includes(d.type) && getEffectiveStatus(d) !== 'void');
+  const inferredDate = validDocs.length ? validDocs.map((d) => d.issueDate).filter(Boolean).sort().at(-1) : todayIso();
+  const fp = /^\d{6}$/.test(fpOverride) ? fpOverride : getGstr1Period(inferredDate || todayIso());
   const payload = buildGstr1Json(documents, business, clients, fp);
   const slug = String(periodLabel).toLowerCase().replace(/[^a-z0-9]+/g, '-');
   downloadFile(`billcraft-gstr1-${fp}-${slug}.json`, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
@@ -2080,14 +2175,24 @@ function computeGstr3bSummary(documents = [], purchases = [], primaryCur = 'INR'
   }
   for (const cn of cns) {
     const t = computeDocumentTotals(cn);
-    taxableOut = round2(taxableOut - t.taxableAmount);
+    if (t.rcm) {
+      rcmOut = round2(rcmOut - t.taxableAmount);
+      continue;
+    }
+    if (cn.taxMode === 'none' || t.taxTotal === 0) exemptOut = round2(exemptOut - t.taxableAmount);
+    else taxableOut = round2(taxableOut - t.taxableAmount);
     cgstOut = round2(cgstOut - t.cgst);
     sgstOut = round2(sgstOut - t.sgst);
     igstOut = round2(igstOut - t.igst);
   }
   for (const dn of dns) {
     const t = computeDocumentTotals(dn);
-    taxableOut = round2(taxableOut + t.taxableAmount);
+    if (t.rcm) {
+      rcmOut = round2(rcmOut + t.taxableAmount);
+      continue;
+    }
+    if (dn.taxMode === 'none' || t.taxTotal === 0) exemptOut = round2(exemptOut + t.taxableAmount);
+    else taxableOut = round2(taxableOut + t.taxableAmount);
     cgstOut = round2(cgstOut + t.cgst);
     sgstOut = round2(sgstOut + t.sgst);
     igstOut = round2(igstOut + t.igst);
@@ -2417,7 +2522,7 @@ function computeDocumentTotals(doc) {
       });
     }
 
-    if (taxTotal > 0 || fallbackRate > 0) {
+    if (taxTotal > 0 || (!hasLineTax && fallbackRate > 0)) {
       if (taxMode === 'gst_intra') {
         cgst = round2(taxTotal / 2);
         sgst = round2(taxTotal - cgst);
@@ -2889,6 +2994,17 @@ const LICENSE_KEY = 'billcraft_license_v1';
 
 let activeUserId = null;
 let activeBusinessId = 'default';
+let lastUserInfo = null;
+const storageErrorListeners = new Set();
+
+function subscribeStorageError(fn) {
+  storageErrorListeners.add(fn);
+  return () => storageErrorListeners.delete(fn);
+}
+
+function emitStorageError(err) {
+  for (const fn of storageErrorListeners) fn(err);
+}
 
 const DOC_TYPE_META = {
   invoice: { label: 'Tax Invoice', short: 'Invoice', prefixKey: 'invoicePrefix', seqKey: 'nextInvoiceSeq', defaultPrefix: 'INV' },
@@ -2985,6 +3101,7 @@ function createEmptyState(user = null) {
     onboardingComplete: false,
     lastBackupAt: '',
     lastCloudSyncAt: '',
+    lastLocalEditAt: '',
     ui: { theme: 'light', pricingCurrency: 'INR', pricingCycle: 'annual' },
     business: b,
     clients: [],
@@ -3010,6 +3127,7 @@ function normalizeState(parsed) {
     schemaVersion: 2,
     lastBackupAt: parsed.lastBackupAt || '',
     lastCloudSyncAt: parsed.lastCloudSyncAt || '',
+    lastLocalEditAt: parsed.lastLocalEditAt || '',
     ui: { ...base.ui, ...(parsed.ui || {}) },
     business: { ...defaultBusiness(), ...(parsed.business || {}) },
     clients: Array.isArray(parsed.clients) ? parsed.clients : [],
@@ -3044,8 +3162,8 @@ function writeBizIndex(list, userId = activeUserId) {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(bizIndexKey(userId), JSON.stringify(list));
-  } catch {
-    // ignore storage quota errors
+  } catch (err) {
+    emitStorageError(err);
   }
 }
 
@@ -3067,7 +3185,7 @@ function createBusinessWorkspace(name) {
   idx.push({ id, name: cleanName, createdAt: todayIso() });
   writeBizIndex(idx);
   activeBusinessId = id;
-  state = createEmptyState(null);
+  state = createEmptyState(lastUserInfo);
   state.business.name = cleanName;
   persist();
   notify();
@@ -3079,7 +3197,7 @@ function switchBusinessWorkspace(bizId) {
   const target = idx.find((b) => b.id === bizId);
   if (!target) return false;
   activeBusinessId = target.id;
-  state = loadStateForUser({ uid: activeUserId });
+  state = loadStateForUser(lastUserInfo || { uid: activeUserId });
   if (!state.business.name && target.name && target.name !== 'Primary Business') {
     state.business.name = target.name;
   }
@@ -3104,7 +3222,7 @@ let state = createEmptyState(null);
 const listeners = new Set();
 
 function persist() {
-  if (typeof localStorage === 'undefined') return;
+  if (typeof localStorage === 'undefined') return true;
   try {
     localStorage.setItem(storageKeyForUser(), JSON.stringify(state));
     // Keep business switcher name synced with business profile
@@ -3114,8 +3232,10 @@ function persist() {
       cur.name = state.business.name;
       writeBizIndex(idx);
     }
-  } catch {
-    // ignore storage quota errors
+    return true;
+  } catch (err) {
+    emitStorageError(err);
+    return false;
   }
 }
 
@@ -3128,6 +3248,7 @@ function notify() {
  */
 function setActiveUser(user) {
   activeUserId = user?.uid || null;
+  lastUserInfo = user ? { uid: user.uid, name: user.name || '', email: user.email || '' } : null;
   activeBusinessId = 'default';
   const idx = readBizIndex(activeUserId);
   if (!idx.some((b) => b.id === activeBusinessId)) {
@@ -3157,8 +3278,14 @@ function logAudit(action, detail = '') {
   if (state.auditLog.length > 200) state.auditLog = state.auditLog.slice(0, 200);
 }
 
-function updateState(mutator) {
+function updateState(mutator, opts = {}) {
+  const prevSync = state.lastCloudSyncAt;
+  const prevUi = JSON.stringify(state.ui);
   mutator(state);
+  const onlyUiChanged = opts.uiOnly || (prevUi !== JSON.stringify(state.ui) && prevSync === state.lastCloudSyncAt && opts.skipEditStamp);
+  if (!opts.uiOnly && !opts.skipEditStamp && state.lastCloudSyncAt === prevSync && !onlyUiChanged) {
+    state.lastLocalEditAt = new Date().toISOString();
+  }
   persist();
   notify();
 }
@@ -3173,13 +3300,41 @@ function generateNextNumber(type = 'invoice', refIso = todayIso()) {
   const b = state.business;
   const meta = DOC_TYPE_META[type] || DOC_TYPE_META.invoice;
   const prefix = String(b[meta.prefixKey] || meta.defaultPrefix).toUpperCase();
-  const seq = Math.max(1, Number(b[meta.seqKey]) || 1);
-  if (b.numberingStyle === 'year') {
-    const year = String(refIso || todayIso()).slice(0, 4);
-    return `${prefix}-${year}-${String(seq).padStart(3, '0')}`;
+  let seq = Math.max(1, Number(b[meta.seqKey]) || 1);
+  const existingNumbers = new Set((state.documents || []).map((d) => String(d.number || '').trim().toUpperCase()));
+  const formatCandidate = (n) => {
+    if (b.numberingStyle === 'year') {
+      const year = String(refIso || todayIso()).slice(0, 4);
+      return `${prefix}-${year}-${String(n).padStart(3, '0')}`;
+    }
+    const fyShort = getIndianFYShort(refIso);
+    return `${prefix}/${fyShort}/${String(n).padStart(3, '0')}`;
+  };
+  let candidate = formatCandidate(seq);
+  let guard = 0;
+  while (existingNumbers.has(candidate.toUpperCase()) && guard < 10000) {
+    seq++;
+    candidate = formatCandidate(seq);
+    guard++;
   }
-  const fyShort = getIndianFYShort(refIso);
-  return `${prefix}/${fyShort}/${String(seq).padStart(3, '0')}`;
+  return candidate;
+}
+
+function reconcileDocumentSequences(s) {
+  for (const meta of Object.values(DOC_TYPE_META)) {
+    const prefix = String(s.business[meta.prefixKey] || meta.defaultPrefix).toUpperCase();
+    let maxSeq = Math.max(0, (Number(s.business[meta.seqKey]) || 1) - 1);
+    for (const d of s.documents || []) {
+      const num = String(d.number || '').toUpperCase();
+      if (!num.startsWith(prefix)) continue;
+      const m = num.match(/(\d+)$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      }
+    }
+    s.business[meta.seqKey] = maxSeq + 1;
+  }
 }
 
 function bumpSequence(type = 'invoice') {
@@ -3268,6 +3423,8 @@ function saveDocument(docData, isNew = false) {
       } else {
         clean.createdAt = todayIso();
         s.documents.unshift(clean);
+        bumpSequence(clean.type);
+        logAudit(`Created ${DOC_TYPE_META[clean.type]?.short || clean.type}`, `${clean.number}`);
       }
     }
   });
@@ -3280,6 +3437,7 @@ function convertDocToInvoice(docId) {
   updateState((s) => {
     const number = generateNextNumber('invoice');
     const dueDays = Math.max(0, Number(s.business.defaultTermsDays) || 14);
+    const client = s.clients.find((c) => c.id === src.clientId) || null;
     const inv = {
       ...JSON.parse(JSON.stringify(src)),
       id: newInvId,
@@ -3290,11 +3448,31 @@ function convertDocToInvoice(docId) {
       status: 'sent',
       payments: [],
       convertedFrom: src.number,
+      clientSnapshot: client
+        ? { name: client.name, taxId: client.taxId || '', state: client.state || '', stateCode: client.stateCode || '', address: client.address || '', email: client.email || '', phone: client.phone || '' }
+        : src.clientSnapshot || null,
+      businessSnapshot: {
+        name: s.business.name || '',
+        taxId: s.business.taxId || '',
+        pan: s.business.pan || '',
+        state: s.business.state || '',
+        stateCode: s.business.stateCode || '',
+        address: s.business.address || '',
+        city: s.business.city || '',
+      },
       createdAt: todayIso(),
       updatedAt: todayIso(),
     };
     s.documents.unshift(inv);
     bumpSequence('invoice');
+    // Auto-decrement inventory stock when converting a quote/proforma/challan into a tax invoice
+    if (s.automations?.autoDecrementStock !== false) {
+      for (const it of inv.items || []) {
+        if (it.catalogItemId) {
+          adjustStock(it.catalogItemId, -(Number(it.qty) || 0), 'Invoice conversion', inv.number);
+        }
+      }
+    }
     const srcRef = s.documents.find((d) => d.id === docId);
     if (srcRef) srcRef.status = srcRef.type === 'challan' ? 'converted' : 'accepted';
     logAudit('Converted to Invoice', `${src.number} → ${number}`);
@@ -3462,6 +3640,7 @@ function importJsonBackup(jsonText, mode = 'overwrite') {
       const c = mergeById(s.clients, parsed.data.clients);
       const sup = mergeById(s.suppliers, parsed.data.suppliers);
       const cat = mergeById(s.catalog, parsed.data.catalog);
+      const stk = mergeById(s.stockMovements, parsed.data.stockMovements);
       const docs = mergeById(s.documents, parsed.data.documents);
       const exp = mergeById(s.expenses, parsed.data.expenses);
       const pur = mergeById(s.purchases, parsed.data.purchases);
@@ -3470,6 +3649,7 @@ function importJsonBackup(jsonText, mode = 'overwrite') {
       s.clients = c.merged;
       s.suppliers = sup.merged;
       s.catalog = cat.merged;
+      s.stockMovements = stk.merged.slice(0, 300);
       s.documents = docs.merged;
       s.expenses = exp.merged;
       s.purchases = pur.merged;
@@ -3478,13 +3658,15 @@ function importJsonBackup(jsonText, mode = 'overwrite') {
       if (!s.business.name && parsed.data.business.name) {
         s.business = { ...defaultBusiness(), ...parsed.data.business };
       }
+      reconcileDocumentSequences(s);
       summary = `Merged ${docs.added} docs, ${c.added} clients, ${cat.added} items.`;
       logAudit('Merged Backup', summary);
     });
     return summary;
   }
   replaceState(parsed.data);
-  updateState(() => {
+  updateState((s) => {
+    reconcileDocumentSequences(s);
     logAudit('Restored Backup', `Overwrite from v${parsed.version} (${parsed.data.documents.length} docs)`);
   });
   return `Restored ${parsed.data.documents.length} docs and ${parsed.data.clients.length} clients.`;
@@ -3492,6 +3674,7 @@ function importJsonBackup(jsonText, mode = 'overwrite') {
 
 Object.defineProperty(__exp, "STORAGE_KEY", { get: () => BASE_STORAGE_KEY, enumerable: true });
 Object.defineProperty(__exp, "LICENSE_KEY", { get: () => LICENSE_KEY, enumerable: true });
+Object.defineProperty(__exp, "subscribeStorageError", { get: () => subscribeStorageError, enumerable: true });
 Object.defineProperty(__exp, "defaultBusiness", { get: () => defaultBusiness, enumerable: true });
 Object.defineProperty(__exp, "defaultAutomations", { get: () => defaultAutomations, enumerable: true });
 Object.defineProperty(__exp, "createEmptyState", { get: () => createEmptyState, enumerable: true });
@@ -3787,6 +3970,34 @@ Object.defineProperty(__exp, "decodePayPayload", { get: () => decodePayPayload, 
 Object.defineProperty(__exp, "buildStatelessPayUrl", { get: () => buildStatelessPayUrl, enumerable: true });
 
   };
+  __mods["src/lib/analytics.js"] = function(__exp, __req) {
+/**
+ * Privacy-conscious product event measurement helper.
+ * Emits ONLY non-sensitive event names and coarse category labels to window.dataLayer.
+ * Never transmits invoice amounts, client names, GSTINs, emails, or financial records.
+ */
+function trackEvent(eventName, params = {}) {
+  try {
+    if (typeof window === 'undefined') return;
+    const safeEvent = String(eventName || '').replace(/[^a-z0-9_]/gi, '_').slice(0, 48);
+    if (!safeEvent) return;
+    const allowedKeys = ['tool', 'doc_type', 'format', 'template', 'source', 'step', 'category'];
+    const safeParams = {};
+    for (const key of allowedKeys) {
+      if (params[key] !== undefined && params[key] !== null && params[key] !== '') {
+        safeParams[key] = String(params[key]).slice(0, 64);
+      }
+    }
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({ event: safeEvent, ...safeParams });
+  } catch {
+    // Analytics must never interrupt user workflows.
+  }
+}
+
+Object.defineProperty(__exp, "trackEvent", { get: () => trackEvent, enumerable: true });
+
+  };
   __mods["src/lib/cloud_sync.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
 const { getCurrentUser, isFirebaseConfigured } = __req("src/lib/auth.js");
@@ -3799,7 +4010,11 @@ const { getActiveBusinessId, getState, replaceState, updateState } = __req("src/
  * - Never silently deletes or overwrites local data without explicit timestamp checks or user choice.
  */
 
-const SYNC_PREF_KEY = 'billcraft_cloud_sync_pref_v1';
+const SYNC_PREF_KEY_PREFIX = 'billcraft_cloud_sync_pref_v2';
+
+function syncPrefKey(uid = getCurrentUser()?.uid) {
+  return uid ? `${SYNC_PREF_KEY_PREFIX}_${uid}` : '';
+}
 
 let firestoreCache = null;
 let lastStatus = { state: 'local', message: 'Local storage only', syncedAt: '' };
@@ -3821,8 +4036,10 @@ function getSyncStatus() {
 
 function isAutoSyncEnabled() {
   if (typeof localStorage === 'undefined') return false;
+  const key = syncPrefKey();
+  if (!key) return false;
   try {
-    return localStorage.getItem(SYNC_PREF_KEY) === 'on';
+    return localStorage.getItem(key) === 'on';
   } catch {
     return false;
   }
@@ -3830,8 +4047,10 @@ function isAutoSyncEnabled() {
 
 function setAutoSyncEnabled(enabled) {
   if (typeof localStorage === 'undefined') return;
+  const key = syncPrefKey();
+  if (!key) return;
   try {
-    localStorage.setItem(SYNC_PREF_KEY, enabled ? 'on' : 'off');
+    localStorage.setItem(key, enabled ? 'on' : 'off');
   } catch {
     // ignore quota errors
   }
@@ -3848,13 +4067,18 @@ function canUseCloudSync() {
 
 async function ensureFirestore() {
   if (firestoreCache) return firestoreCache;
-  const dynamicImport = new Function('u', 'return import(u)');
-  const appMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');
-  const fsMod = await dynamicImport('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');
+  const appUrl = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+  const fsUrl = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+  const [appMod, fsMod] = await Promise.all([import(appUrl), import(fsUrl)]);
   const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(APP_CONFIG.auth.firebaseConfig);
   const db = fsMod.getFirestore(app);
   firestoreCache = { db, fs: fsMod };
   return firestoreCache;
+}
+
+function utf8ByteLength(str) {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).byteLength;
+  return str.length * 2;
 }
 
 function friendlyFirestoreError(err) {
@@ -3874,7 +4098,7 @@ function friendlyFirestoreError(err) {
 
 async function pushWorkspaceToCloud() {
   if (!canUseCloudSync()) {
-    return { ok: false, message: 'Sign in with Google or Cloud Email/Password to use Cloud Sync.' };
+    return { ok: false, message: 'Sign in with Google or verified Cloud Email/Password to use Cloud Sync.' };
   }
   const user = getCurrentUser();
   const bizId = getActiveBusinessId() || 'default';
@@ -3883,13 +4107,13 @@ async function pushWorkspaceToCloud() {
     const { db, fs } = await ensureFirestore();
     const state = getState();
     const nowIso = new Date().toISOString();
-    // Strip large inline image data URLs only if > 900KB safety cap (Firestore doc limit is 1MB)
     const payload = JSON.parse(JSON.stringify(state));
-    const jsonSize = JSON.stringify(payload).length;
-    if (jsonSize > 900000) {
+    // Measure actual UTF-8 byte size (Firestore doc cap is 1 MiB; keep 900 KB safety ceiling)
+    const byteSize = utf8ByteLength(JSON.stringify(payload));
+    if (byteSize > 900000) {
       return {
         ok: false,
-        message: 'Workspace exceeds Firestore 1 MB single-document limit. Remove huge uploaded logos or use JSON v2.0 backup.',
+        message: 'Workspace exceeds Firestore 1 MB single-document limit. Remove large uploaded logos or use JSON v2.0 backup.',
       };
     }
     const ref = fs.doc(db, 'users', user.uid, 'workspaces', bizId);
@@ -3901,7 +4125,7 @@ async function pushWorkspaceToCloud() {
     });
     updateState((s) => {
       s.lastCloudSyncAt = nowIso;
-    });
+    }, { skipEditStamp: true });
     emitStatus({ state: 'synced', message: 'Synced to cloud', syncedAt: nowIso });
     return { ok: true, syncedAt: nowIso, message: 'Workspace saved to Firebase Cloud Firestore!' };
   } catch (err) {
@@ -3913,7 +4137,7 @@ async function pushWorkspaceToCloud() {
 
 async function pullWorkspaceFromCloud() {
   if (!canUseCloudSync()) {
-    return { ok: false, message: 'Sign in with Google or Cloud Email/Password to use Cloud Sync.' };
+    return { ok: false, message: 'Sign in with Google or verified Cloud Email/Password to use Cloud Sync.' };
   }
   const user = getCurrentUser();
   const bizId = getActiveBusinessId() || 'default';
@@ -3942,12 +4166,12 @@ async function pullWorkspaceFromCloud() {
 }
 
 /**
- * Smart sync: compares cloud updatedAt vs local lastCloudSyncAt so it never
- * silently wipes newer local changes.
+ * Smart sync: compares cloud updatedAt vs local lastCloudSyncAt / lastLocalEditAt
+ * so it never silently wipes newer local changes.
  */
 async function syncWorkspaceSmart() {
   if (!canUseCloudSync()) {
-    return { ok: false, message: 'Sign in with Google or Cloud Email/Password first.' };
+    return { ok: false, message: 'Sign in with Google or verified Cloud Email/Password first.' };
   }
   const user = getCurrentUser();
   const bizId = getActiveBusinessId() || 'default';
@@ -3963,13 +4187,14 @@ async function syncWorkspaceSmart() {
     }
     const cloud = snap.data();
     const cloudAt = Date.parse(cloud?.updatedAt || '') || 0;
-    const localAt = Date.parse(localState?.lastCloudSyncAt || '') || 0;
+    const localSyncAt = Date.parse(localState?.lastCloudSyncAt || '') || 0;
+    const localEditAt = Date.parse(localState?.lastLocalEditAt || '') || 0;
     if (!localHasData && cloud?.data) {
       replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt || new Date().toISOString() });
       emitStatus({ state: 'synced', message: 'Pulled from cloud', syncedAt: cloud.updatedAt || '' });
       return { ok: true, action: 'pulled', message: 'Loaded your workspace from Cloud Firestore!' };
     }
-    if (cloudAt > 0 && localAt === 0 && localHasData) {
+    if (cloudAt > 0 && localSyncAt === 0 && localHasData) {
       emitStatus({ state: 'ready', message: 'Conflict: choose Push or Pull' });
       return {
         ok: false,
@@ -3978,7 +4203,16 @@ async function syncWorkspaceSmart() {
         message: 'Both this browser and Cloud Firestore have unsynced data. Choose "Push → Cloud" to keep local or "Pull ← Cloud" to load cloud.',
       };
     }
-    if (cloudAt > localAt && localAt > 0 && cloud?.data) {
+    if (cloudAt > localSyncAt && localSyncAt > 0 && localEditAt > localSyncAt) {
+      emitStatus({ state: 'ready', message: 'Conflict: choose Push or Pull' });
+      return {
+        ok: false,
+        conflict: true,
+        updatedAt: cloud.updatedAt || '',
+        message: 'Both local and cloud copies changed since your last sync. Choose "Push → Cloud" or "Pull ← Cloud".',
+      };
+    }
+    if (cloudAt > localSyncAt && localSyncAt > 0 && cloud?.data) {
       replaceState({ ...cloud.data, lastCloudSyncAt: cloud.updatedAt });
       emitStatus({ state: 'synced', message: 'Pulled newer cloud copy', syncedAt: cloud.updatedAt });
       return { ok: true, action: 'pulled', message: 'Pulled newer changes from Cloud Firestore!' };
@@ -4012,7 +4246,8 @@ async function deleteAllCloudWorkspaces(bizIds = ['default'], { force = false } 
     );
     const deleted = results.filter((r) => r.status === 'fulfilled').length;
     try {
-      if (typeof localStorage !== 'undefined') localStorage.removeItem(SYNC_PREF_KEY);
+      const key = syncPrefKey(user.uid);
+      if (typeof localStorage !== 'undefined' && key) localStorage.removeItem(key);
     } catch {
       // ignore
     }
@@ -4536,6 +4771,15 @@ function answerBusinessQuestion(question, state) {
     return round2(sum);
   };
 
+  const sumTotalCash = () =>
+    round2(
+      invoiceTotals.reduce((s, { doc, t }) => {
+        if (doc.payments?.length) return s + t.netCashPaid;
+        if (doc.status === 'paid') return s + t.total;
+        return s;
+      }, 0),
+    );
+
   const sumBilledForMonth = (mk) =>
     round2(invoiceTotals.filter((x) => monthKey(x.doc.issueDate) === mk).reduce((s, x) => s + x.t.total, 0));
 
@@ -4556,7 +4800,7 @@ function answerBusinessQuestion(question, state) {
       title: `${overdue.length} overdue invoice(s) totaling ${formatMoney(total, cur)}`,
       answer: overdue
         .slice(0, 6)
-        .map((x) => `• ${x.doc.number} (${clientsMap.get(x.doc.clientId)?.name || 'Client'}) — ${formatMoney(x.t.balanceDue, cur)} due ${x.doc.dueDate}`)
+        .map((x) => `• ${x.doc.number} (${clientsMap.get(x.doc.clientId)?.name || x.doc.clientSnapshot?.name || 'Client'}) — ${formatMoney(x.t.balanceDue, cur)} due ${x.doc.dueDate}`)
         .join('\n'),
       range: `As of ${today}`,
       formula: 'Sum of balanceDue for non-void invoices with dueDate < today',
@@ -4565,11 +4809,11 @@ function answerBusinessQuestion(question, state) {
   }
 
   // 2. Who owes money / Outstanding
-  if (q.includes('owe') || q.includes('outstanding') || q.includes('pending') || q.includes('receivable') && !q.includes('tds')) {
+  if (q.includes('owe') || q.includes('outstanding') || q.includes('pending') || (q.includes('receivable') && !q.includes('tds'))) {
     const byClient = new Map();
     for (const x of invoiceTotals) {
       if (x.t.balanceDue > 0 && x.st !== 'draft') {
-        const name = clientsMap.get(x.doc.clientId)?.name || 'Unassigned Client';
+        const name = clientsMap.get(x.doc.clientId)?.name || x.doc.clientSnapshot?.name || 'Unassigned Client';
         byClient.set(name, round2((byClient.get(name) || 0) + x.t.balanceDue));
       }
     }
@@ -4589,7 +4833,7 @@ function answerBusinessQuestion(question, state) {
   // 3. TDS Receivable
   if (q.includes('tds')) {
     const tds = round2(invoiceTotals.reduce((s, x) => s + x.t.tdsTotal, 0));
-    const cash = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+    const cash = sumTotalCash();
     return {
       title: `TDS Receivable: ${formatMoney(tds, cur)}`,
       answer: `Across your ${cur} invoices, you recorded ${formatMoney(cash, cur)} in net cash received and ${formatMoney(tds, cur)} deducted as TDS (claimable against Form 26AS / AIS).`,
@@ -4603,33 +4847,35 @@ function answerBusinessQuestion(question, state) {
   if (q.includes('stock') || q.includes('inventory')) {
     const products = (state.catalog || []).filter((i) => i.itemType === 'product');
     const low = products.filter((p) => Number(p.stockQty || 0) <= Number(p.minStock || 0));
-    const val = round2(products.reduce((s, p) => s + Number(p.stockQty || 0) * Number(p.purchasePrice || p.rate || 0), 0));
+    const val = round2(products.filter((p) => (p.currency || cur) === cur).reduce((s, p) => s + Number(p.stockQty || 0) * Number(p.purchasePrice || p.rate || 0), 0));
     return {
       title: low.length ? `${low.length} product(s) at or below min stock` : `All ${products.length} tracked products are stocked`,
       answer: low.length
         ? low.slice(0, 8).map((p) => `• ${p.name}: ${p.stockQty || 0} ${p.unit || 'pcs'} left (min ${p.minStock || 0})`).join('\n')
-        : `Total estimated inventory valuation: ${formatMoney(val, cur)}.`,
+        : `Total estimated inventory valuation (${cur}): ${formatMoney(val, cur)}.`,
       range: `Current snapshot`,
       formula: 'Products where stockQty ≤ minStock; valuation = Σ(stockQty × purchasePrice || rate)',
       links: [{ label: 'Products & Inventory', href: '#/catalog' }],
     };
   }
 
-  // 5. GST collected / tax
+  // 5. GST collected / tax (excludes RCM where recipient pays GST directly)
   if (q.includes('gst') || q.includes('tax') || q.includes('gstr')) {
-    const cgst = round2(invoiceTotals.reduce((s, x) => s + x.t.cgst, 0));
-    const sgst = round2(invoiceTotals.reduce((s, x) => s + x.t.sgst, 0));
-    const igst = round2(invoiceTotals.reduce((s, x) => s + x.t.igst, 0));
-    const cnTax = round2(creditNotes.reduce((s, d) => s + computeDocumentTotals(d).taxTotal, 0));
-    const dnTax = round2(debitNotes.reduce((s, d) => s + computeDocumentTotals(d).taxTotal, 0));
+    const nonRcm = invoiceTotals.filter((x) => !x.t.rcm);
+    const rcmTax = round2(invoiceTotals.filter((x) => x.t.rcm).reduce((s, x) => s + x.t.taxTotal, 0));
+    const cgst = round2(nonRcm.reduce((s, x) => s + x.t.cgst, 0));
+    const sgst = round2(nonRcm.reduce((s, x) => s + x.t.sgst, 0));
+    const igst = round2(nonRcm.reduce((s, x) => s + x.t.igst, 0));
+    const cnTax = round2(creditNotes.map(computeDocumentTotals).filter((t) => !t.rcm).reduce((s, t) => s + t.taxTotal, 0));
+    const dnTax = round2(debitNotes.map(computeDocumentTotals).filter((t) => !t.rcm).reduce((s, t) => s + t.taxTotal, 0));
     const itc = round2(purchases.reduce((s, p) => s + Number(p.taxAmount || 0), 0));
     const netOut = round2(cgst + sgst + igst - cnTax + dnTax);
     const estPayable = round2(Math.max(0, netOut - itc));
     return {
       title: `Output GST: ${formatMoney(netOut, cur)} · Est. Net Payable: ${formatMoney(estPayable, cur)}`,
-      answer: `• CGST: ${formatMoney(cgst, cur)}\n• SGST: ${formatMoney(sgst, cur)}\n• IGST: ${formatMoney(igst, cur)}\n• Credit/Debit Note Adj.: ${formatMoney(dnTax - cnTax, cur)}\n• Input Tax Credit (Purchases): ${formatMoney(itc, cur)}\n\nNote: Prepare & verify with your CA before filing on gst.gov.in.`,
+      answer: `• CGST: ${formatMoney(cgst, cur)}\n• SGST: ${formatMoney(sgst, cur)}\n• IGST: ${formatMoney(igst, cur)}\n• Credit/Debit Note Adj.: ${formatMoney(dnTax - cnTax, cur)}${rcmTax > 0 ? `\n• RCM Tax (paid by recipient, excl.): ${formatMoney(rcmTax, cur)}` : ''}\n• Input Tax Credit (Purchases): ${formatMoney(itc, cur)}\n\nNote: Prepare & verify with your CA before filing on gst.gov.in.`,
       range: `All non-void ${cur} invoices & notes`,
-      formula: '(Outward GST − Credit Note GST + Debit Note GST) − Purchase Input GST',
+      formula: '(Outward non-RCM GST − Credit Note GST + Debit Note GST) − Purchase Input GST',
       links: [{ label: 'Open GST & Tax Center', href: '#/gst-report' }],
     };
   }
@@ -4637,7 +4883,7 @@ function answerBusinessQuestion(question, state) {
   // 6. Best-selling products / services
   if (q.includes('product') || q.includes('service') || q.includes('best') || q.includes('top item') || q.includes('sell')) {
     const map = new Map();
-    for (const { doc, t } of invoiceTotals) {
+    for (const { t } of invoiceTotals) {
       for (const it of t.items) {
         const key = (it.description || 'Untitled Item').trim();
         const prev = map.get(key) || { qty: 0, revenue: 0 };
@@ -4697,7 +4943,7 @@ function answerBusinessQuestion(question, state) {
 
   // 9. Net Profit
   if (q.includes('profit') || q.includes('margin') || q.includes('p&l')) {
-    const collected = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+    const collected = sumTotalCash();
     const tds = round2(invoiceTotals.reduce((s, x) => s + x.t.tdsTotal, 0));
     const billed = round2(invoiceTotals.reduce((s, x) => s + x.t.total, 0) - cnTotal + dnTotal);
     const exp = round2(expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
@@ -4717,7 +4963,7 @@ function answerBusinessQuestion(question, state) {
   const thisMonthBilled = sumBilledForMonth(curM);
   const thisMonthCash = sumCashForMonth(curM);
   const totalBilled = round2(invoiceTotals.reduce((s, x) => s + x.t.total, 0) - cnTotal + dnTotal);
-  const totalCash = round2(invoiceTotals.reduce((s, x) => s + x.t.netCashPaid, 0));
+  const totalCash = sumTotalCash();
   return {
     title: `This month (${curM}): ${formatMoney(thisMonthCash, cur)} collected · ${formatMoney(thisMonthBilled, cur)} billed`,
     answer: `All-time (${curFy} included): ${formatMoney(totalCash, cur)} net cash received across ${invoiceTotals.length} non-void invoice(s) (${formatMoney(totalBilled, cur)} net billed after Credit/Debit Notes).\n\nAsk me about overdue invoices, profit, GST payable, top products, biggest expenses, TDS receivable, low stock, or month-over-month comparison!`,
@@ -4892,7 +5138,7 @@ function renderAuthView(params) {
           </form>
 
           <div class="bc-auth-card-foot">
-            Your business data belongs to you. <a href="#/privacy">Read how privacy &amp; backups work</a>.
+            Your business data belongs to you. <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a>.
           </div>
 
           ${
@@ -5309,7 +5555,7 @@ Object.defineProperty(__exp, "bindAuthEvents", { get: () => bindAuthEvents, enum
 
   };
   __mods["src/views/automation.js"] = function(__exp, __req) {
-const { addDaysIso, daysUntil, esc, formatDate, getEffectiveStatus, todayIso, uid } = __req("src/lib/format.js");
+const { addDaysIso, addIntervalIso, daysUntil, esc, formatDate, getEffectiveStatus, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { generateNextNumber, logAudit, shouldRemindBackup } = __req("src/lib/store.js");
 function renderAutomationView(state) {
@@ -5417,6 +5663,10 @@ function bindAutomationEvents(root, ctx) {
         const client = s.clients.find((c) => c.id === rec.clientId);
         const num = generateNextNumber('invoice');
         const days = Math.max(0, Number(s.business.defaultTermsDays) || 14);
+        const items =
+          Array.isArray(rec.items) && rec.items.length
+            ? JSON.parse(JSON.stringify(rec.items))
+            : [{ id: uid('it'), description: rec.description || rec.title || 'Monthly Retainer', hsn: s.business.defaultHsn || '', qty: 1, rate: Number(rec.amount) || 0, discountPct: 0, taxRate: '' }];
         s.documents.unshift({
           id: uid('doc'),
           type: 'invoice',
@@ -5427,22 +5677,37 @@ function bindAutomationEvents(root, ctx) {
           dueDate: addDaysIso(today, days),
           status: 'draft',
           currency: rec.currency || s.business.defaultCurrency || 'INR',
-          taxMode: s.business.defaultTaxMode || 'gst_intra',
-          taxLabel: s.business.defaultTaxLabel || 'GST',
-          taxRate: Number(s.business.defaultTaxRate ?? 18),
+          taxMode: rec.taxMode || s.business.defaultTaxMode || 'gst_intra',
+          taxLabel: rec.taxLabel || s.business.defaultTaxLabel || 'GST',
+          taxRate: Number(rec.taxRate ?? s.business.defaultTaxRate ?? 18),
           discountType: 'percent',
           discountValue: 0,
           template: s.business.template || 'studio',
+          printFormat: s.business.printFormat || 'a4',
           accentColor: s.business.accentColor || '#059669',
-          items: [{ id: uid('it'), description: rec.description || rec.title || 'Monthly Retainer', hsn: s.business.defaultHsn || '', qty: 1, rate: Number(rec.amount) || 0, discountPct: 0, taxRate: '' }],
+          items,
           payments: [],
-          notes: s.business.defaultNotes || '',
+          notes: rec.notes || s.business.defaultNotes || '',
           terms: `Net ${days} days.`,
-          showUpiQr: Boolean((rec.currency || 'INR') === 'INR' && s.business.upiId),
+          showUpiQr: Boolean((rec.currency || s.business.defaultCurrency || 'INR') === 'INR' && s.business.upiId),
+          showPayLink: Boolean(s.business.paymentLink),
+          payLink: s.business.paymentLink || '',
+          clientSnapshot: client
+            ? { name: client.name, taxId: client.taxId || '', state: client.state || '', stateCode: client.stateCode || '', address: client.address || '', email: client.email || '', phone: client.phone || '' }
+            : null,
+          businessSnapshot: {
+            name: s.business.name || '',
+            taxId: s.business.taxId || '',
+            pan: s.business.pan || '',
+            state: s.business.state || '',
+            stateCode: s.business.stateCode || '',
+            address: s.business.address || '',
+            city: s.business.city || '',
+          },
           createdAt: today,
         });
         s.business.nextInvoiceSeq = Math.max(1, Number(s.business.nextInvoiceSeq) || 1) + 1;
-        rec.nextDate = addDaysIso(rec.nextDate, rec.interval === 'quarterly' ? 90 : rec.interval === 'yearly' ? 365 : 30);
+        rec.nextDate = addIntervalIso(rec.nextDate, rec.interval || 'monthly');
         generated++;
       }
 
@@ -5464,6 +5729,7 @@ Object.defineProperty(__exp, "bindAutomationEvents", { get: () => bindAutomation
   };
   __mods["src/views/builder.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
+const { trackEvent } = __req("src/lib/analytics.js");
 const { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, round2, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, resolveGstMode } = __req("src/lib/india.js");
@@ -6132,9 +6398,11 @@ function bindBuilderEvents(root, ctx) {
     const newId = uid('doc');
     ctx.updateState((s) => {
       const copy = JSON.parse(JSON.stringify(draft));
+      const termsDays = Math.max(0, Number(s.business.defaultTermsDays) || 14);
       copy.id = newId;
       copy.number = generateNextNumber(draft.type);
       copy.issueDate = todayIso();
+      copy.dueDate = addDaysIso(todayIso(), draft.type === 'quote' || draft.type === 'proforma' ? 30 : draft.type === 'challan' || draft.type === 'credit_note' ? 0 : termsDays);
       copy.status = 'draft';
       copy.payments = [];
       copy.createdAt = todayIso();
@@ -6157,10 +6425,26 @@ function bindBuilderEvents(root, ctx) {
   });
 
   root.querySelector('[data-action="builder-save"]')?.addEventListener('click', () => {
+    const num = String(draft.number || '').trim();
+    if (!num) {
+      ctx.toast('Please enter a document number before saving.', 'warning');
+      return;
+    }
+    const existingDocs = ctx.getState().documents || [];
+    const duplicateNum = existingDocs.find((d) => d.id !== draft.id && String(d.number || '').trim().toUpperCase() === num.toUpperCase());
+    if (duplicateNum) {
+      ctx.toast(`Document number "${num}" is already used. Please choose a unique number.`, 'warning');
+      return;
+    }
+    const wasFirstInvoice = draftIsNew && draft.type === 'invoice' && existingDocs.filter((d) => d.type === 'invoice').length === 0;
     const cleaned = JSON.parse(JSON.stringify(draft));
+    cleaned.number = num;
     saveDocument(cleaned, draftIsNew);
+    if (wasFirstInvoice) trackEvent('first_invoice_created', { doc_type: 'invoice', template: cleaned.template });
+    else if (draftIsNew) trackEvent('document_created', { doc_type: cleaned.type, template: cleaned.template });
     draftIsNew = false;
-    draftKey = `${cleaned.id}|${cleaned.type}|`;
+    draftKey = `${cleaned.id}|invoice||||`;
+    if (cleaned.type !== 'invoice') draftKey = '';
     if (window.location.hash !== `#/builder?id=${encodeURIComponent(cleaned.id)}`) {
       window.location.hash = `#/builder?id=${encodeURIComponent(cleaned.id)}`;
     }
@@ -6168,6 +6452,7 @@ function bindBuilderEvents(root, ctx) {
   });
 
   root.querySelector('[data-action="builder-print"]')?.addEventListener('click', () => {
+    trackEvent('pdf_export_clicked', { doc_type: draft?.type || 'invoice', format: draft?.printFormat || 'a4', template: draft?.template || 'studio' });
     printWithFilename(getClientById(draft.clientId));
   });
 
@@ -6505,7 +6790,7 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
           </tr>
         </thead>
         <tbody>
-          ${itemsRows || '<tr><td colspan="7" class="doc-empty-row">No line items added yet.</td></tr>'}
+          ${itemsRows || `<tr><td colspan="${3 + (showHsn ? 1 : 0) + (showItemDiscount ? 1 : 0) + (showItemTax ? 1 : 0)}" class="doc-empty-row">No line items added yet.</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -6558,34 +6843,47 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
 }
 
 /**
- * Renders a printable A4 Client Account Statement.
+ * Renders a printable A4 Client Account Statement scoped to the client's primary currency,
+ * including Tax Invoices, Debit Notes, and Credit Notes (deducted).
  */
-function renderClientStatementHtml(client, invoices, business) {
+function renderClientStatementHtml(client, documents, business) {
   const cur = client?.currency || business.defaultCurrency || 'INR';
-  const sorted = [...invoices]
-    .filter((d) => getEffectiveStatus(d) !== 'void')
+  const sorted = [...documents]
+    .filter((d) => getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur)
     .sort((a, b) => (a.issueDate || '').localeCompare(b.issueDate || ''));
+  const otherCurrencyCount = documents.filter((d) => getEffectiveStatus(d) !== 'void' && (d.currency || cur) !== cur).length;
+
   let billed = 0;
+  let credits = 0;
   let paid = 0;
   const rows = sorted
-    .map((inv) => {
-      const t = computeDocumentTotals(inv);
-      billed += t.total;
-      paid += t.amountPaid;
+    .map((doc) => {
+      const t = computeDocumentTotals(doc);
+      const isCredit = doc.type === 'credit_note';
+      if (isCredit) {
+        credits += t.total;
+      } else {
+        billed += t.total;
+        paid += t.amountPaid;
+      }
+      const typeLabel = isCredit ? 'CREDIT NOTE' : doc.type === 'debit_note' ? 'DEBIT NOTE' : getEffectiveStatus(doc).toUpperCase();
       return `<tr>
-        <td>${esc(formatDate(inv.issueDate))}</td>
-        <td><strong>${esc(inv.number)}</strong></td>
-        <td>${esc(getEffectiveStatus(inv).toUpperCase())}</td>
-        <td class="doc-td-num">${esc(formatMoney(t.total, inv.currency || cur))}</td>
-        <td class="doc-td-num">${esc(formatMoney(t.amountPaid, inv.currency || cur))}</td>
-        <td class="doc-td-num doc-td-amt">${esc(formatMoney(t.balanceDue, inv.currency || cur))}</td>
+        <td>${esc(formatDate(doc.issueDate))}</td>
+        <td><strong>${esc(doc.number)}</strong></td>
+        <td>${esc(typeLabel)}</td>
+        <td class="doc-td-num">${isCredit ? `−${esc(formatMoney(t.total, cur))}` : esc(formatMoney(t.total, cur))}</td>
+        <td class="doc-td-num">${isCredit ? '—' : esc(formatMoney(t.amountPaid, cur))}</td>
+        <td class="doc-td-num doc-td-amt">${isCredit ? `−${esc(formatMoney(t.total, cur))}` : esc(formatMoney(t.balanceDue, cur))}</td>
       </tr>`;
     })
     .join('');
 
+  const closing = Math.max(0, billed - credits - paid);
+  const accent = business.accentColor || '#059669';
+
   return `
-    <article class="doc-paper doc-tpl-studio" style="--doc-accent:${esc(business.accentColor || '#059669')}">
-      <div class="doc-top-bar" style="background:${esc(business.accentColor || '#059669')}"></div>
+    <article class="doc-paper doc-tpl-studio" style="--doc-accent:${esc(accent)}">
+      <div class="doc-top-bar" style="background:${esc(accent)}"></div>
       <div class="doc-header">
         <div>
           <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
@@ -6593,23 +6891,26 @@ function renderClientStatementHtml(client, invoices, business) {
           ${business.email ? `<div class="doc-meta">${esc(business.email)}</div>` : ''}
         </div>
         <div class="doc-title-col">
-          <div class="doc-kicker" style="color:${esc(business.accentColor || '#059669')}">ACCOUNT STATEMENT</div>
+          <div class="doc-kicker" style="color:${esc(accent)}">ACCOUNT STATEMENT (${esc(cur)})</div>
           <div class="doc-number">${esc(client?.name || '')}</div>
+          ${client?.taxId ? `<div class="doc-meta">GSTIN: ${esc(client.taxId)}</div>` : ''}
         </div>
       </div>
       <div class="doc-table-wrap">
         <table class="doc-table">
           <thead>
-            <tr><th>Date</th><th>Invoice #</th><th>Status</th><th class="doc-th-num">Billed</th><th class="doc-th-num">Paid</th><th class="doc-th-num">Balance</th></tr>
+            <tr><th>Date</th><th>Document #</th><th>Type / Status</th><th class="doc-th-num">Billed</th><th class="doc-th-num">Paid + TDS</th><th class="doc-th-num">Balance</th></tr>
           </thead>
-          <tbody>${rows || '<tr><td colspan="6" class="doc-empty-row">No invoices for this client.</td></tr>'}</tbody>
+          <tbody>${rows || `<tr><td colspan="6" class="doc-empty-row">No ${esc(cur)} invoices or notes for this client.</td></tr>`}</tbody>
         </table>
       </div>
       <div class="doc-totals-col" style="max-width:300px;margin-left:auto;">
         <div class="doc-tot-row"><span>Total Billed</span><strong>${esc(formatMoney(billed, cur))}</strong></div>
-        <div class="doc-tot-row doc-tot-paid"><span>Total Received</span><strong>${esc(formatMoney(paid, cur))}</strong></div>
-        <div class="doc-tot-grand"><span>Closing Balance</span><span>${esc(formatMoney(Math.max(0, billed - paid), cur))}</span></div>
+        ${credits > 0 ? `<div class="doc-tot-row doc-tot-paid"><span>Less: Credit Notes</span><strong>−${esc(formatMoney(credits, cur))}</strong></div>` : ''}
+        <div class="doc-tot-row doc-tot-paid"><span>Total Received (incl. TDS)</span><strong>${esc(formatMoney(paid, cur))}</strong></div>
+        <div class="doc-tot-grand"><span>Closing Balance</span><span>${esc(formatMoney(closing, cur))}</span></div>
       </div>
+      ${otherCurrencyCount > 0 ? `<p class="doc-meta" style="margin-top:12px;">Note: ${otherCurrencyCount} document(s) in other currencies are excluded from this ${esc(cur)} statement.</p>` : ''}
     </article>`;
 }
 
@@ -7726,11 +8027,15 @@ function bindCatalogEvents(root, ctx) {
   });
   root.querySelectorAll('[data-action="delete-catalog"]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.catalog = s.catalog.filter((i) => i.id !== b.dataset.id);
-        logAudit('Deleted Catalog Item', b.dataset.id);
+      const it = ctx.getState().catalog.find((i) => i.id === b.dataset.id);
+      if (!it) return;
+      ctx.confirm(`Delete "${it.name}"?`, 'Existing invoices that used this item stay intact.', () => {
+        ctx.updateState((s) => {
+          s.catalog = s.catalog.filter((i) => i.id !== it.id);
+          logAudit('Deleted Catalog Item', it.name);
+        });
+        ctx.toast('Item removed from catalog.', 'info');
       });
-      ctx.toast('Item removed from catalog.', 'info');
     }),
   );
 }
@@ -7801,6 +8106,7 @@ function previewClientsCsvImport(csvText, existingClients = []) {
   const existingNames = new Set(existingClients.map((c) => String(c.name || '').trim().toLowerCase()));
   const existingGstins = new Set(existingClients.map((c) => String(c.taxId || '').trim().toUpperCase()).filter(Boolean));
   const seenNames = new Set();
+  const seenGstins = new Set();
 
   const validRows = [];
   const invalidRows = [];
@@ -7828,7 +8134,10 @@ function previewClientsCsvImport(csvText, existingClients = []) {
       }
     }
     const lowerName = name.toLowerCase();
-    const isDup = existingNames.has(lowerName) || seenNames.has(lowerName) || (rawGst && existingGstins.has(rawGst));
+    const isDup =
+      existingNames.has(lowerName) ||
+      seenNames.has(lowerName) ||
+      (rawGst && (existingGstins.has(rawGst) || seenGstins.has(rawGst)));
 
     const record = {
       id: uid('cl'),
@@ -7851,6 +8160,7 @@ function previewClientsCsvImport(csvText, existingClients = []) {
       invalidRows.push({ rowNum, record, issues });
     } else {
       seenNames.add(lowerName);
+      if (rawGst) seenGstins.add(rawGst);
       validRows.push({ rowNum, record, duplicate: isDup });
     }
   }
@@ -7882,6 +8192,7 @@ function previewCatalogCsvImport(csvText, existingCatalog = [], defaultCurrency 
   }
 
   const existingNames = new Set(existingCatalog.map((c) => String(c.name || '').trim().toLowerCase()));
+  const seenNames = new Set();
   const validRows = [];
   const invalidRows = [];
 
@@ -7889,10 +8200,12 @@ function previewCatalogCsvImport(csvText, existingCatalog = [], defaultCurrency 
     const line = rows[r];
     const rowNum = r + 1;
     const name = String(line[iName] || '').trim();
-    const rawRate = Number(line[iRate]);
+    const rateCell = String(line[iRate] ?? '').trim();
+    const rawRate = rateCell === '' ? NaN : Number(rateCell);
     const rawType = iType >= 0 ? String(line[iType] || '').trim().toLowerCase() : 'service';
     const itemType = rawType.startsWith('prod') || rawType === 'goods' ? 'product' : 'service';
-    const taxRate = iGst >= 0 && line[iGst] !== '' ? Number(line[iGst]) : 18;
+    const gstCell = iGst >= 0 ? String(line[iGst] ?? '').trim() : '';
+    const taxRate = gstCell !== '' ? Number(gstCell) : 18;
     const purchasePrice = iCost >= 0 ? Math.max(0, Number(line[iCost]) || 0) : 0;
     const stockQty = iStock >= 0 && itemType === 'product' ? Math.max(0, Number(line[iStock]) || 0) : 0;
     const minStock = iMin >= 0 && itemType === 'product' ? Math.max(0, Number(line[iMin]) || 0) : 0;
@@ -7919,8 +8232,14 @@ function previewCatalogCsvImport(csvText, existingCatalog = [], defaultCurrency 
       currency: defaultCurrency || 'INR',
     };
 
-    if (issues.length) invalidRows.push({ rowNum, record, issues });
-    else validRows.push({ rowNum, record, duplicate: existingNames.has(name.toLowerCase()) });
+    const lowerName = name.toLowerCase();
+    if (issues.length) {
+      invalidRows.push({ rowNum, record, issues });
+    } else {
+      const isDup = existingNames.has(lowerName) || seenNames.has(lowerName);
+      seenNames.add(lowerName);
+      validRows.push({ rowNum, record, duplicate: isDup });
+    }
   }
 
   return { ok: true, validRows, invalidRows };
@@ -7948,12 +8267,12 @@ let filterMode = 'all'; // 'all' | 'due' | 'b2b'
 
 function renderClientsView(state) {
   const enriched = state.clients.map((c) => {
-    const invoices = state.documents.filter((d) => d.clientId === c.id && d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
-    const creditNotes = state.documents.filter((d) => d.clientId === c.id && d.type === 'credit_note' && getEffectiveStatus(d) !== 'void');
     const cur = c.currency || state.business.defaultCurrency || 'INR';
+    const invoices = state.documents.filter((d) => d.clientId === c.id && d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
+    const creditNotes = state.documents.filter((d) => d.clientId === c.id && d.type === 'credit_note' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
     const billed = invoices.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
     const cnSum = creditNotes.reduce((s, d) => s + computeDocumentTotals(d).total, 0);
-    const due = invoices.reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0);
+    const due = Math.max(0, invoices.reduce((s, d) => s + computeDocumentTotals(d).balanceDue, 0) - cnSum);
     const overdueCount = invoices.filter((d) => getEffectiveStatus(d) === 'overdue').length;
     return { c, cur, billed, cnSum, due, invoicesCount: invoices.length, overdueCount };
   });
@@ -8055,9 +8374,7 @@ function openStatementModal(clientId, ctx) {
   const client = getClientById(clientId);
   if (!client) return;
   const s = ctx.getState();
-  const invoices = s.documents.filter((d) => d.clientId === client.id && (d.type === 'invoice' || d.type === 'debit_note'));
-  const creditNotes = s.documents.filter((d) => d.clientId === client.id && d.type === 'credit_note' && getEffectiveStatus(d) !== 'void');
-  const cnTotal = creditNotes.reduce((sum, d) => sum + computeDocumentTotals(d).total, 0);
+  const stmtDocs = s.documents.filter((d) => d.clientId === client.id && ['invoice', 'debit_note', 'credit_note'].includes(d.type));
   const host = document.getElementById('modal-host');
   host.innerHTML = `
     <div class="bc-modal-backdrop" data-modal-close>
@@ -8070,8 +8387,7 @@ function openStatementModal(clientId, ctx) {
           </div>
         </div>
         <div class="bc-modal-body" id="stmt-print-area">
-          ${renderClientStatementHtml(client, invoices, s.business)}
-          ${cnTotal > 0 ? `<p class="bc-text-sm bc-text-muted" style="margin-top:10px;">Note: ${creditNotes.length} Credit Note(s) totaling <strong>${esc(formatMoney(cnTotal, client.currency || s.business.defaultCurrency || 'INR'))}</strong> are issued against this customer.</p>` : ''}
+          ${renderClientStatementHtml(client, stmtDocs, s.business)}
         </div>
       </div>
     </div>`;
@@ -8353,18 +8669,20 @@ Object.defineProperty(__exp, "bindClientsEvents", { get: () => bindClientsEvents
   __mods["src/views/dashboard.js"] = function(__exp, __req) {
 const { getCurrentUser } = __req("src/lib/auth.js");
 const { renderCashflowChart, renderStatusDonut } = __req("src/lib/charts.js");
-const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, monthKey, todayIso } = __req("src/lib/format.js");
+const { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, monthKey, round2, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
-const { getClientById } = __req("src/lib/store.js");
+const { DOC_TYPE_META, bumpSequence, generateNextNumber, getClientById, logAudit } = __req("src/lib/store.js");
 function renderDashboardView(state) {
   const defaultCur = state.business.defaultCurrency || 'INR';
   const invoices = state.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
   const primaryInvoices = invoices.filter((d) => (d.currency || defaultCur) === defaultCur);
   const otherCurInvoices = invoices.filter((d) => (d.currency || defaultCur) !== defaultCur);
   const primaryExpenses = state.expenses.filter((e) => (e.currency || defaultCur) === defaultCur);
+  const primaryPurchases = (state.purchases || []).filter((p) => (p.currency || defaultCur) === defaultCur);
 
   let totalBilled = 0;
-  let totalCollected = 0;
+  let totalCashCollected = 0;
+  let totalTds = 0;
   let totalPending = 0;
   let totalOverdue = 0;
   let totalGst = 0;
@@ -8378,15 +8696,21 @@ function renderDashboardView(state) {
   for (const inv of primaryInvoices) {
     const t = computeDocumentTotals(inv);
     const st = getEffectiveStatus(inv);
-    totalBilled += t.total;
-    totalCollected += t.amountPaid;
-    totalGst += t.taxTotal;
-    if (st === 'overdue') totalOverdue += t.balanceDue;
-    else if (st !== 'paid' && st !== 'draft') totalPending += t.balanceDue;
+    totalBilled = round2(totalBilled + t.total);
+    if (inv.payments?.length) {
+      totalCashCollected = round2(totalCashCollected + t.netCashPaid);
+      totalTds = round2(totalTds + t.tdsTotal);
+    } else if (inv.status === 'paid') {
+      totalCashCollected = round2(totalCashCollected + t.total);
+    }
+    if (!t.rcm) totalGst = round2(totalGst + t.taxTotal);
+    if (st === 'overdue') totalOverdue = round2(totalOverdue + t.balanceDue);
+    else if (st !== 'paid' && st !== 'draft') totalPending = round2(totalPending + t.balanceDue);
   }
 
-  const totalExpenses = primaryExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
-  const netProfit = totalCollected - totalExpenses;
+  const totalExpenses = round2(primaryExpenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+  const totalPurchases = round2(primaryPurchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+  const netProfit = round2(totalCashCollected - totalExpenses - totalPurchases);
 
   const now = new Date();
   const series = [];
@@ -8404,7 +8728,8 @@ function renderDashboardView(state) {
       }
     }
     const expenses = primaryExpenses.filter((e) => monthKey(e.date) === key).reduce((s, e) => s + Number(e.amount || 0), 0);
-    series.push({ key, label, revenue, expenses });
+    const purchases = primaryPurchases.filter((p) => monthKey(p.date) === key).reduce((s, p) => s + Number(p.totalAmount || 0), 0);
+    series.push({ key, label, revenue: round2(revenue), expenses: round2(expenses + purchases) });
   }
 
   const overdueList = invoices
@@ -8459,7 +8784,8 @@ function renderDashboardView(state) {
                     <a href="${needsSetup ? '#/setup' : '#/builder?type=invoice'}" class="bc-badge ${hasDoc ? 'bc-badge-paid' : 'bc-badge-neutral'}" style="text-decoration:none;padding:6px 10px;">${hasDoc ? '✓' : '3.'} Create First Invoice</a>
                   </div>
                 </div>
-                <div class="bc-inline-group">
+                <div class="bc-inline-group" style="flex-wrap:wrap;">
+                  ${!hasDoc ? `<button type="button" class="bc-btn bc-btn-secondary" data-action="create-sample-invoice">${icon('fileText', 15)} Try Sample Invoice</button>` : ''}
                   <a href="${!hasBiz ? '#/setup' : !hasClient ? '#/clients' : '#/builder?type=invoice'}" class="bc-btn bc-btn-primary">${icon('arrowRight', 15)} ${!hasBiz ? 'Start Setup Wizard' : !hasClient ? 'Add Customer' : 'Create Invoice'}</a>
                 </div>
               </div>`;
@@ -8469,9 +8795,9 @@ function renderDashboardView(state) {
 
       <div class="bc-kpi-grid">
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">Collected Revenue (${esc(defaultCur)})</div>
-          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalCollected, defaultCur))}</div>
-          <div class="bc-kpi-meta">Out of ${esc(formatMoney(totalBilled, defaultCur))} billed</div>
+          <div class="bc-kpi-label">Cash Collected (${esc(defaultCur)})</div>
+          <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalCashCollected, defaultCur))}</div>
+          <div class="bc-kpi-meta">Of ${esc(formatMoney(totalBilled, defaultCur))} billed${totalTds > 0 ? ` · TDS ${esc(formatMoney(totalTds, defaultCur))}` : ''}</div>
         </div>
         <div class="bc-kpi-card">
           <div class="bc-kpi-label">Pending Payment</div>
@@ -8484,8 +8810,8 @@ function renderDashboardView(state) {
           <div class="bc-kpi-meta">${statusCounts.overdue} invoice(s) past due</div>
         </div>
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">Net Profit / GST</div>
-          <div class="bc-kpi-val">${esc(formatMoney(netProfit, defaultCur))}</div>
+          <div class="bc-kpi-label">Cash Net Profit / GST</div>
+          <div class="bc-kpi-val ${netProfit < 0 ? 'bc-kpi-danger' : ''}">${esc(formatMoney(netProfit, defaultCur))}</div>
           <div class="bc-kpi-meta"><a href="#/gst-report" class="bc-link-sm">GST collected: ${esc(formatMoney(totalGst, defaultCur))}</a></div>
         </div>
       </div>
@@ -8537,7 +8863,7 @@ function renderDashboardView(state) {
                   <tbody>
                     ${overdueList
                       .map((doc) => {
-                        const c = getClientById(doc.clientId);
+                        const c = getClientById(doc.clientId) || doc.clientSnapshot;
                         const t = computeDocumentTotals(doc);
                         return `<tr>
                           <td><a href="#/builder?id=${encodeURIComponent(doc.id)}" class="bc-row-link">${esc(doc.number)}</a></td>
@@ -8559,7 +8885,7 @@ function renderDashboardView(state) {
 
       <div class="bc-card">
         <div class="bc-card-head">
-          <h3>Recent Invoices & Quotes</h3>
+          <h3>Recent Invoices &amp; Documents</h3>
           <a href="#/documents" class="bc-link-sm">All documents ${icon('arrowRight', 13)}</a>
         </div>
         ${
@@ -8570,12 +8896,13 @@ function renderDashboardView(state) {
                   <tbody>
                     ${recentDocs
                       .map((doc) => {
-                        const c = getClientById(doc.clientId);
+                        const c = getClientById(doc.clientId) || doc.clientSnapshot;
                         const t = computeDocumentTotals(doc);
                         const st = getEffectiveStatus(doc);
+                        const meta = DOC_TYPE_META[doc.type] || DOC_TYPE_META.invoice;
                         return `<tr>
                           <td><a href="#/builder?id=${encodeURIComponent(doc.id)}" class="bc-row-link">${esc(doc.number)}</a></td>
-                          <td><span class="bc-type-tag">${doc.type === 'quote' ? 'Quote' : 'Invoice'}</span></td>
+                          <td><span class="bc-type-tag">${esc(meta.short)}</span></td>
                           <td>${esc(c?.name || '—')}</td>
                           <td>${esc(formatDate(doc.issueDate))}</td>
                           <td><span class="bc-badge bc-badge-${esc(st)}">${esc(st)}</span></td>
@@ -8587,8 +8914,9 @@ function renderDashboardView(state) {
                 </table>
               </div>`
             : `<div class="bc-empty">
-                <p>No invoices yet. Set up your company & GST details or create your first invoice now.</p>
-                <div class="bc-inline-group" style="justify-content:center;">
+                <p>No invoices yet. Create your first invoice or load a sample draft invoice to explore the builder and PDF print layout.</p>
+                <div class="bc-inline-group" style="justify-content:center;flex-wrap:wrap;">
+                  <button type="button" class="bc-btn bc-btn-secondary" data-action="create-sample-invoice">${icon('fileText', 15)} Try Sample Draft</button>
                   <a href="${needsSetup ? '#/setup' : '#/builder?type=invoice'}" class="bc-btn bc-btn-primary">Make First Invoice</a>
                 </div>
               </div>`
@@ -8601,6 +8929,76 @@ function renderDashboardView(state) {
 function bindDashboardEvents(root, ctx) {
   root.querySelectorAll('[data-action="remind-doc"]').forEach((b) =>
     b.addEventListener('click', () => ctx.openReminderModal(b.dataset.id)),
+  );
+
+  root.querySelectorAll('[data-action="create-sample-invoice"]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const s = ctx.getState();
+      const cur = s.business.defaultCurrency || 'INR';
+      const sampleDocId = uid('doc');
+      ctx.updateState((st) => {
+        let clientId = st.clients[0]?.id || '';
+        if (!clientId) {
+          clientId = uid('cl');
+          st.clients.unshift({
+            id: clientId,
+            name: 'Sample Client Pvt Ltd',
+            contactName: 'Accounts Team',
+            email: 'accounts@example.in',
+            phone: '',
+            address: 'MG Road, Bengaluru',
+            state: st.business.state || 'Karnataka',
+            stateCode: st.business.stateCode || '29',
+            taxId: '',
+            currency: cur,
+            category: 'Sample',
+            notes: 'Sample customer — edit or delete anytime.',
+            createdAt: todayIso(),
+          });
+        }
+        const number = generateNextNumber('invoice');
+        const termsDays = Math.max(0, Number(st.business.defaultTermsDays) || 14);
+        st.documents.unshift({
+          id: sampleDocId,
+          type: 'invoice',
+          number,
+          poNumber: 'SAMPLE-DEMO',
+          clientId,
+          placeOfSupply: st.business.stateCode || '29',
+          issueDate: todayIso(),
+          dueDate: addDaysIso(todayIso(), termsDays),
+          status: 'draft',
+          currency: cur,
+          taxMode: st.business.defaultTaxMode || 'gst_intra',
+          pricingMode: 'exclusive',
+          rcm: false,
+          shippingCharge: 0,
+          roundOffEnabled: false,
+          taxLabel: st.business.defaultTaxLabel || 'GST',
+          taxRate: st.business.defaultTaxMode === 'none' ? 0 : Number(st.business.defaultTaxRate ?? 18),
+          discountType: 'percent',
+          discountValue: 0,
+          template: st.business.template || 'studio',
+          printFormat: st.business.printFormat || 'a4',
+          accentColor: st.business.accentColor || '#059669',
+          items: [
+            { id: uid('it'), catalogItemId: '', description: 'Website Design & Development (Sample)', hsn: '998314', qty: 1, rate: cur === 'INR' ? 25000 : 800, discountPct: 0, taxRate: '' },
+            { id: uid('it'), catalogItemId: '', description: 'Monthly Maintenance Support (Sample)', hsn: '998313', qty: 1, rate: cur === 'INR' ? 5000 : 200, discountPct: 0, taxRate: '' },
+          ],
+          payments: [],
+          notes: 'Sample draft invoice for exploration — edit or delete anytime.',
+          terms: termsDays === 0 ? 'Due on receipt.' : `Net ${termsDays} days.`,
+          showUpiQr: Boolean(cur === 'INR' && st.business.upiId),
+          showPayLink: Boolean(st.business.paymentLink),
+          payLink: st.business.paymentLink || '',
+          createdAt: todayIso(),
+        });
+        bumpSequence('invoice');
+        logAudit('Created Sample Invoice', number);
+      });
+      ctx.toast('Sample draft invoice created — feel free to edit, print, or delete it.', 'success');
+      window.location.hash = `#/builder?id=${encodeURIComponent(sampleDocId)}`;
+    }),
   );
 }
 
@@ -8727,7 +9125,7 @@ Object.defineProperty(__exp, "renderStatusDonut", { get: () => renderStatusDonut
   };
   __mods["src/views/documents.js"] = function(__exp, __req) {
 const { exportDocumentsCsv } = __req("src/lib/exports.js");
-const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, round2, todayIso, uid } = __req("src/lib/format.js");
+const { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, round2, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { buildStatelessPayUrl } = __req("src/lib/paylink.js");
 const { bumpSequence, convertDocToInvoice, createCreditNoteFromInvoice, DOC_TYPE_META, generateNextNumber, getClientById, getDocumentById, logAudit } = __req("src/lib/store.js");
@@ -8746,7 +9144,7 @@ function renderDocumentsView(state) {
     if (['paid', 'overdue', 'draft', 'sent', 'partial', 'void'].includes(activeFilter) && st !== activeFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      const c = getClientById(doc.clientId);
+      const c = getClientById(doc.clientId) || doc.clientSnapshot;
       const hay = `${doc.number} ${doc.poNumber || ''} ${doc.originalInvoiceNumber || ''} ${c?.name || ''} ${c?.email || ''} ${doc.notes || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -9051,9 +9449,11 @@ function bindDocumentsEvents(root, ctx) {
       const newId = uid('doc');
       ctx.updateState((s) => {
         const copy = JSON.parse(JSON.stringify(orig));
+        const termsDays = Math.max(0, Number(s.business.defaultTermsDays) || 14);
         copy.id = newId;
         copy.number = generateNextNumber(orig.type);
         copy.issueDate = todayIso();
+        copy.dueDate = addDaysIso(todayIso(), orig.type === 'quote' || orig.type === 'proforma' ? 30 : orig.type === 'challan' || orig.type === 'credit_note' ? 0 : termsDays);
         copy.status = 'draft';
         copy.payments = [];
         copy.createdAt = todayIso();
@@ -9071,7 +9471,8 @@ function bindDocumentsEvents(root, ctx) {
     btn.addEventListener('click', () => {
       const doc = getDocumentById(btn.dataset.id);
       if (!doc) return;
-      ctx.confirm(`Delete ${doc.number}?`, 'This cannot be undone.', () => {
+      const payNote = doc.payments?.length ? ` This document has ${doc.payments.length} recorded payment(s) that will also be deleted.` : '';
+      ctx.confirm(`Delete ${doc.number}?`, `This cannot be undone.${payNote}`, () => {
         ctx.updateState((s) => {
           s.documents = s.documents.filter((d) => d.id !== doc.id);
           logAudit('Deleted Document', doc.number);
@@ -9286,6 +9687,12 @@ function openExpenseModal(expId, ctx) {
   host.querySelector('#exp-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
+    const amount = round2(Number(f.amount.value) || 0);
+    const taxAmount = round2(Number(f.taxAmount.value) || 0);
+    if (taxAmount > amount) {
+      ctx.toast('GST / tax portion cannot exceed the total expense amount.', 'warning');
+      return;
+    }
     const item = {
       id: existing?.id || uid('exp'),
       date: f.date.value || todayIso(),
@@ -9293,8 +9700,8 @@ function openExpenseModal(expId, ctx) {
       category: f.category.value,
       method: f.method.value,
       currency: f.currency.value,
-      amount: Number(f.amount.value) || 0,
-      taxAmount: Number(f.taxAmount.value) || 0,
+      amount,
+      taxAmount,
       note: f.note.value.trim(),
       recurring: f.recurring.checked,
     };
@@ -9334,11 +9741,15 @@ function bindExpensesEvents(root, ctx) {
   );
   root.querySelectorAll('[data-action="delete-expense"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.expenses = s.expenses.filter((e) => e.id !== btn.dataset.id);
-        logAudit('Deleted Expense', btn.dataset.id);
+      const exp = ctx.getState().expenses.find((e) => e.id === btn.dataset.id);
+      if (!exp) return;
+      ctx.confirm(`Delete expense "${exp.vendor || 'Expense'}"?`, 'This will update your profit summary immediately.', () => {
+        ctx.updateState((s) => {
+          s.expenses = s.expenses.filter((e) => e.id !== exp.id);
+          logAudit('Deleted Expense', exp.vendor || exp.id);
+        });
+        ctx.toast('Expense removed.', 'info');
       });
-      ctx.toast('Expense removed.', 'info');
     });
   });
 }
@@ -9349,9 +9760,9 @@ Object.defineProperty(__exp, "bindExpensesEvents", { get: () => bindExpensesEven
   };
   __mods["src/views/gst_report.js"] = function(__exp, __req) {
 const { computeGstr3bSummary, exportGstReportCsv, exportGstr1Json } = __req("src/lib/exports.js");
-const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, getIndianFY, getIndianQuarter, monthKey, round2, todayIso } = __req("src/lib/format.js");
+const { computeDocumentTotals, esc, formatDate, formatMoney, getEffectiveStatus, getGstr1Period, getIndianFY, getIndianQuarter, monthKey, round2, todayIso } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
-const { formatPlaceOfSupply } = __req("src/lib/india.js");
+const { formatPlaceOfSupply, validateGstin } = __req("src/lib/india.js");
 const { getClientById } = __req("src/lib/store.js");
 let periodFilter = 'all'; // 'all' | 'month' | 'quarter' | 'fy'
 let activeTab = 'register'; // 'register' | 'gstr3b' | 'hsn' | 'notes'
@@ -9389,22 +9800,28 @@ function renderGstReportView(state) {
   let grossSum = 0;
   let b2bCount = 0;
   let rcmCount = 0;
+  let missingHsnCount = 0;
   const hsnMap = new Map();
 
   const rows = validInvoices.map((doc) => {
     const t = computeDocumentTotals(doc);
     const c = getClientById(doc.clientId) || doc.clientSnapshot;
-    taxableSum += t.taxableAmount;
-    cgstSum += t.cgst;
-    sgstSum += t.sgst;
-    igstSum += t.igst;
-    totalTaxSum += t.taxTotal;
-    grossSum += t.total;
-    if (c?.taxId) b2bCount++;
-    if (t.rcm) rcmCount++;
+    taxableSum = round2(taxableSum + t.taxableAmount);
+    grossSum = round2(grossSum + t.total);
+    if (!t.rcm) {
+      cgstSum = round2(cgstSum + t.cgst);
+      sgstSum = round2(sgstSum + t.sgst);
+      igstSum = round2(igstSum + t.igst);
+      totalTaxSum = round2(totalTaxSum + t.taxTotal);
+    } else {
+      rcmCount++;
+    }
+    if (c?.taxId && validateGstin(c.taxId).valid) b2bCount++;
 
     for (const it of t.items) {
-      const code = String(it.hsn || '9983').trim();
+      const rawCode = String(it.hsn || state.business?.defaultHsn || '').trim();
+      if (!rawCode) missingHsnCount++;
+      const code = rawCode || 'UNSPECIFIED';
       const rt = Number(it.effectiveTaxRate || 0);
       const key = `${code}|${rt}`;
       const prev = hsnMap.get(key) || { hsn: code, rate: rt, qty: 0, taxable: 0, tax: 0 };
@@ -9415,6 +9832,22 @@ function renderGstReportView(state) {
     }
     return { doc, t, c };
   });
+
+  // Net Credit/Debit Notes into HSN summary so this tab matches exported GSTR-1 JSON Table 12
+  for (const nd of notesDocs) {
+    const t = computeDocumentTotals(nd);
+    const sign = nd.type === 'credit_note' ? -1 : 1;
+    for (const it of t.items) {
+      const code = String(it.hsn || state.business?.defaultHsn || '').trim() || 'UNSPECIFIED';
+      const rt = Number(it.effectiveTaxRate || 0);
+      const key = `${code}|${rt}`;
+      const prev = hsnMap.get(key) || { hsn: code, rate: rt, qty: 0, taxable: 0, tax: 0 };
+      prev.qty = round2(prev.qty + sign * Number(it.qty || 0));
+      prev.taxable = round2(prev.taxable + sign * Number(it.lineTaxable ?? it.net ?? 0));
+      prev.tax = round2(prev.tax + sign * Number(it.itemTaxAmt || 0));
+      hsnMap.set(key, prev);
+    }
+  }
 
   const hsnRows = [...hsnMap.values()].sort((a, b) => b.taxable - a.taxable);
   const periodDocs = [...validInvoices, ...notesDocs];
@@ -9445,7 +9878,7 @@ function renderGstReportView(state) {
 
       <div class="bc-banner-info">
         ${icon('shield', 16)}
-        <span><strong>Preparation Report Only:</strong> BillCraft does not submit returns directly to the GST Portal. Upload the exported JSON/CSV to the official GST Offline Tool or review with your CA before filing.</span>
+        <span><strong>Preparation Report Only:</strong> BillCraft does not submit returns directly to the GST Portal. Upload the exported JSON/CSV to the official GST Offline Tool or review with your CA before filing.${missingHsnCount > 0 ? ` <strong>Note:</strong> ${missingHsnCount} line item(s) lack an HSN/SAC code and appear as <code>UNSPECIFIED</code>.` : ''}</span>
       </div>
 
       <div class="bc-toolbar" style="margin-bottom:12px;">
@@ -9476,17 +9909,17 @@ function renderGstReportView(state) {
         <div class="bc-kpi-card">
           <div class="bc-kpi-label">CGST Collected</div>
           <div class="bc-kpi-val">${esc(formatMoney(cgstSum, primaryCur))}</div>
-          <div class="bc-kpi-meta">Intra-state central share</div>
+          <div class="bc-kpi-meta">Intra-state (excl. RCM)</div>
         </div>
         <div class="bc-kpi-card">
           <div class="bc-kpi-label">SGST Collected</div>
           <div class="bc-kpi-val">${esc(formatMoney(sgstSum, primaryCur))}</div>
-          <div class="bc-kpi-meta">Intra-state state share</div>
+          <div class="bc-kpi-meta">Intra-state (excl. RCM)</div>
         </div>
         <div class="bc-kpi-card">
-          <div class="bc-kpi-label">IGST / Total Output GST</div>
+          <div class="bc-kpi-label">IGST / Output GST</div>
           <div class="bc-kpi-val bc-kpi-pos">${esc(formatMoney(totalTaxSum, primaryCur))}</div>
-          <div class="bc-kpi-meta">IGST: ${esc(formatMoney(igstSum, primaryCur))} · Gross: ${esc(formatMoney(grossSum, primaryCur))}</div>
+          <div class="bc-kpi-meta">IGST: ${esc(formatMoney(igstSum, primaryCur))}${rcmTaxSum > 0 ? ` · RCM: ${esc(formatMoney(rcmTaxSum, primaryCur))}` : ` · Gross: ${esc(formatMoney(grossSum, primaryCur))}`}</div>
         </div>
       </div>
 
@@ -9538,6 +9971,7 @@ function renderGstReportView(state) {
           : activeTab === 'hsn'
             ? `<div class="bc-card">
                 <h3>HSN / SAC Summary (${hsnRows.length})</h3>
+                <p class="bc-text-xs bc-text-muted" style="margin:0 0 10px;">Net of Credit &amp; Debit Notes for the selected period.</p>
                 ${
                   hsnRows.length
                     ? `<div class="bc-table-wrap">
@@ -9658,18 +10092,25 @@ function bindGstReportEvents(root, ctx) {
     });
   });
 
+  const getFilteredDocs = (s) => {
+    const curMonth = monthKey(todayIso());
+    const curQ = getIndianQuarter(todayIso());
+    const curFy = getIndianFY(todayIso());
+    const primaryCur = s.business.defaultCurrency || 'INR';
+    return s.documents.filter((d) => (d.currency || primaryCur) === primaryCur && matchPeriod(d.issueDate, curMonth, curQ, curFy));
+  };
+
   root.querySelector('[data-action="export-gst-csv"]')?.addEventListener('click', () => {
-    exportGstReportCsv(ctx.getState().documents, periodFilter);
-    ctx.toast('Exported GST register CSV.', 'success');
+    const s = ctx.getState();
+    exportGstReportCsv(getFilteredDocs(s), periodFilter);
+    ctx.toast(`Exported GST register CSV (${periodFilter}).`, 'success');
   });
 
   root.querySelector('[data-action="export-gstr1-json"]')?.addEventListener('click', () => {
     const s = ctx.getState();
-    const curMonth = monthKey(todayIso());
-    const curQ = getIndianQuarter(todayIso());
-    const curFy = getIndianFY(todayIso());
-    const filteredDocs = s.documents.filter((d) => matchPeriod(d.issueDate, curMonth, curQ, curFy));
-    exportGstr1Json(filteredDocs, s.business, s.clients, periodFilter);
+    const filteredDocs = getFilteredDocs(s);
+    const fp = periodFilter === 'month' ? getGstr1Period(todayIso()) : '';
+    exportGstr1Json(filteredDocs, s.business, s.clients, periodFilter, fp);
     ctx.toast('Exported GSTR-1 JSON (b2b, b2cs, cdnr, hsn).', 'success');
   });
 }
@@ -9734,7 +10175,7 @@ function renderHelpView() {
             </tbody>
           </table>
         </div>
-        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Provided as-is without warranty · Support &amp; bug reports: <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
+        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Provided as-is without warranty · <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · Bugs &amp; feedback: <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
       </div>
     </div>`;
 }
@@ -10732,8 +11173,9 @@ function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
               <ul>
                 <li><a href="#/about">About BillCraft</a></li>
                 <li><a href="#/privacy">Privacy &amp; Data Ownership</a></li>
+                <li><a href="#/terms">Terms of Service</a></li>
                 <li><a href="#/referral">Share &amp; Referral Info</a></li>
-                <li><a href="#/auth?next=/help">Help &amp; Architecture</a></li>
+                <li><a href="#/auth?next=/help">Help &amp; Feedback</a></li>
               </ul>
             </div>
           </div>
@@ -10841,7 +11283,7 @@ function bindPublicChrome(root, ctx) {
   const toggleTheme = () => {
     ctx.updateState((s) => {
       s.ui.theme = s.ui.theme === 'dark' ? 'light' : 'dark';
-    });
+    }, { uiOnly: true });
   };
   root.querySelector('#pub-theme-btn')?.addEventListener('click', toggleTheme);
   root.querySelectorAll('[data-pub-theme-toggle]').forEach((btn) => btn.addEventListener('click', toggleTheme));
@@ -10852,7 +11294,7 @@ function bindPublicChrome(root, ctx) {
       const next = e.target.value;
       ctx.updateState((s) => {
         s.ui.lang = next;
-      });
+      }, { uiOnly: true });
       const meta = SUPPORTED_LANGS.find((l) => l.code === next);
       ctx.toast?.(`Language switched to ${meta?.label || next}. Core UI translated; long guides remain in English.`, 'info');
     });
@@ -11532,6 +11974,15 @@ function bindPaymentsEvents(root, ctx) {
     btn.addEventListener('click', () => {
       const r = reconRows[Number(btn.dataset.reconApply)];
       if (!r?.match || r.applied) return;
+      const targetCheck = ctx.getState().documents.find((d) => d.id === r.match.docId);
+      if (!targetCheck || getEffectiveStatus(targetCheck) === 'paid' || getEffectiveStatus(targetCheck) === 'void') {
+        r.ignored = true;
+        ctx.toast(`${r.match.docNumber} is already paid or void.`, 'info');
+        ctx.rerender();
+        return;
+      }
+      // Mark applied BEFORE updateState so the synchronous subscribe() rerender reflects the updated row
+      r.applied = true;
       ctx.updateState((s) => {
         const target = s.documents.find((d) => d.id === r.match.docId);
         if (!target) return;
@@ -11548,7 +11999,6 @@ function bindPaymentsEvents(root, ctx) {
         target.status = nt.balanceDue <= 0.005 ? 'paid' : 'partial';
         logAudit('Bank CSV Match', `${target.number}: ${formatMoney(r.amount, target.currency)}`);
       });
-      r.applied = true;
       ctx.toast(`Matched ${formatMoney(r.amount, r.match.currency)} to ${r.match.docNumber}!`, 'success');
     });
   });
@@ -12197,18 +12647,53 @@ function renderPrivacyPage(state) {
         </div>
 
         <div class="bc-tool-panel" style="margin-top:24px;">
-          <h2 style="font-size:20px;margin:0 0 12px;">Security Scope, Terms &amp; Support</h2>
+          <h2 style="font-size:20px;margin:0 0 12px;">Security Scope, Data Deletion &amp; Support</h2>
           <ul class="bc-help-list">
             <li><strong>Browser Storage Security:</strong> <code>localStorage</code> is stored unencrypted inside your browser profile. Anyone with physical access to an unlocked device/browser profile or a malicious browser extension could read it. Lock shared devices and keep offline JSON v2.0 backups.</li>
             <li><strong>Authentication Scope:</strong> Client-side EmailJS 6-digit OTP (10-minute expiry, 5-attempt lockout) deters casual fake signups but is <em>not</em> tamper-proof server-side verification. Server-enforced identity and cloud isolation rely on Firebase Auth verification links and Firestore Security Rules.</li>
-            <li><strong>Tax &amp; Legal Disclaimer (Terms Summary):</strong> BillCraft is provided as-is without warranty. GSTR-1 JSON, GSTR-3B summaries, and calculators are preparation aids — always verify figures with a qualified Chartered Accountant before filing with <code>gst.gov.in</code>.</li>
-            <li><strong>Support &amp; Issue Reporting:</strong> Report bugs or security concerns via <a href="https://github.com/cyphernest-coder/BillCraft/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
+            <li><strong>How to Delete Your Data:</strong> Signed-in users can permanently wipe local workspaces, synced Firestore documents, and their account inside <em>Settings → Danger Zone → Delete Account &amp; All Data</em>. You can also clear your browser's site storage anytime to erase local-only data.</li>
+            <li><strong>Tax &amp; Legal Disclaimer:</strong> BillCraft is provided as-is without warranty. GSTR-1 JSON, GSTR-3B summaries, and calculators are preparation aids — always verify figures with a qualified Chartered Accountant before filing with <code>gst.gov.in</code>. See full <a href="#/terms">Terms of Service</a>.</li>
+            <li><strong>Support &amp; Issue Reporting:</strong> Report bugs, security concerns, or feature ideas via <a href="https://github.com/cyphernest-coder/BillCraft/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
           </ul>
         </div>
       </div>
     </section>
   `;
   return renderPublicShell({ state, activePath: '/privacy', contentHtml: body });
+}
+
+function renderTermsPage(state) {
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Terms of Service</span></nav>
+        <h1>Terms of Service</h1>
+        <p>Clear, plain-language terms describing how BillCraft works, your responsibilities, and the honest scope of our free browser-based software.</p>
+      </div>
+    </section>
+    <section class="bc-sec">
+      <div class="bc-container" style="max-width:860px;">
+        <div class="bc-tool-panel bc-form-stack">
+          <h2 style="font-size:20px;margin:0;">1. Service Provided As-Is</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">BillCraft is currently provided free of charge (<code>freeForNow: true</code>) without warranties of uptime, uninterrupted availability, or regulatory certification. We reserve the right to update features or introduce optional paid tiers in the future while keeping core portability (JSON/CSV exports).</p>
+
+          <h2 style="font-size:20px;margin:12px 0 0;">2. Your Data &amp; Backups</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">Your business workspace is stored in your browser’s <code>localStorage</code> by default (or optionally in Firebase Cloud Firestore if you enable Cloud Sync). You retain full ownership of your data and are responsible for keeping regular JSON v2.0 backups.</p>
+
+          <h2 style="font-size:20px;margin:12px 0 0;">3. Not Tax, Accounting, or Legal Advice</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">GST calculators, HSN/SAC lookups, GSTR-1 JSON exports, and GSTR-3B summaries are productivity and preparation aids only. They are not submitted directly to <code>gst.gov.in</code>. Always verify tax calculations, invoice compliance, and return filings with a qualified Chartered Accountant or official government notifications.</p>
+
+          <h2 style="font-size:20px;margin:12px 0 0;">4. Acceptable Use</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">You agree not to use BillCraft to generate fraudulent invoices, impersonate other businesses, abuse authentication/EmailJS quotas, or violate applicable Indian or local laws.</p>
+
+          <h2 style="font-size:20px;margin:12px 0 0;">5. Account Deletion &amp; Contact</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">You may delete your account and associated local/cloud workspace data at any time inside <em>Settings → Delete Account &amp; All Data</em>. For questions, bug reports, or feedback, please open an issue on <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</p>
+          <p class="bc-text-xs bc-text-muted" style="margin:8px 0 0;">Related: <a href="#/privacy">Privacy &amp; Data Ownership</a> · <a href="#/about">About BillCraft</a></p>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/terms', contentHtml: body });
 }
 
 function renderSnapshotPage(state) {
@@ -12250,8 +12735,9 @@ function renderSnapshotPage(state) {
       let rev = 0;
       for (const inv of invs) {
         for (const p of inv.payments || []) if (monthKey(p.date) === k) rev += Number(p.amount || 0);
+        if (!inv.payments?.length && inv.status === 'paid' && monthKey(inv.issueDate) === k) rev += computeDocumentTotals(inv).total;
       }
-      const exp = (state.expenses || []).filter((e) => monthKey(e.date) === k).reduce((s, e) => s + Number(e.amount || 0), 0);
+      const exp = (state.expenses || []).filter((e) => (e.currency || cur) === cur && monthKey(e.date) === k).reduce((s, e) => s + Number(e.amount || 0), 0);
       series.push({ label: lbl, revenue: rev, expenses: exp });
     }
   }
@@ -12375,6 +12861,7 @@ Object.defineProperty(__exp, "renderLearnHubPage", { get: () => renderLearnHubPa
 Object.defineProperty(__exp, "renderArticlePage", { get: () => renderArticlePage, enumerable: true });
 Object.defineProperty(__exp, "renderAboutPage", { get: () => renderAboutPage, enumerable: true });
 Object.defineProperty(__exp, "renderPrivacyPage", { get: () => renderPrivacyPage, enumerable: true });
+Object.defineProperty(__exp, "renderTermsPage", { get: () => renderTermsPage, enumerable: true });
 Object.defineProperty(__exp, "renderSnapshotPage", { get: () => renderSnapshotPage, enumerable: true });
 Object.defineProperty(__exp, "renderReferralPage", { get: () => renderReferralPage, enumerable: true });
 Object.defineProperty(__exp, "bindPublicPageEvents", { get: () => bindPublicPageEvents, enumerable: true });
@@ -12550,10 +13037,14 @@ function bindRecurringEvents(root, ctx) {
 
   root.querySelectorAll('[data-action="delete-rec"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      ctx.updateState((st) => {
-        st.recurring = st.recurring.filter((r) => r.id !== btn.dataset.id);
+      const rec = ctx.getState().recurring.find((r) => r.id === btn.dataset.id);
+      if (!rec) return;
+      ctx.confirm(`Delete retainer "${rec.title}"?`, 'Previously generated invoices stay intact.', () => {
+        ctx.updateState((st) => {
+          st.recurring = st.recurring.filter((r) => r.id !== rec.id);
+        });
+        ctx.toast('Retainer removed.', 'info');
       });
-      ctx.toast('Retainer removed.', 'info');
     });
   });
 }
@@ -12729,16 +13220,28 @@ function bindReportsEvents(root, ctx) {
   root.querySelector('[data-action="export-report-csv"]')?.addEventListener('click', () => {
     const s = ctx.getState();
     const cur = s.business.defaultCurrency || 'INR';
-    const invoices = s.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
+    const invoices = s.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
     const csv = buildCsv(
       ['Invoice #', 'Date', 'Due Date', 'Client', 'Status', 'Taxable', 'Tax', 'Total', 'Cash Paid', 'TDS', 'Balance'],
       invoices.map((d) => {
         const t = computeDocumentTotals(d);
-        return [d.number, d.issueDate, d.dueDate, getClientById(d.clientId)?.name || '', getEffectiveStatus(d), t.taxableAmount, t.taxTotal, t.total, t.netCashPaid, t.tdsTotal, t.balanceDue];
+        return [
+          d.number,
+          d.issueDate,
+          d.dueDate,
+          getClientById(d.clientId)?.name || d.clientSnapshot?.name || '',
+          getEffectiveStatus(d),
+          t.taxableAmount.toFixed(2),
+          t.taxTotal.toFixed(2),
+          t.total.toFixed(2),
+          t.netCashPaid.toFixed(2),
+          t.tdsTotal.toFixed(2),
+          t.balanceDue.toFixed(2),
+        ];
       }),
     );
     downloadFile(`billcraft-report-${cur}-${todayIso()}.csv`, csv, 'text/csv;charset=utf-8');
-    ctx.toast('Exported report CSV.', 'success');
+    ctx.toast(`Exported ${cur} report CSV.`, 'success');
   });
 }
 
@@ -13103,6 +13606,15 @@ function bindSettingsEvents(root, ctx) {
   root.querySelector('#business-settings-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
+    const rawTaxId = f.taxId.value.trim().toUpperCase();
+    const taxMode = f.defaultTaxMode.value;
+    if (rawTaxId && (taxMode === 'gst_intra' || taxMode === 'gst_inter')) {
+      const check = validateGstin(rawTaxId);
+      if (!check.valid) {
+        ctx.toast(`Invalid GSTIN: ${check.message}`, 'warning');
+        return;
+      }
+    }
     const stObj = getStateByCode(f.stateCode.value);
     ctx.updateState((s) => {
       s.business.name = f.name.value.trim();
@@ -13113,7 +13625,7 @@ function bindSettingsEvents(root, ctx) {
       s.business.city = f.city.value.trim();
       s.business.stateCode = stObj?.code || '';
       s.business.state = stObj?.name || '';
-      s.business.taxId = f.taxId.value.trim().toUpperCase();
+      s.business.taxId = rawTaxId;
       s.business.pan = f.pan.value.trim().toUpperCase();
       s.business.website = f.website.value.trim();
       s.business.bankHolder = f.bankHolder.value.trim();
@@ -13441,8 +13953,9 @@ Object.defineProperty(__exp, "bindSettingsEvents", { get: () => bindSettingsEven
   };
   __mods["src/views/wizard.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
+const { trackEvent } = __req("src/lib/analytics.js");
 const { getCurrentUser } = __req("src/lib/auth.js");
-const { buildUpiUri, esc, safeUrl, todayIso, uid } = __req("src/lib/format.js");
+const { buildUpiUri, esc, getIndianFYShort, safeUrl, todayIso, uid } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { COMMON_SAC_CODES, INDIAN_STATES, getStateByCode, resolveGstMode, validateGstin } = __req("src/lib/india.js");
 const { qrSvg } = __req("src/lib/qr.js");
@@ -13494,6 +14007,10 @@ function renderMiniPreview() {
   const logoSrc = safeUrl(b.logoDataUrl, true);
   const sigSrc = safeUrl(b.signatureDataUrl, true);
   const upiUri = b.upiId ? buildUpiUri({ upiId: b.upiId, payeeName: b.name || 'Your Business', amount: 1000, note: 'Test QR' }) : '';
+  const sampleNum =
+    b.numberingStyle === 'year'
+      ? `${b.invoicePrefix || 'INV'}-${new Date().getFullYear()}-${String(b.nextInvoiceSeq || 1).padStart(3, '0')}`
+      : `${b.invoicePrefix || 'INV'}/${getIndianFYShort()}/${String(b.nextInvoiceSeq || 1).padStart(3, '0')}`;
 
   return `
     <div class="bc-wiz-preview-card">
@@ -13509,7 +14026,7 @@ function renderMiniPreview() {
           </div>
           <div style="text-align:right;">
             <div class="${b.template === 'modern' ? 'doc-kicker-inv' : b.template === 'executive' ? 'doc-exec-pill' : 'doc-kicker'}" style="${b.template === 'executive' ? `background:${esc(accent)}` : b.template !== 'modern' ? `color:${esc(accent)}` : ''}">${isGst ? 'TAX INVOICE' : 'INVOICE'}</div>
-            <div style="font-weight:800;font-size:13px;${b.template === 'modern' || b.template === 'executive' ? 'color:#fff;' : ''}">${esc(b.invoicePrefix || 'INV')}-${new Date().getFullYear()}-${String(b.nextInvoiceSeq || 1).padStart(3, '0')}</div>
+            <div style="font-weight:800;font-size:13px;${b.template === 'modern' || b.template === 'executive' ? 'color:#fff;' : ''}">${esc(sampleNum)}</div>
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:12px;font-size:11px;">
@@ -14003,15 +14520,18 @@ function bindWizardEvents(root, ctx) {
       if (!s.catalog.length && draftBiz.defaultHsn) {
         s.catalog.push({
           id: uid('cat'),
+          itemType: 'service',
           name: 'Professional Services',
           description: 'Standard consulting / project work',
           hsn: draftBiz.defaultHsn,
+          unit: 'service',
           rate: draftBiz.defaultCurrency === 'INR' ? 10000 : 500,
           taxRate: draftBiz.defaultTaxMode === 'none' ? 0 : Number(draftBiz.defaultTaxRate) || 18,
           currency: draftBiz.defaultCurrency || 'INR',
         });
       }
     });
+    trackEvent('onboarding_completed', { source: 'wizard' });
     resetWizard();
     ctx.toast('Business profile saved! Ready to build your invoice.', 'success');
     window.location.hash = createdClientId
@@ -14038,9 +14558,10 @@ function renderSuppliersView(state) {
   const suppliers = state.suppliers || [];
   const purchases = state.purchases || [];
 
-  const totalPurchased = round2(purchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
-  const totalItc = round2(purchases.reduce((s, p) => s + Number(p.taxAmount || 0), 0));
-  const totalPaid = round2(purchases.reduce((s, p) => s + Number(p.paidAmount || 0), 0));
+  const primaryPurchases = purchases.filter((p) => (p.currency || cur) === cur);
+  const totalPurchased = round2(primaryPurchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+  const totalItc = round2(primaryPurchases.reduce((s, p) => s + Number(p.taxAmount || 0), 0));
+  const totalPaid = round2(primaryPurchases.reduce((s, p) => s + Number(p.paidAmount || 0), 0));
   const payable = round2(Math.max(0, totalPurchased - totalPaid));
 
   return `
@@ -14306,11 +14827,15 @@ function bindSuppliersEvents(root, ctx) {
   root.querySelectorAll('[data-action="edit-supplier"]').forEach((b) => b.addEventListener('click', () => openSupplierModal(b.dataset.id, ctx)));
   root.querySelectorAll('[data-action="delete-supplier"]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.suppliers = (s.suppliers || []).filter((x) => x.id !== b.dataset.id);
-        logAudit('Deleted Supplier', b.dataset.id);
+      const sup = getSupplierById(b.dataset.id);
+      if (!sup) return;
+      ctx.confirm(`Delete supplier "${sup.name}"?`, 'Existing purchase bills will retain the supplier name.', () => {
+        ctx.updateState((s) => {
+          s.suppliers = (s.suppliers || []).filter((x) => x.id !== sup.id);
+          logAudit('Deleted Supplier', sup.name);
+        });
+        ctx.toast('Supplier removed.', 'info');
       });
-      ctx.toast('Supplier removed.', 'info');
     }),
   );
   root.querySelector('[data-action="add-purchase"]')?.addEventListener('click', () => openPurchaseModal(ctx));
@@ -14328,10 +14853,15 @@ function bindSuppliersEvents(root, ctx) {
   );
   root.querySelectorAll('[data-action="delete-purchase"]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.purchases = (s.purchases || []).filter((x) => x.id !== b.dataset.id);
+      const pur = (ctx.getState().purchases || []).find((x) => x.id === b.dataset.id);
+      if (!pur) return;
+      ctx.confirm(`Delete purchase bill "${pur.billNumber || 'Bill'}"?`, 'This will also update GSTR-3B ITC calculations.', () => {
+        ctx.updateState((s) => {
+          s.purchases = (s.purchases || []).filter((x) => x.id !== pur.id);
+          logAudit('Deleted Purchase Bill', pur.billNumber || pur.id);
+        });
+        ctx.toast('Purchase bill deleted.', 'info');
       });
-      ctx.toast('Purchase bill deleted.', 'info');
     }),
   );
   root.querySelector('[data-action="export-purchases-csv"]')?.addEventListener('click', () => {
@@ -14872,10 +15402,15 @@ function bindTimeTrackerEvents(root, ctx) {
 
   root.querySelectorAll('[data-action="del-time"]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.timeEntries = (s.timeEntries || []).filter((e) => e.id !== b.dataset.id);
+      const entry = (ctx.getState().timeEntries || []).find((e) => e.id === b.dataset.id);
+      if (!entry) return;
+      ctx.confirm(`Delete time entry "${entry.task || 'Entry'}"?`, 'This cannot be undone.', () => {
+        ctx.updateState((s) => {
+          s.timeEntries = (s.timeEntries || []).filter((e) => e.id !== entry.id);
+          logAudit('Deleted Time Entry', entry.task || entry.id);
+        });
+        ctx.toast('Time entry deleted.', 'info');
       });
-      ctx.toast('Time entry deleted.', 'info');
     }),
   );
 }
@@ -14888,6 +15423,7 @@ Object.defineProperty(__exp, "bindTimeTrackerEvents", { get: () => bindTimeTrack
 const { bindPublicChrome, getStartFreeHref, renderPublicShell } = __req("src/components/public_chrome.js");
 const { HSN_SAC_DATABASE } = __req("src/data/hsn_sac.js");
 const { buildExampleDoc, EXAMPLE_BUSINESS, EXAMPLE_CLIENT } = __req("src/data/sample_preview.js");
+const { trackEvent } = __req("src/lib/analytics.js");
 const { amountInWords, buildUpiUri, computeDocumentTotals, esc, formatMoney, round2, todayIso } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { computeGstinCheckDigit, INDIAN_STATES, validateGstin } = __req("src/lib/india.js");
@@ -15275,7 +15811,7 @@ function renderMarginBody() {
             ${[0, 5, 12, 18, 28].map((r) => `<option value="${r}" ${r === marginState.gstRate ? 'selected' : ''}>${r}% GST</option>`).join('')}
           </select>
         </label>
-        <label class="bc-checkbox">
+        <label class="bc-check">
           <input type="checkbox" id="pm-incl" ${marginState.gstIncluded ? 'checked' : ''} />
           <span>My selling price already includes GST (MRP / Tax-Inclusive)</span>
         </label>
@@ -15337,7 +15873,8 @@ function renderUpiBody() {
                  <div class="bc-text-sm" style="font-weight:600;">${esc(upiState.payeeName || 'UPI Payment')}</div>
                  <div class="bc-text-xs bc-text-muted">${esc(upiState.upiId)}${Number(upiState.amount) > 0 ? ` · ${esc(formatMoney(Number(upiState.amount), 'INR'))}` : ''}</div>
                  <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:6px;">
-                   <button type="button" class="bc-btn bc-btn-primary" id="uq-dl-svg">${icon('download', 15)} Download SVG</button>
+                   <button type="button" class="bc-btn bc-btn-primary" id="uq-dl-png">${icon('download', 15)} Download PNG</button>
+                   <button type="button" class="bc-btn bc-btn-secondary" id="uq-dl-svg">${icon('download', 15)} Download SVG</button>
                    <button type="button" class="bc-btn bc-btn-secondary" id="uq-copy-uri">${icon('copy', 15)} Copy UPI Link</button>
                  </div>`
               : `<div style="padding:36px 12px;" class="bc-text-muted">Enter a valid UPI ID containing <code>@</code> (e.g. <code>business@okaxis</code>) to generate a scannable QR code offline.</div>`
@@ -15579,6 +16116,58 @@ function renderTemplateCustomizerBody() {
   `;
 }
 
+function renderToolGuideSection(slug) {
+  const guides = {
+    'gst-calculator': {
+      title: 'How Indian GST calculation works',
+      points: [
+        ['Exclusive vs Inclusive', 'Use Exclusive to add GST on top of your base price (Base × Rate/100). Use Inclusive when you have an MRP or total bill and need the taxable base (Gross ÷ (1 + Rate/100)).'],
+        ['CGST + SGST vs IGST', 'Intra-state supplies (seller and buyer in the same state) split GST equally into CGST and SGST. Inter-state supplies charge the full rate as IGST.'],
+        ['Verify before filing', 'Always confirm the applicable HSN/SAC slab and place-of-supply rules with your Chartered Accountant or official CBIC notifications.'],
+      ],
+      guideLink: ['#/learn/gst-basics-for-small-businesses', 'Read GST Basics Guide'],
+    },
+    'gst-invoice-generator': {
+      title: 'What a GST tax invoice should include',
+      points: [
+        ['Mandatory fields', 'Include supplier name, address, GSTIN, sequential FY invoice number, issue date, buyer details, Place of Supply, HSN/SAC codes, taxable value, and CGST/SGST or IGST breakdown.'],
+        ['Zero watermarks', 'Print directly to PDF from your browser (`Ctrl+P` / `Cmd+P` → Save as PDF) with no login required and zero BillCraft watermarks.'],
+        ['Need client saving?', 'Open the free BillCraft workspace to save clients, track payments, deduct TDS, and export GSTR-1 JSON.'],
+      ],
+      guideLink: ['#/learn/how-to-prepare-a-gst-invoice', 'Read GST Invoice Checklist'],
+    },
+    'quotation-generator': {
+      title: 'Tips for winning client approvals faster',
+      points: [
+        ['Clear scope & validity', 'Itemize deliverables clearly, specify whether GST is extra, and set a validity date (e.g. 30 days) to encourage timely decisions.'],
+        ['1-click invoice conversion', 'Inside the BillCraft workspace, convert an accepted quotation directly into a Tax Invoice without retyping line items.'],
+      ],
+      guideLink: ['#/learn/freelancer-finances-india', 'Read Freelancer Finance Guide'],
+    },
+  };
+  const g = guides[slug];
+  if (!g) return '';
+  return `
+    <section class="bc-sec bc-no-print" style="padding-top:0;">
+      <div class="bc-container">
+        <div class="bc-tool-panel">
+          <h2 style="font-size:20px;margin:0 0 14px;">${esc(g.title)}</h2>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;">
+            ${g.points
+              .map(
+                ([h, p]) => `<div><h3 style="font-size:15px;margin:0 0 6px;">${esc(h)}</h3><p class="bc-text-sm bc-text-muted" style="margin:0;line-height:1.6;">${esc(p)}</p></div>`,
+              )
+              .join('')}
+          </div>
+          <div style="margin-top:16px;">
+            <a href="${g.guideLink[0]}" class="bc-btn bc-btn-secondary bc-btn-sm">${esc(g.guideLink[1])} ${icon('arrowRight', 14)}</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 function renderToolsView(state, slug = '') {
   if (!slug) return renderDirectoryView(state);
   const meta = getToolMeta(slug);
@@ -15609,6 +16198,7 @@ function renderToolsView(state, slug = '') {
         ${toolHtml}
       </div>
     </section>
+    ${renderToolGuideSection(slug)}
     ${renderRelatedToolsBar(slug)}
   `;
   return renderPublicShell({ state, activePath: `/tools/${slug}`, contentHtml: body });
@@ -15617,6 +16207,7 @@ function renderToolsView(state, slug = '') {
 function bindToolsEvents(root, ctx, slug = '') {
   bindPublicChrome(root, ctx);
   if (!slug) return;
+  trackEvent('tool_used', { tool: slug });
 
   if (slug === 'gst-calculator') {
     const refresh = () => {
@@ -15694,6 +16285,39 @@ function bindToolsEvents(root, ctx, slug = '') {
 
   if (slug === 'upi-qr-generator') {
     const bindQrActions = () => {
+      root.querySelector('#uq-dl-png')?.addEventListener('click', () => {
+        const svgEl = root.querySelector('#uq-results svg');
+        if (!svgEl) return;
+        const svgBlob = new Blob([svgEl.outerHTML], { type: 'image/svg+xml;charset=utf-8' });
+        const svgUrl = URL.createObjectURL(svgBlob);
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 512;
+          canvas.height = 512;
+          const ctx2d = canvas.getContext('2d');
+          ctx2d.fillStyle = '#ffffff';
+          ctx2d.fillRect(0, 0, 512, 512);
+          ctx2d.imageSmoothingEnabled = false;
+          ctx2d.drawImage(img, 0, 0, 512, 512);
+          URL.revokeObjectURL(svgUrl);
+          canvas.toBlob((pngBlob) => {
+            if (!pngBlob) return;
+            const pngUrl = URL.createObjectURL(pngBlob);
+            const a = document.createElement('a');
+            a.href = pngUrl;
+            a.download = `upi-qr-${(upiState.payeeName || 'billcraft').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+            ctx.toast?.('UPI QR PNG downloaded!', 'success');
+          }, 'image/png');
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(svgUrl);
+          ctx.toast?.('PNG export failed — try SVG download.', 'warning');
+        };
+        img.src = svgUrl;
+      });
       root.querySelector('#uq-dl-svg')?.addEventListener('click', () => {
         const svgEl = root.querySelector('#uq-results svg');
         if (!svgEl) return;

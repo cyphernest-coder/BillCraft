@@ -455,11 +455,15 @@ export function bindCatalogEvents(root, ctx) {
   });
   root.querySelectorAll('[data-action="delete-catalog"]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.catalog = s.catalog.filter((i) => i.id !== b.dataset.id);
-        logAudit('Deleted Catalog Item', b.dataset.id);
+      const it = ctx.getState().catalog.find((i) => i.id === b.dataset.id);
+      if (!it) return;
+      ctx.confirm(`Delete "${it.name}"?`, 'Existing invoices that used this item stay intact.', () => {
+        ctx.updateState((s) => {
+          s.catalog = s.catalog.filter((i) => i.id !== it.id);
+          logAudit('Deleted Catalog Item', it.name);
+        });
+        ctx.toast('Item removed from catalog.', 'info');
       });
-      ctx.toast('Item removed from catalog.', 'info');
     }),
   );
 }

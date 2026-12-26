@@ -54,7 +54,7 @@ export function renderHelpView() {
             </tbody>
           </table>
         </div>
-        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Provided as-is without warranty · Support &amp; bug reports: <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
+        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Provided as-is without warranty · <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · Bugs &amp; feedback: <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
       </div>
     </div>`;
 }

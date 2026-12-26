@@ -333,6 +333,13 @@ const staticPages = [
     priority: '0.7',
   },
   {
+    routePath: 'terms',
+    title: 'Terms of Service | BillCraft',
+    description: 'Plain-language terms covering BillCraft free software scope, browser storage, backups, GST disclaimers, acceptable use, and account deletion.',
+    heading: 'Terms of Service',
+    priority: '0.5',
+  },
+  {
     routePath: 'snapshot',
     title: 'Monthly Business Snapshot — Printable Financial Summary | BillCraft',
     description: 'Generate a clean monthly summary of revenue, expenses, outstanding dues, and net cash flow from your BillCraft workspace.',
@@ -434,6 +441,7 @@ for (const sp of staticPages) {
       <li><a href="${siteUrl}tools/">Free Tools</a></li>
       <li><a href="${siteUrl}learn/">Business School</a></li>
       <li><a href="${siteUrl}privacy/">Privacy &amp; Security</a></li>
+      <li><a href="${siteUrl}terms/">Terms of Service</a></li>
       <li><a href="${siteUrl}about/">About</a></li>
     </ul></nav>`,
     jsonLdObj: ld,

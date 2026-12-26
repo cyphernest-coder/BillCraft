@@ -165,15 +165,27 @@ export function bindReportsEvents(root, ctx) {
   root.querySelector('[data-action="export-report-csv"]')?.addEventListener('click', () => {
     const s = ctx.getState();
     const cur = s.business.defaultCurrency || 'INR';
-    const invoices = s.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void');
+    const invoices = s.documents.filter((d) => d.type === 'invoice' && getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur);
     const csv = buildCsv(
       ['Invoice #', 'Date', 'Due Date', 'Client', 'Status', 'Taxable', 'Tax', 'Total', 'Cash Paid', 'TDS', 'Balance'],
       invoices.map((d) => {
         const t = computeDocumentTotals(d);
-        return [d.number, d.issueDate, d.dueDate, getClientById(d.clientId)?.name || '', getEffectiveStatus(d), t.taxableAmount, t.taxTotal, t.total, t.netCashPaid, t.tdsTotal, t.balanceDue];
+        return [
+          d.number,
+          d.issueDate,
+          d.dueDate,
+          getClientById(d.clientId)?.name || d.clientSnapshot?.name || '',
+          getEffectiveStatus(d),
+          t.taxableAmount.toFixed(2),
+          t.taxTotal.toFixed(2),
+          t.total.toFixed(2),
+          t.netCashPaid.toFixed(2),
+          t.tdsTotal.toFixed(2),
+          t.balanceDue.toFixed(2),
+        ];
       }),
     );
     downloadFile(`billcraft-report-${cur}-${todayIso()}.csv`, csv, 'text/csv;charset=utf-8');
-    ctx.toast('Exported report CSV.', 'success');
+    ctx.toast(`Exported ${cur} report CSV.`, 'success');
   });
 }

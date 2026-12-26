@@ -11,9 +11,10 @@ export function renderSuppliersView(state) {
   const suppliers = state.suppliers || [];
   const purchases = state.purchases || [];
 
-  const totalPurchased = round2(purchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
-  const totalItc = round2(purchases.reduce((s, p) => s + Number(p.taxAmount || 0), 0));
-  const totalPaid = round2(purchases.reduce((s, p) => s + Number(p.paidAmount || 0), 0));
+  const primaryPurchases = purchases.filter((p) => (p.currency || cur) === cur);
+  const totalPurchased = round2(primaryPurchases.reduce((s, p) => s + Number(p.totalAmount || 0), 0));
+  const totalItc = round2(primaryPurchases.reduce((s, p) => s + Number(p.taxAmount || 0), 0));
+  const totalPaid = round2(primaryPurchases.reduce((s, p) => s + Number(p.paidAmount || 0), 0));
   const payable = round2(Math.max(0, totalPurchased - totalPaid));
 
   return `
@@ -279,11 +280,15 @@ export function bindSuppliersEvents(root, ctx) {
   root.querySelectorAll('[data-action="edit-supplier"]').forEach((b) => b.addEventListener('click', () => openSupplierModal(b.dataset.id, ctx)));
   root.querySelectorAll('[data-action="delete-supplier"]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.suppliers = (s.suppliers || []).filter((x) => x.id !== b.dataset.id);
-        logAudit('Deleted Supplier', b.dataset.id);
+      const sup = getSupplierById(b.dataset.id);
+      if (!sup) return;
+      ctx.confirm(`Delete supplier "${sup.name}"?`, 'Existing purchase bills will retain the supplier name.', () => {
+        ctx.updateState((s) => {
+          s.suppliers = (s.suppliers || []).filter((x) => x.id !== sup.id);
+          logAudit('Deleted Supplier', sup.name);
+        });
+        ctx.toast('Supplier removed.', 'info');
       });
-      ctx.toast('Supplier removed.', 'info');
     }),
   );
   root.querySelector('[data-action="add-purchase"]')?.addEventListener('click', () => openPurchaseModal(ctx));
@@ -301,10 +306,15 @@ export function bindSuppliersEvents(root, ctx) {
   );
   root.querySelectorAll('[data-action="delete-purchase"]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.purchases = (s.purchases || []).filter((x) => x.id !== b.dataset.id);
+      const pur = (ctx.getState().purchases || []).find((x) => x.id === b.dataset.id);
+      if (!pur) return;
+      ctx.confirm(`Delete purchase bill "${pur.billNumber || 'Bill'}"?`, 'This will also update GSTR-3B ITC calculations.', () => {
+        ctx.updateState((s) => {
+          s.purchases = (s.purchases || []).filter((x) => x.id !== pur.id);
+          logAudit('Deleted Purchase Bill', pur.billNumber || pur.id);
+        });
+        ctx.toast('Purchase bill deleted.', 'info');
       });
-      ctx.toast('Purchase bill deleted.', 'info');
     }),
   );
   root.querySelector('[data-action="export-purchases-csv"]')?.addEventListener('click', () => {

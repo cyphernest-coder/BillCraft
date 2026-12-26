@@ -303,18 +303,53 @@ export function renderPrivacyPage(state) {
         </div>
 
         <div class="bc-tool-panel" style="margin-top:24px;">
-          <h2 style="font-size:20px;margin:0 0 12px;">Security Scope, Terms &amp; Support</h2>
+          <h2 style="font-size:20px;margin:0 0 12px;">Security Scope, Data Deletion &amp; Support</h2>
           <ul class="bc-help-list">
             <li><strong>Browser Storage Security:</strong> <code>localStorage</code> is stored unencrypted inside your browser profile. Anyone with physical access to an unlocked device/browser profile or a malicious browser extension could read it. Lock shared devices and keep offline JSON v2.0 backups.</li>
             <li><strong>Authentication Scope:</strong> Client-side EmailJS 6-digit OTP (10-minute expiry, 5-attempt lockout) deters casual fake signups but is <em>not</em> tamper-proof server-side verification. Server-enforced identity and cloud isolation rely on Firebase Auth verification links and Firestore Security Rules.</li>
-            <li><strong>Tax &amp; Legal Disclaimer (Terms Summary):</strong> BillCraft is provided as-is without warranty. GSTR-1 JSON, GSTR-3B summaries, and calculators are preparation aids — always verify figures with a qualified Chartered Accountant before filing with <code>gst.gov.in</code>.</li>
-            <li><strong>Support &amp; Issue Reporting:</strong> Report bugs or security concerns via <a href="https://github.com/cyphernest-coder/BillCraft/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
+            <li><strong>How to Delete Your Data:</strong> Signed-in users can permanently wipe local workspaces, synced Firestore documents, and their account inside <em>Settings → Danger Zone → Delete Account &amp; All Data</em>. You can also clear your browser's site storage anytime to erase local-only data.</li>
+            <li><strong>Tax &amp; Legal Disclaimer:</strong> BillCraft is provided as-is without warranty. GSTR-1 JSON, GSTR-3B summaries, and calculators are preparation aids — always verify figures with a qualified Chartered Accountant before filing with <code>gst.gov.in</code>. See full <a href="#/terms">Terms of Service</a>.</li>
+            <li><strong>Support &amp; Issue Reporting:</strong> Report bugs, security concerns, or feature ideas via <a href="https://github.com/cyphernest-coder/BillCraft/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
           </ul>
         </div>
       </div>
     </section>
   `;
   return renderPublicShell({ state, activePath: '/privacy', contentHtml: body });
+}
+
+export function renderTermsPage(state) {
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Terms of Service</span></nav>
+        <h1>Terms of Service</h1>
+        <p>Clear, plain-language terms describing how BillCraft works, your responsibilities, and the honest scope of our free browser-based software.</p>
+      </div>
+    </section>
+    <section class="bc-sec">
+      <div class="bc-container" style="max-width:860px;">
+        <div class="bc-tool-panel bc-form-stack">
+          <h2 style="font-size:20px;margin:0;">1. Service Provided As-Is</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">BillCraft is currently provided free of charge (<code>freeForNow: true</code>) without warranties of uptime, uninterrupted availability, or regulatory certification. We reserve the right to update features or introduce optional paid tiers in the future while keeping core portability (JSON/CSV exports).</p>
+
+          <h2 style="font-size:20px;margin:12px 0 0;">2. Your Data &amp; Backups</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">Your business workspace is stored in your browser’s <code>localStorage</code> by default (or optionally in Firebase Cloud Firestore if you enable Cloud Sync). You retain full ownership of your data and are responsible for keeping regular JSON v2.0 backups.</p>
+
+          <h2 style="font-size:20px;margin:12px 0 0;">3. Not Tax, Accounting, or Legal Advice</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">GST calculators, HSN/SAC lookups, GSTR-1 JSON exports, and GSTR-3B summaries are productivity and preparation aids only. They are not submitted directly to <code>gst.gov.in</code>. Always verify tax calculations, invoice compliance, and return filings with a qualified Chartered Accountant or official government notifications.</p>
+
+          <h2 style="font-size:20px;margin:12px 0 0;">4. Acceptable Use</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">You agree not to use BillCraft to generate fraudulent invoices, impersonate other businesses, abuse authentication/EmailJS quotas, or violate applicable Indian or local laws.</p>
+
+          <h2 style="font-size:20px;margin:12px 0 0;">5. Account Deletion &amp; Contact</h2>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">You may delete your account and associated local/cloud workspace data at any time inside <em>Settings → Delete Account &amp; All Data</em>. For questions, bug reports, or feedback, please open an issue on <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</p>
+          <p class="bc-text-xs bc-text-muted" style="margin:8px 0 0;">Related: <a href="#/privacy">Privacy &amp; Data Ownership</a> · <a href="#/about">About BillCraft</a></p>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/terms', contentHtml: body });
 }
 
 export function renderSnapshotPage(state) {
@@ -356,8 +391,9 @@ export function renderSnapshotPage(state) {
       let rev = 0;
       for (const inv of invs) {
         for (const p of inv.payments || []) if (monthKey(p.date) === k) rev += Number(p.amount || 0);
+        if (!inv.payments?.length && inv.status === 'paid' && monthKey(inv.issueDate) === k) rev += computeDocumentTotals(inv).total;
       }
-      const exp = (state.expenses || []).filter((e) => monthKey(e.date) === k).reduce((s, e) => s + Number(e.amount || 0), 0);
+      const exp = (state.expenses || []).filter((e) => (e.currency || cur) === cur && monthKey(e.date) === k).reduce((s, e) => s + Number(e.amount || 0), 0);
       series.push({ label: lbl, revenue: rev, expenses: exp });
     }
   }

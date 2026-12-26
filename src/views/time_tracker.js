@@ -308,10 +308,15 @@ export function bindTimeTrackerEvents(root, ctx) {
 
   root.querySelectorAll('[data-action="del-time"]').forEach((b) =>
     b.addEventListener('click', () => {
-      ctx.updateState((s) => {
-        s.timeEntries = (s.timeEntries || []).filter((e) => e.id !== b.dataset.id);
+      const entry = (ctx.getState().timeEntries || []).find((e) => e.id === b.dataset.id);
+      if (!entry) return;
+      ctx.confirm(`Delete time entry "${entry.task || 'Entry'}"?`, 'This cannot be undone.', () => {
+        ctx.updateState((s) => {
+          s.timeEntries = (s.timeEntries || []).filter((e) => e.id !== entry.id);
+          logAudit('Deleted Time Entry', entry.task || entry.id);
+        });
+        ctx.toast('Time entry deleted.', 'info');
       });
-      ctx.toast('Time entry deleted.', 'info');
     }),
   );
 }

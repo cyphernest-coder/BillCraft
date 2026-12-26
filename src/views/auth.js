@@ -177,7 +177,7 @@ export function renderAuthView(params) {
           </form>
 
           <div class="bc-auth-card-foot">
-            Your business data belongs to you. <a href="#/privacy">Read how privacy &amp; backups work</a>.
+            Your business data belongs to you. <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a>.
           </div>
 
           ${

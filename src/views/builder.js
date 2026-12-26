@@ -1,4 +1,5 @@
 import { APP_CONFIG } from '../config/pricing.js';
+import { trackEvent } from '../lib/analytics.js';
 import { addDaysIso, computeDocumentTotals, esc, formatDate, formatMoney, round2, todayIso, uid } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { COMMON_SAC_CODES, INDIAN_STATES, resolveGstMode } from '../lib/india.js';
@@ -676,9 +677,11 @@ export function bindBuilderEvents(root, ctx) {
     const newId = uid('doc');
     ctx.updateState((s) => {
       const copy = JSON.parse(JSON.stringify(draft));
+      const termsDays = Math.max(0, Number(s.business.defaultTermsDays) || 14);
       copy.id = newId;
       copy.number = generateNextNumber(draft.type);
       copy.issueDate = todayIso();
+      copy.dueDate = addDaysIso(todayIso(), draft.type === 'quote' || draft.type === 'proforma' ? 30 : draft.type === 'challan' || draft.type === 'credit_note' ? 0 : termsDays);
       copy.status = 'draft';
       copy.payments = [];
       copy.createdAt = todayIso();
@@ -701,10 +704,26 @@ export function bindBuilderEvents(root, ctx) {
   });
 
   root.querySelector('[data-action="builder-save"]')?.addEventListener('click', () => {
+    const num = String(draft.number || '').trim();
+    if (!num) {
+      ctx.toast('Please enter a document number before saving.', 'warning');
+      return;
+    }
+    const existingDocs = ctx.getState().documents || [];
+    const duplicateNum = existingDocs.find((d) => d.id !== draft.id && String(d.number || '').trim().toUpperCase() === num.toUpperCase());
+    if (duplicateNum) {
+      ctx.toast(`Document number "${num}" is already used. Please choose a unique number.`, 'warning');
+      return;
+    }
+    const wasFirstInvoice = draftIsNew && draft.type === 'invoice' && existingDocs.filter((d) => d.type === 'invoice').length === 0;
     const cleaned = JSON.parse(JSON.stringify(draft));
+    cleaned.number = num;
     saveDocument(cleaned, draftIsNew);
+    if (wasFirstInvoice) trackEvent('first_invoice_created', { doc_type: 'invoice', template: cleaned.template });
+    else if (draftIsNew) trackEvent('document_created', { doc_type: cleaned.type, template: cleaned.template });
     draftIsNew = false;
-    draftKey = `${cleaned.id}|${cleaned.type}|`;
+    draftKey = `${cleaned.id}|invoice||||`;
+    if (cleaned.type !== 'invoice') draftKey = '';
     if (window.location.hash !== `#/builder?id=${encodeURIComponent(cleaned.id)}`) {
       window.location.hash = `#/builder?id=${encodeURIComponent(cleaned.id)}`;
     }
@@ -712,6 +731,7 @@ export function bindBuilderEvents(root, ctx) {
   });
 
   root.querySelector('[data-action="builder-print"]')?.addEventListener('click', () => {
+    trackEvent('pdf_export_clicked', { doc_type: draft?.type || 'invoice', format: draft?.printFormat || 'a4', template: draft?.template || 'studio' });
     printWithFilename(getClientById(draft.clientId));
   });
 

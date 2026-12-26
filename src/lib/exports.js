@@ -167,7 +167,7 @@ function toGstrDate(iso) {
  */
 export function buildGstr1Json(documents, business, clients = [], fp = getGstr1Period(todayIso())) {
   const sellerGstin = String(business?.taxId || '').trim().toUpperCase();
-  const sellerPos = business?.stateCode || validateGstin(sellerGstin).stateCode || '29';
+  const sellerPos = String(business?.stateCode || validateGstin(sellerGstin).stateCode || '29').padStart(2, '0');
   const clientMap = new Map(clients.map((c) => [c.id, c]));
 
   const b2bMap = new Map();
@@ -186,7 +186,13 @@ export function buildGstr1Json(documents, business, clients = [], fp = getGstr1P
     const ctin = String(client?.taxId || '').trim().toUpperCase();
     const isB2b = validateGstin(ctin).valid;
     const pos = String(doc.placeOfSupply || client?.stateCode || validateGstin(ctin).stateCode || sellerPos).padStart(2, '0');
-    const isInter = doc.taxMode === 'gst_inter' || pos !== sellerPos;
+    // Respect explicit taxMode on the saved document so GSTR-1 matches issued invoice PDFs.
+    const isInter =
+      doc.taxMode === 'gst_inter'
+        ? true
+        : doc.taxMode === 'gst_intra'
+          ? false
+          : pos !== sellerPos;
     const sign = doc.type === 'credit_note' ? -1 : 1;
 
     // Group invoice items by effective GST slab
@@ -207,7 +213,7 @@ export function buildGstr1Json(documents, business, clients = [], fp = getGstr1P
       rateBuckets.set(rt, prev);
 
       // HSN/SAC summary
-      const hsnCode = String(it.hsn || business?.defaultHsn || '998314').trim();
+      const hsnCode = String(it.hsn || business?.defaultHsn || '').trim() || 'UNSPECIFIED';
       const hsnKey = `${hsnCode}|${rt}`;
       const hPrev = hsnMap.get(hsnKey) || { hsn_sc: hsnCode, desc: String(it.description || '').slice(0, 30), uqc: 'OTH', qty: 0, val: 0, txval: 0, iamt: 0, camt: 0, samt: 0, rt };
       hPrev.qty = round2(hPrev.qty + sign * Number(it.qty || 0));
@@ -272,6 +278,18 @@ export function buildGstr1Json(documents, business, clients = [], fp = getGstr1P
         rchrg: t.rcm ? 'Y' : 'N',
         itms,
       });
+    } else {
+      // Unregistered (B2C) Credit/Debit Notes adjust Table 7 (b2cs) so B2CS matches HSN summary.
+      for (const [rt, b] of rateBuckets.entries()) {
+        const sply_ty = isInter ? 'INTER' : 'INTRA';
+        const key = `${sply_ty}|${pos}|${rt}`;
+        const prev = b2csMap.get(key) || { sply_ty, pos, typ: 'OE', rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+        prev.txval = round2(prev.txval + sign * b.txval);
+        prev.iamt = round2(prev.iamt + sign * b.iamt);
+        prev.camt = round2(prev.camt + sign * b.camt);
+        prev.samt = round2(prev.samt + sign * b.samt);
+        b2csMap.set(key, prev);
+      }
     }
   }
 
@@ -291,8 +309,10 @@ export function buildGstr1Json(documents, business, clients = [], fp = getGstr1P
   };
 }
 
-export function exportGstr1Json(documents, business, clients = [], periodLabel = 'all') {
-  const fp = getGstr1Period(todayIso());
+export function exportGstr1Json(documents, business, clients = [], periodLabel = 'all', fpOverride = '') {
+  const validDocs = (documents || []).filter((d) => ['invoice', 'credit_note', 'debit_note'].includes(d.type) && getEffectiveStatus(d) !== 'void');
+  const inferredDate = validDocs.length ? validDocs.map((d) => d.issueDate).filter(Boolean).sort().at(-1) : todayIso();
+  const fp = /^\d{6}$/.test(fpOverride) ? fpOverride : getGstr1Period(inferredDate || todayIso());
   const payload = buildGstr1Json(documents, business, clients, fp);
   const slug = String(periodLabel).toLowerCase().replace(/[^a-z0-9]+/g, '-');
   downloadFile(`billcraft-gstr1-${fp}-${slug}.json`, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
@@ -325,14 +345,24 @@ export function computeGstr3bSummary(documents = [], purchases = [], primaryCur 
   }
   for (const cn of cns) {
     const t = computeDocumentTotals(cn);
-    taxableOut = round2(taxableOut - t.taxableAmount);
+    if (t.rcm) {
+      rcmOut = round2(rcmOut - t.taxableAmount);
+      continue;
+    }
+    if (cn.taxMode === 'none' || t.taxTotal === 0) exemptOut = round2(exemptOut - t.taxableAmount);
+    else taxableOut = round2(taxableOut - t.taxableAmount);
     cgstOut = round2(cgstOut - t.cgst);
     sgstOut = round2(sgstOut - t.sgst);
     igstOut = round2(igstOut - t.igst);
   }
   for (const dn of dns) {
     const t = computeDocumentTotals(dn);
-    taxableOut = round2(taxableOut + t.taxableAmount);
+    if (t.rcm) {
+      rcmOut = round2(rcmOut + t.taxableAmount);
+      continue;
+    }
+    if (dn.taxMode === 'none' || t.taxTotal === 0) exemptOut = round2(exemptOut + t.taxableAmount);
+    else taxableOut = round2(taxableOut + t.taxableAmount);
     cgstOut = round2(cgstOut + t.cgst);
     sgstOut = round2(sgstOut + t.sgst);
     igstOut = round2(igstOut + t.igst);

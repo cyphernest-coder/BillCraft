@@ -331,7 +331,7 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
           </tr>
         </thead>
         <tbody>
-          ${itemsRows || '<tr><td colspan="7" class="doc-empty-row">No line items added yet.</td></tr>'}
+          ${itemsRows || `<tr><td colspan="${3 + (showHsn ? 1 : 0) + (showItemDiscount ? 1 : 0) + (showItemTax ? 1 : 0)}" class="doc-empty-row">No line items added yet.</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -384,34 +384,47 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
 }
 
 /**
- * Renders a printable A4 Client Account Statement.
+ * Renders a printable A4 Client Account Statement scoped to the client's primary currency,
+ * including Tax Invoices, Debit Notes, and Credit Notes (deducted).
  */
-export function renderClientStatementHtml(client, invoices, business) {
+export function renderClientStatementHtml(client, documents, business) {
   const cur = client?.currency || business.defaultCurrency || 'INR';
-  const sorted = [...invoices]
-    .filter((d) => getEffectiveStatus(d) !== 'void')
+  const sorted = [...documents]
+    .filter((d) => getEffectiveStatus(d) !== 'void' && (d.currency || cur) === cur)
     .sort((a, b) => (a.issueDate || '').localeCompare(b.issueDate || ''));
+  const otherCurrencyCount = documents.filter((d) => getEffectiveStatus(d) !== 'void' && (d.currency || cur) !== cur).length;
+
   let billed = 0;
+  let credits = 0;
   let paid = 0;
   const rows = sorted
-    .map((inv) => {
-      const t = computeDocumentTotals(inv);
-      billed += t.total;
-      paid += t.amountPaid;
+    .map((doc) => {
+      const t = computeDocumentTotals(doc);
+      const isCredit = doc.type === 'credit_note';
+      if (isCredit) {
+        credits += t.total;
+      } else {
+        billed += t.total;
+        paid += t.amountPaid;
+      }
+      const typeLabel = isCredit ? 'CREDIT NOTE' : doc.type === 'debit_note' ? 'DEBIT NOTE' : getEffectiveStatus(doc).toUpperCase();
       return `<tr>
-        <td>${esc(formatDate(inv.issueDate))}</td>
-        <td><strong>${esc(inv.number)}</strong></td>
-        <td>${esc(getEffectiveStatus(inv).toUpperCase())}</td>
-        <td class="doc-td-num">${esc(formatMoney(t.total, inv.currency || cur))}</td>
-        <td class="doc-td-num">${esc(formatMoney(t.amountPaid, inv.currency || cur))}</td>
-        <td class="doc-td-num doc-td-amt">${esc(formatMoney(t.balanceDue, inv.currency || cur))}</td>
+        <td>${esc(formatDate(doc.issueDate))}</td>
+        <td><strong>${esc(doc.number)}</strong></td>
+        <td>${esc(typeLabel)}</td>
+        <td class="doc-td-num">${isCredit ? `−${esc(formatMoney(t.total, cur))}` : esc(formatMoney(t.total, cur))}</td>
+        <td class="doc-td-num">${isCredit ? '—' : esc(formatMoney(t.amountPaid, cur))}</td>
+        <td class="doc-td-num doc-td-amt">${isCredit ? `−${esc(formatMoney(t.total, cur))}` : esc(formatMoney(t.balanceDue, cur))}</td>
       </tr>`;
     })
     .join('');
 
+  const closing = Math.max(0, billed - credits - paid);
+  const accent = business.accentColor || '#059669';
+
   return `
-    <article class="doc-paper doc-tpl-studio" style="--doc-accent:${esc(business.accentColor || '#059669')}">
-      <div class="doc-top-bar" style="background:${esc(business.accentColor || '#059669')}"></div>
+    <article class="doc-paper doc-tpl-studio" style="--doc-accent:${esc(accent)}">
+      <div class="doc-top-bar" style="background:${esc(accent)}"></div>
       <div class="doc-header">
         <div>
           <div class="doc-brand-name">${esc(business.name || 'Your Business')}</div>
@@ -419,22 +432,25 @@ export function renderClientStatementHtml(client, invoices, business) {
           ${business.email ? `<div class="doc-meta">${esc(business.email)}</div>` : ''}
         </div>
         <div class="doc-title-col">
-          <div class="doc-kicker" style="color:${esc(business.accentColor || '#059669')}">ACCOUNT STATEMENT</div>
+          <div class="doc-kicker" style="color:${esc(accent)}">ACCOUNT STATEMENT (${esc(cur)})</div>
           <div class="doc-number">${esc(client?.name || '')}</div>
+          ${client?.taxId ? `<div class="doc-meta">GSTIN: ${esc(client.taxId)}</div>` : ''}
         </div>
       </div>
       <div class="doc-table-wrap">
         <table class="doc-table">
           <thead>
-            <tr><th>Date</th><th>Invoice #</th><th>Status</th><th class="doc-th-num">Billed</th><th class="doc-th-num">Paid</th><th class="doc-th-num">Balance</th></tr>
+            <tr><th>Date</th><th>Document #</th><th>Type / Status</th><th class="doc-th-num">Billed</th><th class="doc-th-num">Paid + TDS</th><th class="doc-th-num">Balance</th></tr>
           </thead>
-          <tbody>${rows || '<tr><td colspan="6" class="doc-empty-row">No invoices for this client.</td></tr>'}</tbody>
+          <tbody>${rows || `<tr><td colspan="6" class="doc-empty-row">No ${esc(cur)} invoices or notes for this client.</td></tr>`}</tbody>
         </table>
       </div>
       <div class="doc-totals-col" style="max-width:300px;margin-left:auto;">
         <div class="doc-tot-row"><span>Total Billed</span><strong>${esc(formatMoney(billed, cur))}</strong></div>
-        <div class="doc-tot-row doc-tot-paid"><span>Total Received</span><strong>${esc(formatMoney(paid, cur))}</strong></div>
-        <div class="doc-tot-grand"><span>Closing Balance</span><span>${esc(formatMoney(Math.max(0, billed - paid), cur))}</span></div>
+        ${credits > 0 ? `<div class="doc-tot-row doc-tot-paid"><span>Less: Credit Notes</span><strong>−${esc(formatMoney(credits, cur))}</strong></div>` : ''}
+        <div class="doc-tot-row doc-tot-paid"><span>Total Received (incl. TDS)</span><strong>${esc(formatMoney(paid, cur))}</strong></div>
+        <div class="doc-tot-grand"><span>Closing Balance</span><span>${esc(formatMoney(closing, cur))}</span></div>
       </div>
+      ${otherCurrencyCount > 0 ? `<p class="doc-meta" style="margin-top:12px;">Note: ${otherCurrencyCount} document(s) in other currencies are excluded from this ${esc(cur)} statement.</p>` : ''}
     </article>`;
 }

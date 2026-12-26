@@ -15,9 +15,11 @@ import {
   setActiveUser,
   shouldRemindBackup,
   subscribe,
+  subscribeStorageError,
   switchBusinessWorkspace,
   updateState,
 } from './lib/store.js';
+import { trackEvent } from './lib/analytics.js';
 import { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } from './lib/cloud_sync.js';
 import { setPageMeta } from './components/seo.js';
 import { getArticleBySlug } from './data/articles.js';
@@ -45,6 +47,7 @@ import {
   renderReferralPage,
   renderSnapshotPage,
   renderSolutionsPage,
+  renderTermsPage,
 } from './views/public_pages.js';
 import { bindRecurringEvents, renderRecurringView } from './views/recurring.js';
 import { bindReportsEvents, renderReportsView } from './views/reports.js';
@@ -518,6 +521,17 @@ function render() {
     return;
   }
 
+  if (path === '/terms') {
+    setPageMeta({
+      title: 'Terms of Service — BillCraft',
+      description: 'Plain-language terms covering BillCraft free software scope, local storage, backups, GST disclaimers, acceptable use, and account deletion.',
+      canonicalPath: 'terms',
+    });
+    root.innerHTML = renderTermsPage(getState());
+    bindPublicPageEvents(root, ctx, 'terms');
+    return;
+  }
+
   if (path === '/snapshot') {
     setPageMeta({
       title: 'Monthly Business Snapshot — Printable Financial Summary | BillCraft',
@@ -652,13 +666,44 @@ function render() {
   root.querySelector('#side-biz-select')?.addEventListener('change', (e) => {
     const val = e.target.value;
     if (val === '__new__') {
-      const name = window.prompt('Enter new business name:');
-      if (name && name.trim()) {
-        createBusinessWorkspace(name.trim());
-        showToast(`Created workspace "${name.trim()}".`, 'success');
-      } else {
+      const host = document.getElementById('modal-host');
+      if (!host) {
         render();
+        return;
       }
+      host.innerHTML = `
+        <div class="bc-modal-backdrop" data-modal-close>
+          <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="New Business Workspace">
+            <div class="bc-modal-head">
+              <h2 class="bc-modal-title">New Business Workspace</h2>
+              <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
+            </div>
+            <form class="bc-modal-body bc-form-stack" id="quick-new-biz-form">
+              <p class="bc-text-sm bc-text-muted" style="margin:0;">Create an isolated workspace with separate GSTIN, clients, invoices, and inventory.</p>
+              <label class="bc-field"><span>Business Name *</span><input type="text" name="bizName" class="bc-input" required placeholder="e.g. Second Retail Co" autofocus /></label>
+              <div class="bc-modal-foot">
+                <button type="button" class="bc-btn bc-btn-secondary" data-modal-close>Cancel</button>
+                <button type="submit" class="bc-btn bc-btn-primary">Create Workspace</button>
+              </div>
+            </form>
+          </div>
+        </div>`;
+      host.querySelectorAll('[data-modal-close]').forEach((el) =>
+        el.addEventListener('click', (ev) => {
+          if (ev.target === el || el.closest('button[data-modal-close]')) {
+            host.innerHTML = '';
+            render();
+          }
+        }),
+      );
+      host.querySelector('#quick-new-biz-form')?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const name = ev.target.bizName.value.trim();
+        if (!name) return;
+        host.innerHTML = '';
+        createBusinessWorkspace(name);
+        showToast(`Created workspace "${name}".`, 'success');
+      });
       return;
     }
     switchBusinessWorkspace(val);
@@ -701,7 +746,7 @@ function render() {
     window.location.hash = '#/auth?next=/dashboard';
   });
   root.querySelector('#theme-toggle-btn')?.addEventListener('click', () => {
-    updateState((s) => (s.ui.theme = s.ui.theme === 'dark' ? 'light' : 'dark'));
+    updateState((s) => (s.ui.theme = s.ui.theme === 'dark' ? 'light' : 'dark'), { uiOnly: true });
   });
 }
 
@@ -711,19 +756,41 @@ window.addEventListener('hashchange', () => {
   window.scrollTo(0, 0);
 });
 
+// Close active app modals via Escape key for accessibility
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const host = document.getElementById('modal-host');
+    if (host && host.innerHTML.trim()) {
+      host.innerHTML = '';
+    }
+  }
+});
+
+let lastStorageToastAt = 0;
+subscribeStorageError(() => {
+  const now = Date.now();
+  if (now - lastStorageToastAt < 4000) return;
+  lastStorageToastAt = now;
+  showToast('Browser storage is full! Export a JSON backup and remove large logos/old data.', 'error');
+});
+
 subscribeAuth((user) => {
   setActiveUser(user);
 });
 
 let autoSyncTimer = null;
 let lastPushedSyncStamp = '';
+let lastObservedEditStamp = getState()?.lastLocalEditAt || '';
 
 subscribe((st) => {
   if (canUseCloudSync() && isAutoSyncEnabled()) {
-    const stamp = st?.lastCloudSyncAt || '';
-    if (stamp !== lastPushedSyncStamp) {
-      lastPushedSyncStamp = stamp;
-    } else {
+    const syncStamp = st?.lastCloudSyncAt || '';
+    const editStamp = st?.lastLocalEditAt || '';
+    if (syncStamp !== lastPushedSyncStamp) {
+      lastPushedSyncStamp = syncStamp;
+      lastObservedEditStamp = editStamp;
+    } else if (editStamp && editStamp !== lastObservedEditStamp) {
+      lastObservedEditStamp = editStamp;
       clearTimeout(autoSyncTimer);
       autoSyncTimer = setTimeout(() => {
         if (canUseCloudSync() && isAutoSyncEnabled() && getSyncStatus().state !== 'syncing') {
@@ -742,5 +809,6 @@ subscribe((st) => {
   render();
 });
 
+trackEvent('app_boot');
 document.addEventListener('DOMContentLoaded', () => render());
 if (document.readyState !== 'loading') render();
