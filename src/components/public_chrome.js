@@ -129,7 +129,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
 
               <!-- Resources Dropdown -->
               <div class="bc-nav-item-dd" data-dd="resources">
-                <button type="button" class="bc-nav-trigger ${isActive('/learn') || isActive('/privacy')}" aria-expanded="false" aria-haspopup="true">
+                <button type="button" class="bc-nav-trigger ${isActive('/learn') || isActive('/privacy') || isActive('/contact')}" aria-expanded="false" aria-haspopup="true">
                   <span>${esc(t('nav.resources', lang))}</span>
                   ${icon('chevronDown', 14, 'bc-nav-caret')}
                 </button>
@@ -146,10 +146,15 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
                     <span class="bc-dd-icon is-amber">${icon('gift', 17)}</span>
                     <span class="bc-dd-copy"><strong>Share BillCraft</strong><span>Invite fellow business owners &amp; program info</span></span>
                   </a>
+                  <a href="#/contact" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('mail', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Contact &amp; Feedback</strong><span>Email support, report bugs &amp; share suggestions</span></span>
+                  </a>
                 </div>
               </div>
 
               <a href="#/about" class="bc-nav-link ${isActive('/about')}">${esc(t('nav.about', lang))}</a>
+              <a href="#/contact" class="bc-nav-link ${isActive('/contact')}">${esc(t('nav.contact', lang))}</a>
             </nav>
           </div>
 
@@ -204,7 +209,9 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
             <div class="bc-drawer-group-title">Resources &amp; Trust</div>
             <a href="#/learn" class="bc-drawer-link" data-drawer-close>${icon('book', 17)} Business School</a>
             <a href="#/privacy" class="bc-drawer-link" data-drawer-close>${icon('lock', 17)} Privacy &amp; Data</a>
+            <a href="#/terms" class="bc-drawer-link" data-drawer-close>${icon('fileText', 17)} Terms of Service</a>
             <a href="#/about" class="bc-drawer-link" data-drawer-close>${icon('globe', 17)} About BillCraft</a>
+            <a href="#/contact" class="bc-drawer-link" data-drawer-close>${icon('mail', 17)} Contact &amp; Feedback</a>
           </div>
         </div>
         <div class="bc-drawer-foot">
@@ -277,19 +284,20 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
             </div>
 
             <div class="bc-footer-col">
-              <h4>Trust &amp; Company</h4>
+              <h4>Support &amp; Trust</h4>
               <ul>
+                <li><a href="#/contact">Contact Us &amp; Feedback</a></li>
+                <li><a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></li>
                 <li><a href="#/about">About BillCraft</a></li>
                 <li><a href="#/privacy">Privacy &amp; Data Ownership</a></li>
                 <li><a href="#/terms">Terms of Service</a></li>
-                <li><a href="#/referral">Share &amp; Referral Info</a></li>
-                <li><a href="#/auth?next=/help">Help &amp; Feedback</a></li>
+                <li><a href="#/referral">Share BillCraft</a></li>
               </ul>
             </div>
           </div>
 
           <div class="bc-footer-bottom">
-            <div>© ${new Date().getFullYear()} ${esc(APP_CONFIG.brandName)} · Privacy-first business productivity platform.</div>
+            <div>© ${new Date().getFullYear()} ${esc(APP_CONFIG.brandName)} · Privacy-first business productivity platform · <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></div>
             <div class="bc-footer-bottom-utils">
               <label for="footer-lang-select" class="bc-text-xs bc-text-muted">Language:</label>
               <select id="footer-lang-select" class="bc-lang-select" data-lang-select aria-label="Select site language">

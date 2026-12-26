@@ -12,6 +12,9 @@ globalThis.localStorage = {
 };
 
 import { APP_CONFIG } from '../src/config/pricing.js';
+import { classifyReferrerHost, recordVisitAttribution, sanitizeRefTag, trackEvent } from '../src/lib/analytics.js';
+import { buildFeedbackMailto, FEEDBACK_CATEGORIES, validateFeedbackInput } from '../src/lib/feedback.js';
+import { buildShareUrl } from '../src/lib/share.js';
 import {
   amountInWords,
   buildCsv,
@@ -876,10 +879,158 @@ await testAsync('OTP resend cooldown blocks rapid duplicate requests for the sam
 test('Generated static SEO pages include terms/ and match sitemap.xml', () => {
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   assert.ok(fs.existsSync(path.join(rootDir, 'dist', 'terms', 'index.html')));
+  assert.ok(fs.existsSync(path.join(rootDir, 'dist', 'contact', 'index.html')));
   const sm = fs.readFileSync(path.join(rootDir, 'dist', 'sitemap.xml'), 'utf8');
   assert.ok(sm.includes('/BillCraft/terms/'));
+  assert.ok(sm.includes('/BillCraft/contact/'));
   assert.ok(sm.includes('/BillCraft/tools/gst-calculator/'));
   assert.ok(sm.includes('/BillCraft/privacy/'));
+});
+
+test('Official support email is billcraftapp@gmail.com and feedback mailto encodes honestly', () => {
+  assert.equal(APP_CONFIG.supportEmail, 'billcraftapp@gmail.com');
+  assert.ok(FEEDBACK_CATEGORIES.includes('General Feedback'));
+  assert.ok(FEEDBACK_CATEGORIES.includes('Report a Bug'));
+  assert.ok(FEEDBACK_CATEGORIES.includes('Suggest a Feature'));
+  assert.ok(FEEDBACK_CATEGORIES.includes('Report an Incorrect Calculation'));
+  assert.ok(FEEDBACK_CATEGORIES.includes('Report a Usability Problem'));
+
+  const bad = validateFeedbackInput({ category: 'Report a Bug', message: 'hi', replyEmail: 'not-an-email' });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.message);
+  assert.ok(bad.errors.replyEmail);
+
+  const warn = validateFeedbackInput({
+    category: 'Report a Bug',
+    message: 'My password=SuperSecret123 stopped working on login',
+  });
+  assert.equal(warn.ok, true);
+  assert.ok(warn.warning.length > 10);
+
+  const draft = buildFeedbackMailto({
+    category: 'Report an Incorrect Calculation',
+    message: 'CGST + SGST test on ₹1,000 & 18% GST showed unexpected rounding.',
+    page: 'GST Calculator / GSTIN Validator',
+    device: 'Android Phone / Tablet',
+    replyEmail: 'user@example.com',
+  });
+  assert.equal(draft.recipient, 'billcraftapp@gmail.com');
+  assert.ok(draft.mailtoUrl.startsWith('mailto:billcraftapp@gmail.com?subject='));
+  assert.ok(draft.mailtoUrl.includes('body='));
+  assert.ok(!draft.mailtoUrl.includes('& 18%'), 'Raw ampersand should be URL-encoded');
+  assert.ok(decodeURIComponent(draft.mailtoUrl).includes('CGST + SGST test'));
+  assert.ok(decodeURIComponent(draft.mailtoUrl).includes('do not attach complete invoices'));
+});
+
+test('Referral share URL helper sanitizes tags and builds real canonical links', () => {
+  assert.equal(sanitizeRefTag(' My Studio!@# 2026 '), 'mystudio2026');
+  assert.equal(
+    buildShareUrl({ path: '', refTag: 'Friend-01' }),
+    'https://cyphernest-coder.github.io/BillCraft/?ref=friend-01',
+  );
+  assert.equal(
+    buildShareUrl({ path: '/tools/gst-calculator/', refTag: 'wa_share' }),
+    'https://cyphernest-coder.github.io/BillCraft/tools/gst-calculator/?ref=wa_share',
+  );
+  assert.equal(
+    buildShareUrl({ path: 'contact' }),
+    'https://cyphernest-coder.github.io/BillCraft/contact/',
+  );
+});
+
+test('Analytics strips PII/financial fields, classifies referrers coarsely, and tracks returning visits', () => {
+  const origWin = globalThis.window;
+  const origDoc = globalThis.document;
+  try {
+    globalThis.window = {
+      dataLayer: [],
+      location: { search: '?ref=WA_Test-1&pay=SECRET_TOKEN', hostname: 'cyphernest-coder.github.io' },
+    };
+    globalThis.document = { referrer: 'https://www.google.co.in/search?q=gst+invoice+generator' };
+
+    assert.equal(classifyReferrerHost('https://www.google.co.in/search?q=private'), 'google');
+    assert.equal(classifyReferrerHost('https://wa.me/919876543210'), 'whatsapp');
+    assert.equal(classifyReferrerHost(''), 'direct');
+
+    trackEvent('invoice_created', {
+      doc_type: 'invoice',
+      amount: 99999,
+      clientName: 'Secret Corp',
+      gstin: '29ABCDE1234F1Z5',
+      email: 'private@corp.in',
+      source: 'builder',
+    });
+    const ev = globalThis.window.dataLayer[0];
+    assert.equal(ev.event, 'invoice_created');
+    assert.equal(ev.doc_type, 'invoice');
+    assert.equal(ev.source, 'builder');
+    assert.equal(ev.amount, undefined);
+    assert.equal(ev.clientName, undefined);
+    assert.equal(ev.gstin, undefined);
+    assert.equal(ev.email, undefined);
+
+    memStore.delete('billcraft_visit_meta_v1');
+    const a1 = recordVisitAttribution();
+    assert.equal(a1.currentRef, 'wa_test-1');
+    assert.equal(a1.isReturning, false);
+    const serialized = JSON.stringify(globalThis.window.dataLayer);
+    assert.ok(!serialized.includes('SECRET_TOKEN'));
+    assert.ok(serialized.includes('referral_visit'));
+
+    memStore.set(
+      'billcraft_visit_meta_v1',
+      JSON.stringify({ firstVisitDay: '2026-01-01', lastVisitDay: '2026-01-01', visitCount: 1, firstSource: 'google', firstRef: '' }),
+    );
+    const a2 = recordVisitAttribution();
+    assert.equal(a2.isReturning, true);
+    assert.equal(a2.visitCount, 2);
+  } finally {
+    globalThis.window = origWin;
+    globalThis.document = origDoc;
+  }
+});
+
+test('All static SEO pages have unique titles, descriptions, valid canonicals, JSON-LD, and billcraftapp@gmail.com in contact', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const robots = fs.readFileSync(path.join(rootDir, 'robots.txt'), 'utf8');
+  assert.ok(robots.includes('Sitemap: https://cyphernest-coder.github.io/BillCraft/sitemap.xml'));
+
+  const sm = fs.readFileSync(path.join(rootDir, 'dist', 'sitemap.xml'), 'utf8');
+  const locs = Array.from(sm.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
+  assert.equal(locs.length, new Set(locs).size, 'Duplicate URL found in sitemap.xml');
+  assert.ok(locs.length >= 28, `Expected >=28 sitemap URLs, got ${locs.length}`);
+
+  const seenTitles = new Set();
+  for (const loc of locs) {
+    const rel = loc.replace('https://cyphernest-coder.github.io/BillCraft/', '').replace(/\/+$/, '');
+    const htmlPath = rel ? path.join(rootDir, 'dist', ...rel.split('/'), 'index.html') : path.join(rootDir, 'dist', 'index.html');
+    assert.ok(fs.existsSync(htmlPath), `Missing built HTML for sitemap URL ${loc}: ${htmlPath}`);
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    const titleMatch = html.match(/<title>([^<]+)<\/title>/);
+    const descMatch = html.match(/<meta name="description" content="([^"]+)"/);
+    const canonMatch = html.match(/<link rel="canonical" href="([^"]+)"/);
+    const ldMatch = html.match(/<script type="application\/ld\+json">([^<]+)<\/script>/);
+    assert.ok(titleMatch && titleMatch[1].trim().length > 5, `Missing title on ${loc}`);
+    assert.ok(!seenTitles.has(titleMatch[1]), `Duplicate <title> "${titleMatch[1]}" on ${loc}`);
+    seenTitles.add(titleMatch[1]);
+    assert.ok(descMatch && descMatch[1].trim().length > 20, `Missing description on ${loc}`);
+    assert.equal(canonMatch?.[1], loc, `Canonical mismatch on ${loc}`);
+    assert.ok(ldMatch, `Missing JSON-LD on ${loc}`);
+    const parsedLd = JSON.parse(ldMatch[1]);
+    assert.equal(parsedLd['@context'], 'https://schema.org');
+  }
+
+  const homeHtml = fs.readFileSync(path.join(rootDir, 'dist', 'index.html'), 'utf8');
+  assert.ok(homeHtml.includes('FAQPage'), 'Homepage JSON-LD missing FAQPage');
+  assert.ok(homeHtml.includes('billcraftapp@gmail.com'), 'Homepage missing official support email');
+
+  const contactHtml = fs.readFileSync(path.join(rootDir, 'dist', 'contact', 'index.html'), 'utf8');
+  assert.ok(contactHtml.includes('ContactPage'), 'Contact JSON-LD missing ContactPage');
+  assert.ok(contactHtml.includes('mailto:billcraftapp@gmail.com'), 'Contact page missing mailto:billcraftapp@gmail.com');
+
+  const appJs = fs.readFileSync(path.join(rootDir, 'dist', 'app.js'), 'utf8');
+  assert.ok(appJs.includes('billcraftapp@gmail.com'), 'Bundled app.js missing billcraftapp@gmail.com');
+  assert.ok(!appJs.includes('purchase-order-generator'), 'Should not fabricate nonexistent PO generator route');
 });
 
 console.log(`\nAll ${passed} tests passed.\n`);

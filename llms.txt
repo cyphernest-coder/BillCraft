@@ -2,15 +2,20 @@
 
 > Free India GST invoicing, inventory, time tracking, bank CSV reconciliation, and business accounting web app for Indian freelancers, retail shops, agencies, and small businesses — privacy-first, zero watermarks, optional Firebase Firestore cross-device cloud sync.
 
-## Live App
+## Live App & Official Contact
 - Website: https://cyphernest-coder.github.io/BillCraft/
+- Contact & Feedback: https://cyphernest-coder.github.io/BillCraft/contact/
+- Official Support Email: billcraftapp@gmail.com
+- Privacy & Data Ownership: https://cyphernest-coder.github.io/BillCraft/privacy/
+- Terms of Service: https://cyphernest-coder.github.io/BillCraft/terms/
 - Source Code: https://github.com/cyphernest-coder/BillCraft
 - Social Preview: https://cyphernest-coder.github.io/BillCraft/assets/og-image.png
 - Logo: https://cyphernest-coder.github.io/BillCraft/assets/logo-profile-512.png
 
 ## Key Services & Features (100% Free Right Now)
-- **6 Document Types & FY Numbering Series**: Tax Invoice (`INV`), Proforma Invoice (`PI`), Quote/Estimate (`QT`), Credit Note (`CN`), Debit Note (`DN`), and Delivery Challan (`DC`) with separate Indian Financial Year numbering (`INV/26-27/001`), 1-click conversion to Tax Invoice, Duplicate, Void, and historical client/business snapshots.
+- **6 Document Types & FY Numbering Series**: Tax Invoice (`INV`), Proforma Invoice (`PI`), Quote/Estimate (`QT`), Credit Note (`CN`), Debit Note (`DN`), and Delivery Challan (`DC`) with separate Indian Financial Year numbering (`INV/26-27/001`), 1-click conversion to Tax Invoice, Duplicate, Void, and historical client/business snapshots. (Note: Invoices/quotes include a `PO / Ref #` reference field; BillCraft does not currently have a standalone Purchase Order document generator.)
 - **6 Templates & 3 Print Layouts**: Clean Studio, Modern Accent, Classic Ledger, Executive Slate, Minimal Swiss, and GST Boxed (CA) — printable in **A4 Standard**, **A5 Compact**, and **80mm Thermal POS** monochrome receipts.
+- **10 Free Browser-Based Tools (No Login)**: GST Calculator, GST Invoice Generator, GSTIN Validator (Mod-36), Quotation Generator, Profit Margin Calculator, Invoice Template Generator, Credit Note Generator, Debit Note Generator, UPI QR Generator (SVG/PNG), and HSN/SAC Lookup.
 - **Smart India GST Engine**: Official Mod-36 GSTIN validation (auto State/PAN), auto CGST + SGST vs IGST, HSN/SAC codes, mixed GST slabs (0%, 5%, 12%, 18%, 28%), tax-inclusive vs tax-exclusive pricing, **Reverse Charge Mechanism (RCM)** toggle, shipping charges, auto round-off, and **TDS deduction** presets (1%, 2%, 5%, 10%).
 - **GSTR-1 JSON & GSTR-3B Prep**: Exports GST Offline Tool compatible GSTR-1 JSON (`b2b`, `b2cs`, `cdnr`, `hsn`, schema `GST3.1.4`), GST Register CSV, HSN/SAC summary, Credit/Debit Note register, and GSTR-3B preparation summary offset by purchase ITC.
 - **Live Inventory & Stock Deduction**: Separate physical products vs services, SKU, category, purchase cost, stock qty, min-stock low-stock alerts, stock adjustment modal, movement history, auto-decrement on new invoice save, and bulk CSV import/export (Mod-36 validated).
@@ -21,4 +26,4 @@
 ## Pricing, Privacy & Optional Cloud Sync
 - **Pricing**: Currently 100% free (`freeForNow: true`) with unlimited documents, clients, products, and zero watermarks.
 - **Storage & Cloud Sync**: Privacy-first local storage (`localStorage`) + versioned JSON v2.0 backups (Merge or Overwrite) + optional per-user **Firebase Cloud Firestore** cross-device sync (see `CLOUD_SYNC_SETUP.md`). Sign-in uses Firebase Auth (Google Sign-In & Email/Password).
-- **Honest Limitations**: BillCraft prepares GSTR-1 JSON/CSV reports but does not submit returns directly to the government GST Portal (IRP/E-Invoice requires a licensed GSP backend). Payment matching is user-confirmed locally unless connected to a payment gateway webhook backend.
+- **Honest Limitations**: BillCraft prepares GSTR-1 JSON/CSV reports but does not submit returns directly to the government GST Portal (IRP/E-Invoice requires a licensed GSP backend). Payment matching is user-confirmed locally unless connected to a payment gateway webhook backend. Support and feedback use `billcraftapp@gmail.com` via direct email or a prefilled `mailto:` draft.

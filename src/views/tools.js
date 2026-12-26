@@ -14,6 +14,7 @@ import {
 import { icon } from '../lib/icons.js';
 import { computeGstinCheckDigit, INDIAN_STATES, validateGstin } from '../lib/india.js';
 import { qrSvg } from '../lib/qr.js';
+import { buildShareUrl, shareOrCopy } from '../lib/share.js';
 import { INVOICE_TEMPLATES, PRINT_FORMATS, renderDocumentHtml } from '../lib/templates.js';
 
 export const FREE_TOOLS = [
@@ -718,18 +719,82 @@ function renderToolGuideSection(slug) {
       title: 'What a GST tax invoice should include',
       points: [
         ['Mandatory fields', 'Include supplier name, address, GSTIN, sequential FY invoice number, issue date, buyer details, Place of Supply, HSN/SAC codes, taxable value, and CGST/SGST or IGST breakdown.'],
-        ['Zero watermarks', 'Print directly to PDF from your browser (`Ctrl+P` / `Cmd+P` → Save as PDF) with no login required and zero BillCraft watermarks.'],
+        ['Zero watermarks', 'Print directly to PDF from your browser (Ctrl+P / Cmd+P → Save as PDF) with no login required and zero BillCraft watermarks.'],
         ['Need client saving?', 'Open the free BillCraft workspace to save clients, track payments, deduct TDS, and export GSTR-1 JSON.'],
       ],
       guideLink: ['#/learn/how-to-prepare-a-gst-invoice', 'Read GST Invoice Checklist'],
+    },
+    'gstin-validator': {
+      title: 'Understanding the 15-character GSTIN format',
+      points: [
+        ['Structure breakdown', 'Characters 1–2 are the state code, 3–12 are the business PAN, 13 is entity number, 14 is usually Z, and character 15 is the Mod-36 checksum digit.'],
+        ['Checksum vs active status', 'This offline tool validates structure and checksum math mathematically. It does not query the live government GST portal for active/cancelled status.'],
+        ['Why check before billing?', 'Catching a single-character typo prevents GSTR-1 B2B upload rejections and protects your client’s Input Tax Credit claim.'],
+      ],
+      guideLink: ['#/learn/gst-basics-for-small-businesses', 'Read GST Basics Guide'],
     },
     'quotation-generator': {
       title: 'Tips for winning client approvals faster',
       points: [
         ['Clear scope & validity', 'Itemize deliverables clearly, specify whether GST is extra, and set a validity date (e.g. 30 days) to encourage timely decisions.'],
         ['1-click invoice conversion', 'Inside the BillCraft workspace, convert an accepted quotation directly into a Tax Invoice without retyping line items.'],
+        ['Add payment terms early', 'State advance deposit %, milestone dates, and revision limits so both sides share clear expectations.'],
       ],
       guideLink: ['#/learn/freelancer-finances-india', 'Read Freelancer Finance Guide'],
+    },
+    'profit-margin-calculator': {
+      title: 'Profit margin vs markup explained simply',
+      points: [
+        ['Margin formula', 'Margin % = (Selling Price − Cost) ÷ Selling Price × 100. It shows how much of each revenue rupee becomes gross profit.'],
+        ['Markup formula', 'Markup % = (Selling Price − Cost) ÷ Cost × 100. A 25% markup yields a 20% gross margin — confusing the two underprices goods.'],
+        ['Always exclude GST', 'GST collected belongs to the government, not your margin. Toggle "GST included" when entering MRP figures.'],
+      ],
+      guideLink: ['#/learn/profit-margin-vs-markup-explained', 'Read Margin vs Markup Guide'],
+    },
+    'invoice-template-generator': {
+      title: 'Choosing the right invoice layout for your business',
+      points: [
+        ['A4 & A5 for B2B / services', 'Clean Studio, Executive Slate, and GST Boxed (CA) highlight HSN/SAC columns, bank details, and formal tax tables clearly.'],
+        ['80mm Thermal POS for retail', 'Use 80mm compact monochrome layout for quick retail counter printing without wasting paper or ink.'],
+        ['Consistent brand colors', 'Pick one readable accent color and keep your logo crisp on a light background for both digital PDFs and printed copies.'],
+      ],
+      guideLink: ['#/templates', 'Compare All Templates'],
+    },
+    'credit-note-generator': {
+      title: 'When to issue a GST Credit Note',
+      points: [
+        ['Common situations', 'Use a credit note when goods are returned, services are reduced, a post-sale discount applies, or an original tax invoice was overcharged.'],
+        ['Reference original invoice', 'Always list the original invoice number and date so both your books and GSTR-1 CDNR summary stay reconciled.'],
+        ['Avoid deleting issued invoices', 'Preserve sequential FY numbering by issuing a linked credit note instead of deleting or altering finalized invoices.'],
+      ],
+      guideLink: ['#/learn/how-to-prepare-a-gst-invoice', 'Read Invoice Guide'],
+    },
+    'debit-note-generator': {
+      title: 'When to issue a GST Debit Note',
+      points: [
+        ['Common situations', 'Issue a debit note when you need to charge an additional amount, revise prices upward, or correct an underbilled tax rate on an existing invoice.'],
+        ['Link to original bill', 'Clearly note the original invoice number and reason for revision to support clean audit trails and GSTR-1 reporting.'],
+        ['Confirm tax split', 'Apply the same intra-state (CGST+SGST) or inter-state (IGST) treatment as the original supply.'],
+      ],
+      guideLink: ['#/learn/gst-basics-for-small-businesses', 'Read GST Basics Guide'],
+    },
+    'upi-qr-generator': {
+      title: 'How offline UPI QR codes work',
+      points: [
+        ['100% browser-generated', 'Your QR code is built locally in JavaScript using the standard upi://pay format. Nothing is uploaded to any server.'],
+        ['Fixed vs open amount', 'Leave the amount blank for reusable counter posters, or enter a fixed INR invoice total and reference note to avoid payment typos.'],
+        ['Download PNG or SVG', 'Download crisp SVG for print banners or PNG for quick WhatsApp and invoice attachments. Always test-scan before sharing widely.'],
+      ],
+      guideLink: ['#/learn/getting-paid-faster-upi-reminders', 'Read UPI Payment Tips'],
+    },
+    'hsn-sac-lookup': {
+      title: 'Quick guide to HSN and SAC codes in India',
+      points: [
+        ['HSN for goods, SAC for services', 'Harmonized System of Nomenclature (HSN) codes classify physical goods, while Services Accounting Codes (SAC, starting with 99) classify services.'],
+        ['Copy with one click', 'Search by keyword or code, copy the value instantly, and paste it into your invoice line item inside BillCraft.'],
+        ['Check latest notifications', 'Displayed slabs reflect common rates as reference guidance only. Verify exact applicable rates with your CA or CBIC notifications.'],
+      ],
+      guideLink: ['#/learn/gst-basics-for-small-businesses', 'Read GST Basics Guide'],
     },
   };
   const g = guides[slug];
@@ -746,8 +811,9 @@ function renderToolGuideSection(slug) {
               )
               .join('')}
           </div>
-          <div style="margin-top:16px;">
+          <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
             <a href="${g.guideLink[0]}" class="bc-btn bc-btn-secondary bc-btn-sm">${esc(g.guideLink[1])} ${icon('arrowRight', 14)}</a>
+            <a href="#/contact" class="bc-btn bc-btn-ghost bc-btn-sm">${icon('mail', 14)} Report an issue</a>
           </div>
         </div>
       </div>
@@ -776,8 +842,13 @@ export function renderToolsView(state, slug = '') {
     <section class="bc-sub-hero bc-no-print">
       <div class="bc-container">
         ${renderBreadcrumbs(meta.name)}
-        <h1>${esc(meta.name)}</h1>
-        <p>${esc(meta.shortDesc)}</p>
+        <div class="bc-tool-hero-row">
+          <div>
+            <h1>${esc(meta.name)}</h1>
+            <p>${esc(meta.shortDesc)}</p>
+          </div>
+          <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="tool-share-btn" data-tool-slug="${esc(meta.slug)}" data-tool-name="${esc(meta.name)}">${icon('share', 14)} Share Tool</button>
+        </div>
       </div>
     </section>
     <section class="bc-sec" style="padding-top:40px;">
@@ -795,6 +866,18 @@ export function bindToolsEvents(root, ctx, slug = '') {
   bindPublicChrome(root, ctx);
   if (!slug) return;
   trackEvent('tool_used', { tool: slug });
+
+  root.querySelector('#tool-share-btn')?.addEventListener('click', (e) => {
+    const toolSlug = e.currentTarget.dataset.toolSlug || slug;
+    const toolName = e.currentTarget.dataset.toolName || 'Free Business Tool';
+    shareOrCopy({
+      url: buildShareUrl({ path: `tools/${toolSlug}` }),
+      title: `${toolName} — Free on BillCraft`,
+      text: `Try this free ${toolName} from BillCraft — works in your browser with no signup.`,
+      toast: ctx.toast,
+      target: toolSlug,
+    });
+  });
 
   if (slug === 'gst-calculator') {
     const refresh = () => {

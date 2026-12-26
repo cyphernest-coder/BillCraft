@@ -177,7 +177,7 @@ export function renderAuthView(params) {
           </form>
 
           <div class="bc-auth-card-foot">
-            Your business data belongs to you. <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a>.
+            Your business data belongs to you. <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · <a href="#/contact">Contact</a>.
           </div>
 
           ${
@@ -387,6 +387,7 @@ export function bindAuthEvents(root, ctx, params) {
     errorMsg = '';
     infoMsg = '';
     resendCooldownUntil = 0;
+    trackEvent('registration_completed', { source: 'email_otp' });
     ctx.toast(`Email verified! Welcome to ${APP_CONFIG.brandName}, ${res.user.name}.`, 'success');
     ctx.onAuthSuccess(res.user, true, next);
   });
@@ -450,6 +451,7 @@ export function bindAuthEvents(root, ctx, params) {
     const res = await signInWithGoogle();
     if (res.ok) {
       if (res.isNew) {
+        trackEvent('registration_completed', { source: 'google' });
         if (res.welcomeSent) {
           ctx.toast(`Welcome to ${APP_CONFIG.brandName}, ${res.user.name}! Welcome email sent to ${res.user.email}.`, 'success');
         } else if (res.welcomeError) {
@@ -482,6 +484,7 @@ export function bindAuthEvents(root, ctx, params) {
       return;
     }
     showLocalGoogleForm = false;
+    if (res.isNew) trackEvent('registration_completed', { source: 'local_profile' });
     ctx.toast(`Welcome, ${res.user.name}! (Local profile)`, 'success');
     ctx.onAuthSuccess(res.user, res.isNew, next);
   });
@@ -545,6 +548,10 @@ export function bindAuthEvents(root, ctx, params) {
       errorMsg = res.message;
       ctx.rerender();
       return;
+    }
+
+    if (authTab === 'signup' && res.isNew) {
+      trackEvent('registration_completed', { source: 'email_password' });
     }
 
     // Strict gate: unverified Firebase email/password accounts MUST verify before entering workspace

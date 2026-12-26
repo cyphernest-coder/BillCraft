@@ -5264,6 +5264,146 @@ code {
   }
 }
 
+/* ================= V3 Growth: Contact, Audience, Steps & Share ================= */
+.bc-contact-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: 24px;
+  align-items: start;
+}
+.bc-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.bc-who-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.bc-who-card {
+  background: var(--bc-surface);
+  border: 1px solid var(--bc-border);
+  border-radius: var(--bc-radius-lg);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: transform var(--bc-dur-fast) var(--bc-ease), border-color var(--bc-dur-fast) var(--bc-ease);
+}
+.bc-who-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--bc-border-strong);
+}
+.bc-who-card h3 {
+  font-size: 16.5px;
+  font-weight: 700;
+  margin: 0;
+}
+.bc-who-card p {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--bc-text-muted);
+  margin: 0;
+}
+.bc-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 26px;
+}
+.bc-step-card {
+  background: var(--bc-surface);
+  border: 1px solid var(--bc-border);
+  border-radius: var(--bc-radius-lg);
+  padding: 22px;
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.bc-step-num {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--bc-primary-soft);
+  color: var(--bc-primary-text);
+  font-weight: 800;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.bc-step-card h3 {
+  font-size: 15.5px;
+  font-weight: 700;
+  margin: 0 0 5px;
+}
+.bc-step-card p {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--bc-text-muted);
+  margin: 0;
+}
+.bc-share-strip {
+  margin-top: 28px;
+  padding: 22px 24px;
+  border-radius: var(--bc-radius-lg);
+  background: var(--bc-surface);
+  border: 1px solid var(--bc-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.bc-share-strip h3 {
+  font-size: 16.5px;
+  margin: 0 0 4px;
+}
+.bc-share-strip p {
+  font-size: 13.5px;
+  color: var(--bc-text-muted);
+  margin: 0;
+}
+.bc-share-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.bc-tool-hero-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+@media (max-width: 980px) {
+  .bc-who-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bc-contact-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 720px) {
+  .bc-steps-grid {
+    grid-template-columns: 1fr;
+  }
+  .bc-form-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 520px) {
+  .bc-who-grid {
+    grid-template-columns: 1fr;
+  }
+  .bc-share-strip {
+    padding: 18px;
+  }
+}
+
 
 </style>
     <script>window.__BC_INITIAL_ROUTE__ = "/tools/profit-margin-calculator";</script>
@@ -5284,11 +5424,13 @@ code {
       <li><a href="https://cyphernest-coder.github.io/BillCraft/learn/">Business School</a></li>
       <li><a href="https://cyphernest-coder.github.io/BillCraft/privacy/">Privacy &amp; Security</a></li>
       <li><a href="https://cyphernest-coder.github.io/BillCraft/terms/">Terms of Service</a></li>
+      <li><a href="https://cyphernest-coder.github.io/BillCraft/contact/">Contact &amp; Feedback</a></li>
       <li><a href="https://cyphernest-coder.github.io/BillCraft/about/">About</a></li>
+      <li><a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a></li>
     </ul></nav>
         <p><a href="https://cyphernest-coder.github.io/BillCraft/">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
       </main>
     </noscript>
-    <script src="../../app.js?v=ff9abd3780"></script>
+    <script src="../../app.js?v=707f02131b"></script>
   </body>
 </html>

@@ -19,7 +19,7 @@ import {
   switchBusinessWorkspace,
   updateState,
 } from './lib/store.js';
-import { trackEvent } from './lib/analytics.js';
+import { recordVisitAttribution, trackEvent } from './lib/analytics.js';
 import { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } from './lib/cloud_sync.js';
 import { setPageMeta } from './components/seo.js';
 import { getArticleBySlug } from './data/articles.js';
@@ -41,6 +41,7 @@ import {
   bindPublicPageEvents,
   renderAboutPage,
   renderArticlePage,
+  renderContactPage,
   renderLearnHubPage,
   renderPrivacyPage,
   renderProductPage,
@@ -61,6 +62,14 @@ import { bindWizardEvents, renderWizardView, resetWizard } from './views/wizard.
 let mobileNavOpen = false;
 let verifyBannerDismissed = false;
 let backupBannerDismissed = false;
+let lastPublicPageView = '';
+
+function trackPublicView(pageType, extra = {}) {
+  const key = `${pageType}:${extra.tool || extra.category || ''}`;
+  if (lastPublicPageView === key) return;
+  lastPublicPageView = key;
+  trackEvent('page_view', { page_type: pageType, ...extra });
+}
 
 // Bind active storage workspace to currently signed-in user on boot
 setActiveUser(getCurrentUser());
@@ -425,6 +434,7 @@ function render() {
     });
     root.innerHTML = renderLandingView(getState());
     bindLandingEvents(root, ctx);
+    trackPublicView('landing');
     return;
   }
 
@@ -473,6 +483,7 @@ function render() {
     });
     root.innerHTML = renderToolsView(getState(), tMeta ? tMeta.slug : '');
     bindToolsEvents(root, ctx, tMeta ? tMeta.slug : '');
+    trackPublicView(tMeta ? 'tool' : 'tools_hub', tMeta ? { tool: tMeta.slug } : {});
     return;
   }
 
@@ -487,6 +498,7 @@ function render() {
       });
       root.innerHTML = renderArticlePage(getState(), art.slug);
       bindPublicPageEvents(root, ctx, 'article');
+      trackPublicView('article', { category: art.category });
     } else {
       setPageMeta({
         title: 'BillCraft Business School — Free Guides on GST, Invoicing & Profits',
@@ -495,6 +507,7 @@ function render() {
       });
       root.innerHTML = renderLearnHubPage(getState());
       bindPublicPageEvents(root, ctx, 'learn');
+      trackPublicView('learn_hub');
     }
     return;
   }
@@ -507,6 +520,7 @@ function render() {
     });
     root.innerHTML = renderAboutPage(getState());
     bindPublicPageEvents(root, ctx, 'about');
+    trackPublicView('about');
     return;
   }
 
@@ -518,6 +532,7 @@ function render() {
     });
     root.innerHTML = renderPrivacyPage(getState());
     bindPublicPageEvents(root, ctx, 'privacy');
+    trackPublicView('privacy');
     return;
   }
 
@@ -529,6 +544,7 @@ function render() {
     });
     root.innerHTML = renderTermsPage(getState());
     bindPublicPageEvents(root, ctx, 'terms');
+    trackPublicView('terms');
     return;
   }
 
@@ -540,6 +556,19 @@ function render() {
     });
     root.innerHTML = renderSnapshotPage(getState());
     bindPublicPageEvents(root, ctx, 'snapshot');
+    trackPublicView('snapshot');
+    return;
+  }
+
+  if (path === '/contact' || path === '/feedback' || path === '/support') {
+    setPageMeta({
+      title: 'Contact Us & Feedback — BillCraft Support',
+      description: 'Contact BillCraft at billcraftapp@gmail.com for support, bug reports, GST calculation checks, or feature suggestions. Privacy-first feedback with zero spam.',
+      canonicalPath: 'contact',
+    });
+    root.innerHTML = renderContactPage(getState());
+    bindPublicPageEvents(root, ctx, 'contact');
+    trackPublicView('contact');
     return;
   }
 
@@ -551,6 +580,7 @@ function render() {
     });
     root.innerHTML = renderReferralPage(getState());
     bindPublicPageEvents(root, ctx, 'referral');
+    trackPublicView('referral');
     return;
   }
 
@@ -810,5 +840,6 @@ subscribe((st) => {
 });
 
 trackEvent('app_boot');
+recordVisitAttribution();
 document.addEventListener('DOMContentLoaded', () => render());
 if (document.readyState !== 'loading') render();

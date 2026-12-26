@@ -1,4 +1,5 @@
 import { bindPublicChrome, getStartFreeHref, renderPublicShell } from '../components/public_chrome.js';
+import { APP_CONFIG } from '../config/pricing.js';
 import { BUSINESS_SCHOOL_ARTICLES } from '../data/articles.js';
 import {
   buildExampleDoc,
@@ -13,6 +14,7 @@ import { getLang, t } from '../i18n/messages.js';
 import { renderCashflowChart, renderStatusDonut } from '../lib/charts.js';
 import { esc, formatMoney } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
+import { buildShareUrl, shareOrCopy } from '../lib/share.js';
 import { renderDocumentHtml } from '../lib/templates.js';
 
 let heroTab = 'overview';
@@ -332,6 +334,10 @@ export function renderLandingView(state) {
       q: 'Are there any invoice watermarks?',
       a: 'No. Every invoice, quotation, credit note, debit note, and delivery challan prints cleanly with your own business branding and zero BillCraft watermarks.',
     },
+    {
+      q: 'Where can I get help, report a bug, or share feedback?',
+      a: `Email us anytime at ${APP_CONFIG.supportEmail} or open the Contact & Feedback page to prepare a structured bug report or suggestion.`,
+    },
   ];
 
   const body = `
@@ -373,6 +379,63 @@ export function renderLandingView(state) {
             </div>
           </div>
           <div class="bc-frame-caption">Interactive preview using clearly labeled illustrative example data.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Who It's For & How To Start -->
+    <section class="bc-sec" style="padding-top:52px;padding-bottom:52px;">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal" style="margin-bottom:28px;">
+          <span class="bc-sec-kicker">Who BillCraft Is For</span>
+          <h2>Simple billing and business clarity — built for everyday work</h2>
+          <p>Start with free no-login tools right away, or set up your private workspace in about a minute.</p>
+        </div>
+        <div class="bc-who-grid">
+          <article class="bc-who-card bc-reveal">
+            <span class="bc-benefit-icon">${icon('user', 19)}</span>
+            <h3>Freelancers &amp; Consultants</h3>
+            <p>Send GST or USD/EUR invoices, track billable hours, log TDS deductions, and share UPI QR links.</p>
+          </article>
+          <article class="bc-who-card bc-reveal bc-reveal-delay-1">
+            <span class="bc-benefit-icon is-emerald">${icon('store', 19)}</span>
+            <h3>Retail Shops &amp; Traders</h3>
+            <p>Print A4, A5, or 80mm thermal receipts, handle tax-inclusive MRP billing, and monitor low stock.</p>
+          </article>
+          <article class="bc-who-card bc-reveal bc-reveal-delay-2">
+            <span class="bc-benefit-icon is-amber">${icon('briefcase', 19)}</span>
+            <h3>Agencies &amp; Studios</h3>
+            <p>Manage quotations, recurring retainers, customer statements, bank CSV matching, and P&amp;L.</p>
+          </article>
+          <article class="bc-who-card bc-reveal bc-reveal-delay-3">
+            <span class="bc-benefit-icon is-navy">${icon('tax', 19)}</span>
+            <h3>Small Businesses (India GST)</h3>
+            <p>Auto CGST/SGST vs IGST, Mod-36 GSTIN checks, HSN/SAC codes, and GSTR-1 JSON preparation.</p>
+          </article>
+        </div>
+
+        <div class="bc-steps-grid">
+          <div class="bc-step-card bc-reveal">
+            <span class="bc-step-num">1</span>
+            <div>
+              <h3>Try a tool or create a free profile</h3>
+              <p>Use 10 calculators and generators with zero signup, or sign in to save clients and invoices.</p>
+            </div>
+          </div>
+          <div class="bc-step-card bc-reveal bc-reveal-delay-1">
+            <span class="bc-step-num">2</span>
+            <div>
+              <h3>Add business &amp; GST details</h3>
+              <p>Complete the 60-second setup for state code, FY numbering series, logo, and UPI ID.</p>
+            </div>
+          </div>
+          <div class="bc-step-card bc-reveal bc-reveal-delay-2">
+            <span class="bc-step-num">3</span>
+            <div>
+              <h3>Download clean PDFs &amp; track dues</h3>
+              <p>Export watermark-free PDFs, share payment reminders, and back up your data anytime.</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -640,6 +703,16 @@ export function renderLandingView(state) {
         <div class="bc-faq-list">
           ${faqs.map((f) => `<details class="bc-faq-item"><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}
         </div>
+        <div class="bc-share-strip bc-reveal">
+          <div>
+            <h3>Need help or know someone who needs free GST billing?</h3>
+            <p>Reach us directly at <a href="mailto:${esc(APP_CONFIG.supportEmail)}"><strong>${esc(APP_CONFIG.supportEmail)}</strong></a> or share BillCraft with a fellow business owner.</p>
+          </div>
+          <div class="bc-share-strip-actions">
+            <a href="#/contact" class="bc-btn bc-btn-secondary bc-btn-sm">${icon('mail', 14)} Contact &amp; Feedback</a>
+            <button type="button" class="bc-btn bc-btn-primary bc-btn-sm" id="landing-share-btn">${icon('share', 14)} Share BillCraft</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -663,6 +736,16 @@ export function renderLandingView(state) {
 
 export function bindLandingEvents(root, ctx) {
   bindPublicChrome(root, ctx);
+
+  root.querySelector('#landing-share-btn')?.addEventListener('click', () => {
+    shareOrCopy({
+      url: buildShareUrl({ path: '' }),
+      title: 'BillCraft — Free GST Invoicing & Business Tools',
+      text: 'Create free, watermark-free GST invoices, quotes, UPI QR codes & reports in your browser.',
+      toast: ctx.toast,
+      target: 'landing_page',
+    });
+  });
 
   root.querySelectorAll('[data-hero-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {

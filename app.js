@@ -16,7 +16,7 @@ const { esc, getEffectiveStatus } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 const { buildReminderTemplates, mailtoUrl, whatsappUrl } = __req("src/lib/reminders.js");
 const { createBusinessWorkspace, exportJsonBackup, getActiveBusinessId, getClientById, getDocumentById, getState, listBusinesses, setActiveUser, shouldRemindBackup, subscribe, subscribeStorageError, switchBusinessWorkspace, updateState } = __req("src/lib/store.js");
-const { trackEvent } = __req("src/lib/analytics.js");
+const { recordVisitAttribution, trackEvent } = __req("src/lib/analytics.js");
 const { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } = __req("src/lib/cloud_sync.js");
 const { setPageMeta } = __req("src/components/seo.js");
 const { getArticleBySlug } = __req("src/data/articles.js");
@@ -34,7 +34,7 @@ const { renderHelpView } = __req("src/views/help.js");
 const { bindLandingEvents, renderLandingView } = __req("src/views/landing.js");
 const { bindPaymentsEvents, renderPaymentsView } = __req("src/views/payments.js");
 const { bindPublicPayEvents, renderPublicPayView } = __req("src/views/pay_view.js");
-const { bindPublicPageEvents, renderAboutPage, renderArticlePage, renderLearnHubPage, renderPrivacyPage, renderProductPage, renderReferralPage, renderSnapshotPage, renderSolutionsPage, renderTermsPage } = __req("src/views/public_pages.js");
+const { bindPublicPageEvents, renderAboutPage, renderArticlePage, renderContactPage, renderLearnHubPage, renderPrivacyPage, renderProductPage, renderReferralPage, renderSnapshotPage, renderSolutionsPage, renderTermsPage } = __req("src/views/public_pages.js");
 const { bindRecurringEvents, renderRecurringView } = __req("src/views/recurring.js");
 const { bindReportsEvents, renderReportsView } = __req("src/views/reports.js");
 const { bindSettingsEvents, renderSettingsView } = __req("src/views/settings.js");
@@ -46,6 +46,14 @@ const { bindWizardEvents, renderWizardView, resetWizard } = __req("src/views/wiz
 let mobileNavOpen = false;
 let verifyBannerDismissed = false;
 let backupBannerDismissed = false;
+let lastPublicPageView = '';
+
+function trackPublicView(pageType, extra = {}) {
+  const key = `${pageType}:${extra.tool || extra.category || ''}`;
+  if (lastPublicPageView === key) return;
+  lastPublicPageView = key;
+  trackEvent('page_view', { page_type: pageType, ...extra });
+}
 
 // Bind active storage workspace to currently signed-in user on boot
 setActiveUser(getCurrentUser());
@@ -410,6 +418,7 @@ function render() {
     });
     root.innerHTML = renderLandingView(getState());
     bindLandingEvents(root, ctx);
+    trackPublicView('landing');
     return;
   }
 
@@ -458,6 +467,7 @@ function render() {
     });
     root.innerHTML = renderToolsView(getState(), tMeta ? tMeta.slug : '');
     bindToolsEvents(root, ctx, tMeta ? tMeta.slug : '');
+    trackPublicView(tMeta ? 'tool' : 'tools_hub', tMeta ? { tool: tMeta.slug } : {});
     return;
   }
 
@@ -472,6 +482,7 @@ function render() {
       });
       root.innerHTML = renderArticlePage(getState(), art.slug);
       bindPublicPageEvents(root, ctx, 'article');
+      trackPublicView('article', { category: art.category });
     } else {
       setPageMeta({
         title: 'BillCraft Business School — Free Guides on GST, Invoicing & Profits',
@@ -480,6 +491,7 @@ function render() {
       });
       root.innerHTML = renderLearnHubPage(getState());
       bindPublicPageEvents(root, ctx, 'learn');
+      trackPublicView('learn_hub');
     }
     return;
   }
@@ -492,6 +504,7 @@ function render() {
     });
     root.innerHTML = renderAboutPage(getState());
     bindPublicPageEvents(root, ctx, 'about');
+    trackPublicView('about');
     return;
   }
 
@@ -503,6 +516,7 @@ function render() {
     });
     root.innerHTML = renderPrivacyPage(getState());
     bindPublicPageEvents(root, ctx, 'privacy');
+    trackPublicView('privacy');
     return;
   }
 
@@ -514,6 +528,7 @@ function render() {
     });
     root.innerHTML = renderTermsPage(getState());
     bindPublicPageEvents(root, ctx, 'terms');
+    trackPublicView('terms');
     return;
   }
 
@@ -525,6 +540,19 @@ function render() {
     });
     root.innerHTML = renderSnapshotPage(getState());
     bindPublicPageEvents(root, ctx, 'snapshot');
+    trackPublicView('snapshot');
+    return;
+  }
+
+  if (path === '/contact' || path === '/feedback' || path === '/support') {
+    setPageMeta({
+      title: 'Contact Us & Feedback — BillCraft Support',
+      description: 'Contact BillCraft at billcraftapp@gmail.com for support, bug reports, GST calculation checks, or feature suggestions. Privacy-first feedback with zero spam.',
+      canonicalPath: 'contact',
+    });
+    root.innerHTML = renderContactPage(getState());
+    bindPublicPageEvents(root, ctx, 'contact');
+    trackPublicView('contact');
     return;
   }
 
@@ -536,6 +564,7 @@ function render() {
     });
     root.innerHTML = renderReferralPage(getState());
     bindPublicPageEvents(root, ctx, 'referral');
+    trackPublicView('referral');
     return;
   }
 
@@ -795,6 +824,7 @@ subscribe((st) => {
 });
 
 trackEvent('app_boot');
+recordVisitAttribution();
 document.addEventListener('DOMContentLoaded', () => render());
 if (document.readyState !== 'loading') render();
 
@@ -811,7 +841,7 @@ if (document.readyState !== 'loading') render();
 const APP_CONFIG = {
   brandName: 'BillCraft',
   tagline: 'Free GST Invoices, Quotes & Profit Ledger for India & Global Freelancers',
-  supportEmail: '',
+  supportEmail: 'billcraftapp@gmail.com',
   supportUrl: 'https://github.com/cyphernest-coder/BillCraft/issues',
   websiteUrl: 'https://cyphernest-coder.github.io/BillCraft/',
 
@@ -3974,16 +4004,65 @@ Object.defineProperty(__exp, "buildStatelessPayUrl", { get: () => buildStateless
 /**
  * Privacy-conscious product event measurement helper.
  * Emits ONLY non-sensitive event names and coarse category labels to window.dataLayer.
- * Never transmits invoice amounts, client names, GSTINs, emails, or financial records.
+ * Never transmits invoice amounts, client names, GSTINs, emails, descriptions,
+ * authentication credentials, or financial records.
  */
+
+const VISIT_META_KEY = 'billcraft_visit_meta_v1';
+
+const ALLOWED_KEYS = [
+  'tool',
+  'doc_type',
+  'format',
+  'template',
+  'source',
+  'step',
+  'category',
+  'method',
+  'target',
+  'page_type',
+  'ref_tag',
+  'is_returning',
+];
+
+function sanitizeRefTag(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]/g, '')
+    .slice(0, 24);
+}
+
+function classifyReferrerHost(referrerStr = '', ownHost = '') {
+  if (!referrerStr) return 'direct';
+  try {
+    const refUrl = new URL(referrerStr);
+    const host = refUrl.hostname.toLowerCase().replace(/^www\./, '');
+    if (!host) return 'direct';
+    if (ownHost && host === String(ownHost).toLowerCase().replace(/^www\./, '')) return 'internal';
+    if (host.includes('google.')) return 'google';
+    if (host.includes('bing.com')) return 'bing';
+    if (host.includes('duckduckgo.com')) return 'duckduckgo';
+    if (host.includes('yahoo.')) return 'yahoo';
+    if (host.includes('youtube.com') || host === 'youtu.be') return 'youtube';
+    if (host.includes('whatsapp.com') || host === 'wa.me') return 'whatsapp';
+    if (host.includes('linkedin.com') || host === 'lnkd.in') return 'linkedin';
+    if (host === 't.co' || host.includes('twitter.com') || host.includes('x.com')) return 'x_twitter';
+    if (host.includes('reddit.com')) return 'reddit';
+    if (host.includes('github.com') || host.includes('github.io')) return 'github';
+    return 'other';
+  } catch {
+    return 'direct';
+  }
+}
+
 function trackEvent(eventName, params = {}) {
   try {
     if (typeof window === 'undefined') return;
     const safeEvent = String(eventName || '').replace(/[^a-z0-9_]/gi, '_').slice(0, 48);
     if (!safeEvent) return;
-    const allowedKeys = ['tool', 'doc_type', 'format', 'template', 'source', 'step', 'category'];
     const safeParams = {};
-    for (const key of allowedKeys) {
+    for (const key of ALLOWED_KEYS) {
       if (params[key] !== undefined && params[key] !== null && params[key] !== '') {
         safeParams[key] = String(params[key]).slice(0, 64);
       }
@@ -3995,7 +4074,73 @@ function trackEvent(eventName, params = {}) {
   }
 }
 
+function readVisitMeta() {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(VISIT_META_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeVisitMeta(meta) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(VISIT_META_KEY, JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota/privacy mode failures.
+  }
+}
+
+/**
+ * Records coarse, non-PII session attribution & returning-user status locally.
+ * Skips any query params other than sanitized ?ref=.
+ */
+function recordVisitAttribution() {
+  try {
+    if (typeof window === 'undefined') return null;
+    const qs = new URLSearchParams(window.location.search || '');
+    const refTag = sanitizeRefTag(qs.get('ref'));
+    const source = refTag
+      ? 'referral'
+      : classifyReferrerHost(typeof document !== 'undefined' ? document.referrer : '', window.location.hostname);
+    const today = new Date().toISOString().slice(0, 10);
+    const existing = readVisitMeta();
+    const isReturning = Boolean(existing && existing.firstVisitDay && existing.firstVisitDay !== today);
+
+    const next = {
+      firstVisitDay: existing?.firstVisitDay || today,
+      lastVisitDay: today,
+      visitCount: Number(existing?.visitCount || 0) + 1,
+      firstSource: existing?.firstSource || source,
+      firstRef: existing?.firstRef || refTag,
+    };
+    writeVisitMeta(next);
+
+    trackEvent('visit_session', {
+      source,
+      ref_tag: refTag || undefined,
+      is_returning: isReturning ? 'yes' : 'no',
+    });
+    if (refTag) {
+      trackEvent('referral_visit', { ref_tag: refTag, source: 'referral' });
+    }
+    return { ...next, isReturning, currentSource: source, currentRef: refTag };
+  } catch {
+    return null;
+  }
+}
+
+function getVisitAttributionSummary() {
+  return readVisitMeta();
+}
+
+Object.defineProperty(__exp, "sanitizeRefTag", { get: () => sanitizeRefTag, enumerable: true });
+Object.defineProperty(__exp, "classifyReferrerHost", { get: () => classifyReferrerHost, enumerable: true });
 Object.defineProperty(__exp, "trackEvent", { get: () => trackEvent, enumerable: true });
+Object.defineProperty(__exp, "recordVisitAttribution", { get: () => recordVisitAttribution, enumerable: true });
+Object.defineProperty(__exp, "getVisitAttributionSummary", { get: () => getVisitAttributionSummary, enumerable: true });
 
   };
   __mods["src/lib/cloud_sync.js"] = function(__exp, __req) {
@@ -5138,7 +5283,7 @@ function renderAuthView(params) {
           </form>
 
           <div class="bc-auth-card-foot">
-            Your business data belongs to you. <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a>.
+            Your business data belongs to you. <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · <a href="#/contact">Contact</a>.
           </div>
 
           ${
@@ -5348,6 +5493,7 @@ function bindAuthEvents(root, ctx, params) {
     errorMsg = '';
     infoMsg = '';
     resendCooldownUntil = 0;
+    trackEvent('registration_completed', { source: 'email_otp' });
     ctx.toast(`Email verified! Welcome to ${APP_CONFIG.brandName}, ${res.user.name}.`, 'success');
     ctx.onAuthSuccess(res.user, true, next);
   });
@@ -5411,6 +5557,7 @@ function bindAuthEvents(root, ctx, params) {
     const res = await signInWithGoogle();
     if (res.ok) {
       if (res.isNew) {
+        trackEvent('registration_completed', { source: 'google' });
         if (res.welcomeSent) {
           ctx.toast(`Welcome to ${APP_CONFIG.brandName}, ${res.user.name}! Welcome email sent to ${res.user.email}.`, 'success');
         } else if (res.welcomeError) {
@@ -5443,6 +5590,7 @@ function bindAuthEvents(root, ctx, params) {
       return;
     }
     showLocalGoogleForm = false;
+    if (res.isNew) trackEvent('registration_completed', { source: 'local_profile' });
     ctx.toast(`Welcome, ${res.user.name}! (Local profile)`, 'success');
     ctx.onAuthSuccess(res.user, res.isNew, next);
   });
@@ -5506,6 +5654,10 @@ function bindAuthEvents(root, ctx, params) {
       errorMsg = res.message;
       ctx.rerender();
       return;
+    }
+
+    if (authTab === 'signup' && res.isNew) {
+      trackEvent('registration_completed', { source: 'email_password' });
     }
 
     // Strict gate: unverified Firebase email/password accounts MUST verify before entering workspace
@@ -10122,6 +10274,7 @@ Object.defineProperty(__exp, "bindGstReportEvents", { get: () => bindGstReportEv
   __mods["src/views/help.js"] = function(__exp, __req) {
 const { APP_CONFIG } = __req("src/config/pricing.js");
 const { isEmailJsConfigured, isFirebaseConfigured } = __req("src/lib/auth.js");
+const { esc } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
 function renderHelpView() {
   return `
@@ -10160,6 +10313,20 @@ function renderHelpView() {
         </div>
       </div>
 
+      <div class="bc-card bc-form-stack">
+        <h3>${icon('mail', 17)} Support &amp; Feedback</h3>
+        <p class="bc-text-sm bc-text-muted" style="margin:0;line-height:1.65;">
+          Need help, spotted a bug, or found an incorrect calculation? Reach us at
+          <a href="mailto:${esc(APP_CONFIG.supportEmail)}"><strong>${esc(APP_CONFIG.supportEmail)}</strong></a>
+          or open the structured feedback form. Please never share passwords, tokens, or complete financial records.
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;">
+          <a href="#/contact" class="bc-btn bc-btn-primary bc-btn-sm">${icon('message', 14)} Open Feedback Form</a>
+          <a href="mailto:${esc(APP_CONFIG.supportEmail)}?subject=${encodeURIComponent('[BillCraft Support]')}" class="bc-btn bc-btn-secondary bc-btn-sm">${icon('mail', 14)} Email ${esc(APP_CONFIG.supportEmail)}</a>
+          <a href="${esc(APP_CONFIG.supportUrl)}" target="_blank" rel="noopener noreferrer" class="bc-btn bc-btn-ghost bc-btn-sm">GitHub Issues</a>
+        </div>
+      </div>
+
       <div class="bc-card">
         <h3>Integrations, Security Scope &amp; Honest Limitations</h3>
         <div class="bc-table-wrap">
@@ -10175,7 +10342,7 @@ function renderHelpView() {
             </tbody>
           </table>
         </div>
-        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Provided as-is without warranty · <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · Bugs &amp; feedback: <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
+        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft · Provided as-is without warranty · <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · <a href="#/contact">Contact &amp; Feedback</a> · <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a> · <a href="${esc(APP_CONFIG.supportUrl)}" target="_blank" rel="noopener noreferrer">GitHub Issues</a></p>
       </div>
     </div>`;
 }
@@ -10185,12 +10352,14 @@ Object.defineProperty(__exp, "renderHelpView", { get: () => renderHelpView, enum
   };
   __mods["src/views/landing.js"] = function(__exp, __req) {
 const { bindPublicChrome, getStartFreeHref, renderPublicShell } = __req("src/components/public_chrome.js");
+const { APP_CONFIG } = __req("src/config/pricing.js");
 const { BUSINESS_SCHOOL_ARTICLES } = __req("src/data/articles.js");
 const { buildExampleDoc, EXAMPLE_ACTIVITY, EXAMPLE_BUSINESS, EXAMPLE_CASHFLOW_SERIES, EXAMPLE_CLIENT, EXAMPLE_INVENTORY, TEMPLATE_GALLERY_ITEMS } = __req("src/data/sample_preview.js");
 const { getLang, t } = __req("src/i18n/messages.js");
 const { renderCashflowChart, renderStatusDonut } = __req("src/lib/charts.js");
 const { esc, formatMoney } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
+const { buildShareUrl, shareOrCopy } = __req("src/lib/share.js");
 const { renderDocumentHtml } = __req("src/lib/templates.js");
 let heroTab = 'overview';
 let showcaseIdx = 0;
@@ -10509,6 +10678,10 @@ function renderLandingView(state) {
       q: 'Are there any invoice watermarks?',
       a: 'No. Every invoice, quotation, credit note, debit note, and delivery challan prints cleanly with your own business branding and zero BillCraft watermarks.',
     },
+    {
+      q: 'Where can I get help, report a bug, or share feedback?',
+      a: `Email us anytime at ${APP_CONFIG.supportEmail} or open the Contact & Feedback page to prepare a structured bug report or suggestion.`,
+    },
   ];
 
   const body = `
@@ -10550,6 +10723,63 @@ function renderLandingView(state) {
             </div>
           </div>
           <div class="bc-frame-caption">Interactive preview using clearly labeled illustrative example data.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Who It's For & How To Start -->
+    <section class="bc-sec" style="padding-top:52px;padding-bottom:52px;">
+      <div class="bc-container">
+        <div class="bc-sec-head bc-reveal" style="margin-bottom:28px;">
+          <span class="bc-sec-kicker">Who BillCraft Is For</span>
+          <h2>Simple billing and business clarity — built for everyday work</h2>
+          <p>Start with free no-login tools right away, or set up your private workspace in about a minute.</p>
+        </div>
+        <div class="bc-who-grid">
+          <article class="bc-who-card bc-reveal">
+            <span class="bc-benefit-icon">${icon('user', 19)}</span>
+            <h3>Freelancers &amp; Consultants</h3>
+            <p>Send GST or USD/EUR invoices, track billable hours, log TDS deductions, and share UPI QR links.</p>
+          </article>
+          <article class="bc-who-card bc-reveal bc-reveal-delay-1">
+            <span class="bc-benefit-icon is-emerald">${icon('store', 19)}</span>
+            <h3>Retail Shops &amp; Traders</h3>
+            <p>Print A4, A5, or 80mm thermal receipts, handle tax-inclusive MRP billing, and monitor low stock.</p>
+          </article>
+          <article class="bc-who-card bc-reveal bc-reveal-delay-2">
+            <span class="bc-benefit-icon is-amber">${icon('briefcase', 19)}</span>
+            <h3>Agencies &amp; Studios</h3>
+            <p>Manage quotations, recurring retainers, customer statements, bank CSV matching, and P&amp;L.</p>
+          </article>
+          <article class="bc-who-card bc-reveal bc-reveal-delay-3">
+            <span class="bc-benefit-icon is-navy">${icon('tax', 19)}</span>
+            <h3>Small Businesses (India GST)</h3>
+            <p>Auto CGST/SGST vs IGST, Mod-36 GSTIN checks, HSN/SAC codes, and GSTR-1 JSON preparation.</p>
+          </article>
+        </div>
+
+        <div class="bc-steps-grid">
+          <div class="bc-step-card bc-reveal">
+            <span class="bc-step-num">1</span>
+            <div>
+              <h3>Try a tool or create a free profile</h3>
+              <p>Use 10 calculators and generators with zero signup, or sign in to save clients and invoices.</p>
+            </div>
+          </div>
+          <div class="bc-step-card bc-reveal bc-reveal-delay-1">
+            <span class="bc-step-num">2</span>
+            <div>
+              <h3>Add business &amp; GST details</h3>
+              <p>Complete the 60-second setup for state code, FY numbering series, logo, and UPI ID.</p>
+            </div>
+          </div>
+          <div class="bc-step-card bc-reveal bc-reveal-delay-2">
+            <span class="bc-step-num">3</span>
+            <div>
+              <h3>Download clean PDFs &amp; track dues</h3>
+              <p>Export watermark-free PDFs, share payment reminders, and back up your data anytime.</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -10817,6 +11047,16 @@ function renderLandingView(state) {
         <div class="bc-faq-list">
           ${faqs.map((f) => `<details class="bc-faq-item"><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}
         </div>
+        <div class="bc-share-strip bc-reveal">
+          <div>
+            <h3>Need help or know someone who needs free GST billing?</h3>
+            <p>Reach us directly at <a href="mailto:${esc(APP_CONFIG.supportEmail)}"><strong>${esc(APP_CONFIG.supportEmail)}</strong></a> or share BillCraft with a fellow business owner.</p>
+          </div>
+          <div class="bc-share-strip-actions">
+            <a href="#/contact" class="bc-btn bc-btn-secondary bc-btn-sm">${icon('mail', 14)} Contact &amp; Feedback</a>
+            <button type="button" class="bc-btn bc-btn-primary bc-btn-sm" id="landing-share-btn">${icon('share', 14)} Share BillCraft</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -10840,6 +11080,16 @@ function renderLandingView(state) {
 
 function bindLandingEvents(root, ctx) {
   bindPublicChrome(root, ctx);
+
+  root.querySelector('#landing-share-btn')?.addEventListener('click', () => {
+    shareOrCopy({
+      url: buildShareUrl({ path: '' }),
+      title: 'BillCraft — Free GST Invoicing & Business Tools',
+      text: 'Create free, watermark-free GST invoices, quotes, UPI QR codes & reports in your browser.',
+      toast: ctx.toast,
+      target: 'landing_page',
+    });
+  });
 
   root.querySelectorAll('[data-hero-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -11021,7 +11271,7 @@ function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
 
               <!-- Resources Dropdown -->
               <div class="bc-nav-item-dd" data-dd="resources">
-                <button type="button" class="bc-nav-trigger ${isActive('/learn') || isActive('/privacy')}" aria-expanded="false" aria-haspopup="true">
+                <button type="button" class="bc-nav-trigger ${isActive('/learn') || isActive('/privacy') || isActive('/contact')}" aria-expanded="false" aria-haspopup="true">
                   <span>${esc(t('nav.resources', lang))}</span>
                   ${icon('chevronDown', 14, 'bc-nav-caret')}
                 </button>
@@ -11038,10 +11288,15 @@ function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
                     <span class="bc-dd-icon is-amber">${icon('gift', 17)}</span>
                     <span class="bc-dd-copy"><strong>Share BillCraft</strong><span>Invite fellow business owners &amp; program info</span></span>
                   </a>
+                  <a href="#/contact" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('mail', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Contact &amp; Feedback</strong><span>Email support, report bugs &amp; share suggestions</span></span>
+                  </a>
                 </div>
               </div>
 
               <a href="#/about" class="bc-nav-link ${isActive('/about')}">${esc(t('nav.about', lang))}</a>
+              <a href="#/contact" class="bc-nav-link ${isActive('/contact')}">${esc(t('nav.contact', lang))}</a>
             </nav>
           </div>
 
@@ -11096,7 +11351,9 @@ function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
             <div class="bc-drawer-group-title">Resources &amp; Trust</div>
             <a href="#/learn" class="bc-drawer-link" data-drawer-close>${icon('book', 17)} Business School</a>
             <a href="#/privacy" class="bc-drawer-link" data-drawer-close>${icon('lock', 17)} Privacy &amp; Data</a>
+            <a href="#/terms" class="bc-drawer-link" data-drawer-close>${icon('fileText', 17)} Terms of Service</a>
             <a href="#/about" class="bc-drawer-link" data-drawer-close>${icon('globe', 17)} About BillCraft</a>
+            <a href="#/contact" class="bc-drawer-link" data-drawer-close>${icon('mail', 17)} Contact &amp; Feedback</a>
           </div>
         </div>
         <div class="bc-drawer-foot">
@@ -11169,19 +11426,20 @@ function renderPublicShell({ state, activePath = '/', contentHtml = '' }) {
             </div>
 
             <div class="bc-footer-col">
-              <h4>Trust &amp; Company</h4>
+              <h4>Support &amp; Trust</h4>
               <ul>
+                <li><a href="#/contact">Contact Us &amp; Feedback</a></li>
+                <li><a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></li>
                 <li><a href="#/about">About BillCraft</a></li>
                 <li><a href="#/privacy">Privacy &amp; Data Ownership</a></li>
                 <li><a href="#/terms">Terms of Service</a></li>
-                <li><a href="#/referral">Share &amp; Referral Info</a></li>
-                <li><a href="#/auth?next=/help">Help &amp; Feedback</a></li>
+                <li><a href="#/referral">Share BillCraft</a></li>
               </ul>
             </div>
           </div>
 
           <div class="bc-footer-bottom">
-            <div>© ${new Date().getFullYear()} ${esc(APP_CONFIG.brandName)} · Privacy-first business productivity platform.</div>
+            <div>© ${new Date().getFullYear()} ${esc(APP_CONFIG.brandName)} · Privacy-first business productivity platform · <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></div>
             <div class="bc-footer-bottom-utils">
               <label for="footer-lang-select" class="bc-text-xs bc-text-muted">Language:</label>
               <select id="footer-lang-select" class="bc-lang-select" data-lang-select aria-label="Select site language">
@@ -11336,6 +11594,7 @@ const MESSAGES = {
     'nav.solutions': 'Business Solutions',
     'nav.resources': 'Resources',
     'nav.about': 'About',
+    'nav.contact': 'Contact',
     'nav.signIn': 'Sign in',
     'nav.dashboard': 'Dashboard',
     'nav.startFree': 'Start Free',
@@ -11359,6 +11618,7 @@ const MESSAGES = {
     'nav.solutions': 'बिज़नेस सॉल्यूशंस',
     'nav.resources': 'संसाधन',
     'nav.about': 'हमारे बारे में',
+    'nav.contact': 'संपर्क करें',
     'nav.signIn': 'साइन इन',
     'nav.dashboard': 'डैशबोर्ड',
     'nav.startFree': 'मुफ़्त शुरू करें',
@@ -11382,6 +11642,7 @@ const MESSAGES = {
     'nav.solutions': 'બિઝનેસ સોલ્યુશન્સ',
     'nav.resources': 'માહિતી',
     'nav.about': 'અમારા વિશે',
+    'nav.contact': 'સંપર્ક',
     'nav.signIn': 'સાઇન ઇન',
     'nav.dashboard': 'ડેશબોર્ડ',
     'nav.startFree': 'ફ્રી શરૂ કરો',
@@ -11667,6 +11928,48 @@ Object.defineProperty(__exp, "EXAMPLE_CASHFLOW_SERIES", { get: () => EXAMPLE_CAS
 Object.defineProperty(__exp, "EXAMPLE_ACTIVITY", { get: () => EXAMPLE_ACTIVITY, enumerable: true });
 Object.defineProperty(__exp, "EXAMPLE_INVENTORY", { get: () => EXAMPLE_INVENTORY, enumerable: true });
 Object.defineProperty(__exp, "TEMPLATE_GALLERY_ITEMS", { get: () => TEMPLATE_GALLERY_ITEMS, enumerable: true });
+
+  };
+  __mods["src/lib/share.js"] = function(__exp, __req) {
+const { APP_CONFIG } = __req("src/config/pricing.js");
+const { sanitizeRefTag, trackEvent } = __req("src/lib/analytics.js");
+function buildShareUrl({ path = '', refTag = '' } = {}) {
+  const base = APP_CONFIG.websiteUrl.endsWith('/') ? APP_CONFIG.websiteUrl : `${APP_CONFIG.websiteUrl}/`;
+  const cleanPath = String(path || '').replace(/^\/+|\/+$/g, '');
+  const cleanTag = sanitizeRefTag(refTag);
+  const urlPath = cleanPath ? `${base}${cleanPath}/` : base;
+  return cleanTag ? `${urlPath}?ref=${encodeURIComponent(cleanTag)}` : urlPath;
+}
+
+async function shareOrCopy({ url, title = 'BillCraft', text = '', toast, target = 'site' } = {}) {
+  const finalUrl = url || APP_CONFIG.websiteUrl;
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text, url: finalUrl });
+      trackEvent('share_clicked', { method: 'native', target });
+      toast?.('Shared!', 'success');
+      return { ok: true, method: 'native' };
+    } catch (err) {
+      // User dismissed share sheet — do not show an error
+      if (err?.name === 'AbortError') return { ok: false, aborted: true };
+    }
+  }
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(finalUrl);
+      trackEvent('share_clicked', { method: 'copy', target });
+      toast?.('Share link copied to clipboard!', 'success');
+      return { ok: true, method: 'copy' };
+    }
+  } catch {
+    // Fallback below
+  }
+  toast?.(`Copy this link: ${finalUrl}`, 'info');
+  return { ok: false, method: 'manual' };
+}
+
+Object.defineProperty(__exp, "buildShareUrl", { get: () => buildShareUrl, enumerable: true });
+Object.defineProperty(__exp, "shareOrCopy", { get: () => shareOrCopy, enumerable: true });
 
   };
   __mods["src/views/payments.js"] = function(__exp, __req) {
@@ -12265,6 +12568,7 @@ function renderPublicPayView(token) {
           <h1>Invalid or Expired Payment Link</h1>
           <p class="bc-text-muted">This payment link could not be decoded. Please ask the sender to share a fresh link from their invoice.</p>
           <a href="#/" class="bc-btn bc-btn-primary">Go to ${esc(APP_CONFIG.brandName)}</a>
+          <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">Need help? <a href="#/contact">Contact Us</a> · <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></p>
         </div>
       </div>`;
   }
@@ -12347,12 +12651,25 @@ const { bindPublicChrome, getStartFreeHref, renderPublicShell } = __req("src/com
 const { APP_CONFIG } = __req("src/config/pricing.js");
 const { BUSINESS_SCHOOL_ARTICLES, getArticleBySlug } = __req("src/data/articles.js");
 const { EXAMPLE_CASHFLOW_SERIES } = __req("src/data/sample_preview.js");
+const { sanitizeRefTag, trackEvent } = __req("src/lib/analytics.js");
 const { getCurrentUser, isEmailJsConfigured, isFirebaseConfigured } = __req("src/lib/auth.js");
 const { renderCashflowChart } = __req("src/lib/charts.js");
+const { buildFeedbackMailto, DEVICE_CATEGORIES, FEEDBACK_CATEGORIES, FEEDBACK_PAGES, validateFeedbackInput } = __req("src/lib/feedback.js");
 const { computeDocumentTotals, esc, formatMoney, getEffectiveStatus, monthKey, todayIso } = __req("src/lib/format.js");
 const { icon } = __req("src/lib/icons.js");
+const { buildShareUrl, shareOrCopy } = __req("src/lib/share.js");
 let activeLearnCat = 'All';
 let referralTag = '';
+let feedbackDraft = {
+  category: FEEDBACK_CATEGORIES[0],
+  page: '',
+  device: '',
+  replyEmail: '',
+  message: '',
+};
+let feedbackErrors = {};
+let feedbackWarning = '';
+let feedbackPrepared = null;
 
 function renderProductPage(state) {
   const startHref = getStartFreeHref(state);
@@ -12545,7 +12862,11 @@ function renderArticlePage(state, slug) {
           <div class="bc-callout" style="margin-top:36px;">
             <strong>Educational Note:</strong> This guide is provided for general business literacy and is not formal tax or legal advice. Always verify current GST rules, HSN/SAC rates, and compliance obligations with your Chartered Accountant or official CBIC notifications.
           </div>
-          <div style="margin-top:36px;padding-top:24px;border-top:1px solid var(--bc-border);">
+          <div style="margin-top:24px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+            <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="article-share-btn" data-share-slug="${esc(article.slug)}" data-share-title="${esc(article.title)}">${icon('share', 14)} Share this guide</button>
+            <a href="#/contact" class="bc-btn bc-btn-ghost bc-btn-sm">${icon('mail', 14)} Suggest an edit or question</a>
+          </div>
+          <div style="margin-top:28px;padding-top:24px;border-top:1px solid var(--bc-border);">
             <h3 style="margin-top:0;">Continue learning</h3>
             <div style="display:flex;flex-wrap:wrap;gap:12px;">
               ${others.map((o) => `<a href="#/learn/${o.slug}" class="bc-btn bc-btn-secondary bc-btn-sm">${esc(o.title)}</a>`).join('')}
@@ -12588,7 +12909,11 @@ function renderAboutPage(state) {
         <div class="bc-tool-panel" style="margin-top:36px;">
           <h2 style="font-size:22px;margin:0 0 12px;">India First, Global Ready</h2>
           <p class="bc-text-muted" style="font-size:15px;line-height:1.7;margin:0 0 16px;">BillCraft is crafted around real Indian business needs — Indian Financial Year numbering, Mod-36 GSTIN validation, CGST/SGST vs IGST, HSN/SAC codes, TDS splits, UPI QR codes, and GSTR preparation — while supporting USD, EUR, GBP, AUD, and CAD for international client billing.</p>
-          <a href="${startHref}" class="bc-btn bc-btn-primary">Start Using BillCraft — Free ${icon('arrowRight', 15)}</a>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+            <a href="${startHref}" class="bc-btn bc-btn-primary">Start Using BillCraft — Free ${icon('arrowRight', 15)}</a>
+            <a href="#/contact" class="bc-btn bc-btn-secondary">${icon('mail', 15)} Contact &amp; Feedback</a>
+          </div>
+          <p class="bc-text-xs bc-text-muted" style="margin:14px 0 0;">Official support email: <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></p>
         </div>
       </div>
     </section>
@@ -12653,7 +12978,7 @@ function renderPrivacyPage(state) {
             <li><strong>Authentication Scope:</strong> Client-side EmailJS 6-digit OTP (10-minute expiry, 5-attempt lockout) deters casual fake signups but is <em>not</em> tamper-proof server-side verification. Server-enforced identity and cloud isolation rely on Firebase Auth verification links and Firestore Security Rules.</li>
             <li><strong>How to Delete Your Data:</strong> Signed-in users can permanently wipe local workspaces, synced Firestore documents, and their account inside <em>Settings → Danger Zone → Delete Account &amp; All Data</em>. You can also clear your browser's site storage anytime to erase local-only data.</li>
             <li><strong>Tax &amp; Legal Disclaimer:</strong> BillCraft is provided as-is without warranty. GSTR-1 JSON, GSTR-3B summaries, and calculators are preparation aids — always verify figures with a qualified Chartered Accountant before filing with <code>gst.gov.in</code>. See full <a href="#/terms">Terms of Service</a>.</li>
-            <li><strong>Support &amp; Issue Reporting:</strong> Report bugs, security concerns, or feature ideas via <a href="https://github.com/cyphernest-coder/BillCraft/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
+            <li><strong>Support &amp; Issue Reporting:</strong> Contact us at <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a>, submit feedback via the <a href="#/contact">Contact &amp; Feedback page</a>, or report public issues on <a href="${esc(APP_CONFIG.supportUrl)}" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
           </ul>
         </div>
       </div>
@@ -12687,8 +13012,8 @@ function renderTermsPage(state) {
           <p class="bc-text-muted" style="line-height:1.7;margin:0;">You agree not to use BillCraft to generate fraudulent invoices, impersonate other businesses, abuse authentication/EmailJS quotas, or violate applicable Indian or local laws.</p>
 
           <h2 style="font-size:20px;margin:12px 0 0;">5. Account Deletion &amp; Contact</h2>
-          <p class="bc-text-muted" style="line-height:1.7;margin:0;">You may delete your account and associated local/cloud workspace data at any time inside <em>Settings → Delete Account &amp; All Data</em>. For questions, bug reports, or feedback, please open an issue on <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</p>
-          <p class="bc-text-xs bc-text-muted" style="margin:8px 0 0;">Related: <a href="#/privacy">Privacy &amp; Data Ownership</a> · <a href="#/about">About BillCraft</a></p>
+          <p class="bc-text-muted" style="line-height:1.7;margin:0;">You may delete your account and associated local/cloud workspace data at any time inside <em>Settings → Delete Account &amp; All Data</em>. For questions, bug reports, or feedback, email <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a>, use our <a href="#/contact">Contact &amp; Feedback form</a>, or open an issue on <a href="${esc(APP_CONFIG.supportUrl)}" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</p>
+          <p class="bc-text-xs bc-text-muted" style="margin:8px 0 0;">Related: <a href="#/privacy">Privacy &amp; Data Ownership</a> · <a href="#/contact">Contact Us</a> · <a href="#/about">About BillCraft</a></p>
         </div>
       </div>
     </section>
@@ -12791,9 +13116,147 @@ function renderSnapshotPage(state) {
   return renderPublicShell({ state, activePath: '/snapshot', contentHtml: body });
 }
 
+function renderContactPage(state) {
+  const email = APP_CONFIG.supportEmail || 'billcraftapp@gmail.com';
+  const body = `
+    <section class="bc-sub-hero">
+      <div class="bc-container">
+        <nav class="bc-breadcrumbs"><a href="#/">Home</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">Contact &amp; Feedback</span></nav>
+        <h1>Contact BillCraft &amp; Send Feedback</h1>
+        <p>Questions, bug reports, GST calculation checks, or feature ideas — reach us directly at <a href="mailto:${esc(email)}" id="contact-hero-mail"><strong>${esc(email)}</strong></a>.</p>
+      </div>
+    </section>
+    <section class="bc-sec" style="padding-top:36px;">
+      <div class="bc-container">
+        <div class="bc-contact-grid">
+          <div class="bc-form-stack">
+            <div class="bc-tool-panel bc-form-stack">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="bc-benefit-icon">${icon('mail', 20)}</span>
+                <div>
+                  <h2 style="font-size:20px;margin:0;">Official Support Email</h2>
+                  <p class="bc-text-sm bc-text-muted" style="margin:2px 0 0;">Direct contact for support, privacy requests, and feedback</p>
+                </div>
+              </div>
+              <div class="bc-result-box" style="padding:14px;">
+                <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
+                  <a href="mailto:${esc(email)}?subject=${encodeURIComponent('[BillCraft Support]')}" id="contact-direct-mail" style="font-size:16px;font-weight:700;word-break:break-all;">${esc(email)}</a>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="contact-copy-email" data-email="${esc(email)}">${icon('copy', 14)} Copy Email</button>
+                    <a href="mailto:${esc(email)}?subject=${encodeURIComponent('[BillCraft Support]')}" class="bc-btn bc-btn-primary bc-btn-sm" id="contact-open-mail">${icon('mail', 14)} Email Us</a>
+                  </div>
+                </div>
+              </div>
+              <ul class="bc-help-list" style="font-size:13.5px;margin:0;">
+                <li><strong>What we can help with:</strong> Bugs, confusing workflows, GST/tax math questions, mobile issues, data backup questions, and feature suggestions.</li>
+                <li><strong>Honest response note:</strong> BillCraft is a free, community-focused product — we review every email personally but do not guarantee 24/7 or SLA-bound support hours.</li>
+                <li><strong>Public bug tracker:</strong> You can also report non-sensitive bugs on <a href="${esc(APP_CONFIG.supportUrl)}" target="_blank" rel="noopener noreferrer">GitHub Issues</a>.</li>
+              </ul>
+            </div>
+
+            <div class="bc-tool-panel bc-form-stack">
+              <h3 style="margin:0;font-size:16px;">${icon('shield', 16)} Feedback Privacy Notice</h3>
+              <ul class="bc-help-list" style="font-size:13.5px;margin:0;">
+                <li>Never include passwords, authentication tokens, API keys, or OTP codes.</li>
+                <li>Do not send complete customer invoices, GSTIN lists, or sensitive financial records. Describe the issue using simple example numbers instead.</li>
+                <li>This page does not store or silently transmit your message to any server — it builds a prefilled email draft for your own email app.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="bc-tool-panel bc-form-stack">
+            <div>
+              <h2 style="font-size:21px;margin:0;">Prepare Structured Feedback</h2>
+              <p class="bc-text-sm bc-text-muted" style="margin:6px 0 0;">Fill in the details below to generate a prefilled email to <strong>${esc(email)}</strong>.</p>
+            </div>
+
+            <form id="bc-feedback-form" class="bc-form-stack" novalidate>
+              <label class="bc-field">
+                <span>Feedback Category *</span>
+                <select name="category" id="fb-category" class="bc-input">
+                  ${FEEDBACK_CATEGORIES.map((cat) => `<option value="${esc(cat)}" ${feedbackDraft.category === cat ? 'selected' : ''}>${esc(cat)}</option>`).join('')}
+                </select>
+                ${feedbackErrors.category ? `<span class="bc-text-xs bc-kpi-danger" role="alert">${esc(feedbackErrors.category)}</span>` : ''}
+              </label>
+
+              <div class="bc-form-grid-2">
+                <label class="bc-field">
+                  <span>Relevant Page / Feature (Optional)</span>
+                  <select name="page" id="fb-page" class="bc-input">
+                    <option value="">— Select if relevant —</option>
+                    ${FEEDBACK_PAGES.map((pg) => `<option value="${esc(pg)}" ${feedbackDraft.page === pg ? 'selected' : ''}>${esc(pg)}</option>`).join('')}
+                  </select>
+                </label>
+                <label class="bc-field">
+                  <span>Device / Browser Category (Optional)</span>
+                  <select name="device" id="fb-device" class="bc-input">
+                    <option value="">— Select if relevant —</option>
+                    ${DEVICE_CATEGORIES.map((dv) => `<option value="${esc(dv)}" ${feedbackDraft.device === dv ? 'selected' : ''}>${esc(dv)}</option>`).join('')}
+                  </select>
+                </label>
+              </div>
+
+              <label class="bc-field">
+                <span>Your Feedback *</span>
+                <textarea name="message" id="fb-message" rows="5" maxlength="2000" class="bc-input" placeholder="Describe what happened, what you expected, or how we can improve BillCraft... (use example numbers only — no private financial records)">${esc(feedbackDraft.message)}</textarea>
+                ${feedbackErrors.message ? `<span class="bc-text-xs bc-kpi-danger" role="alert">${esc(feedbackErrors.message)}</span>` : ''}
+              </label>
+
+              <label class="bc-field">
+                <span>Optional Reply Email</span>
+                <input type="email" name="replyEmail" id="fb-reply" class="bc-input" placeholder="you@example.com (optional)" value="${esc(feedbackDraft.replyEmail)}" autocomplete="email" />
+                ${feedbackErrors.replyEmail ? `<span class="bc-text-xs bc-kpi-danger" role="alert">${esc(feedbackErrors.replyEmail)}</span>` : ''}
+              </label>
+
+              ${
+                feedbackWarning
+                  ? `<div class="bc-auth-alert bc-auth-error" role="alert">${icon('alert', 15)} <span>${esc(feedbackWarning)}</span></div>`
+                  : ''
+              }
+
+              <button type="submit" class="bc-btn bc-btn-primary bc-btn-block">
+                ${icon('mail', 15)} Prepare Email to ${esc(email)}
+              </button>
+              <p class="bc-text-xs bc-text-muted" style="margin:0;">Submitting creates a draft link for your default email app — BillCraft cannot send emails automatically.</p>
+            </form>
+
+            ${
+              feedbackPrepared
+                ? `<div class="bc-result-box bc-form-stack" id="fb-prepared-box" role="status" style="border:1.5px solid var(--bc-emerald-text);background:var(--bc-surface-2);">
+                    <div style="display:flex;align-items:center;gap:8px;color:var(--bc-emerald-text);font-weight:700;">
+                      ${icon('checkCircle', 17)} Email Draft Ready — Press Send in Your Email App
+                    </div>
+                    <p class="bc-text-sm bc-text-muted" style="margin:0;line-height:1.55;">
+                      Your email was <strong>not</strong> sent automatically. Click <strong>Open Email App</strong> below, review the draft addressed to <strong>${esc(feedbackPrepared.recipient)}</strong>, and press <strong>Send</strong>.
+                    </p>
+                    <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                      <a href="${esc(feedbackPrepared.mailtoUrl)}" class="bc-btn bc-btn-primary bc-btn-sm" id="fb-launch-mailto">${icon('send', 14)} Open Email App</a>
+                      <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="fb-copy-draft">${icon('copy', 14)} Copy Draft Text</button>
+                    </div>
+                    <details style="font-size:12.5px;">
+                      <summary style="cursor:pointer;font-weight:600;color:var(--bc-text-muted);">Preview draft content</summary>
+                      <pre style="white-space:pre-wrap;margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bc-surface);border:1px solid var(--bc-border);font-family:var(--bc-font-mono);font-size:11.5px;">To: ${esc(feedbackPrepared.recipient)}\nSubject: ${esc(feedbackPrepared.subject)}\n\n${esc(feedbackPrepared.body)}</pre>
+                    </details>
+                  </div>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+  return renderPublicShell({ state, activePath: '/contact', contentHtml: body });
+}
+
 function renderReferralPage(state) {
-  const cleanTag = referralTag.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '').slice(0, 24);
-  const shareUrl = `${APP_CONFIG.websiteUrl}${cleanTag ? `?ref=${encodeURIComponent(cleanTag)}` : ''}`;
+  const cleanTag = sanitizeRefTag(referralTag);
+  const shareUrl = buildShareUrl({ path: '', refTag: cleanTag });
+  const quickTools = [
+    { name: 'GST Calculator', path: 'tools/gst-calculator' },
+    { name: 'GST Invoice Generator', path: 'tools/gst-invoice-generator' },
+    { name: 'GSTIN Validator', path: 'tools/gstin-validator' },
+    { name: 'UPI QR Generator', path: 'tools/upi-qr-generator' },
+  ];
   const body = `
     <section class="bc-sub-hero">
       <div class="bc-container">
@@ -12803,21 +13266,32 @@ function renderReferralPage(state) {
       </div>
     </section>
     <section class="bc-sec" style="padding-top:36px;">
-      <div class="bc-container" style="max-width:760px;">
+      <div class="bc-container" style="max-width:780px;">
         <div class="bc-tool-panel bc-form-stack">
           <label class="bc-field">
-            <span>Create your custom share link tag (optional)</span>
-            <input type="text" class="bc-input" id="ref-tag-input" value="${esc(referralTag)}" placeholder="e.g. yourname-studio" />
+            <span>Create your optional share tag (alphanumeric, dashes, underscores)</span>
+            <input type="text" class="bc-input" id="ref-tag-input" value="${esc(referralTag)}" placeholder="e.g. yourname-studio" maxlength="24" />
           </label>
           <div class="bc-result-box" style="padding:16px;">
             <span class="bc-text-xs bc-text-muted">Your Shareable Link</span>
             <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
               <code id="ref-link-out" style="flex:1;padding:10px 12px;font-size:13px;word-break:break-all;">${esc(shareUrl)}</code>
-              <button type="button" class="bc-btn bc-btn-primary" id="ref-copy-btn">${icon('copy', 15)} Copy Link</button>
+              <button type="button" class="bc-btn bc-btn-secondary" id="ref-copy-btn">${icon('copy', 15)} Copy Link</button>
+              <button type="button" class="bc-btn bc-btn-primary" id="ref-native-share-btn">${icon('share', 15)} Share</button>
+            </div>
+          </div>
+          <div>
+            <h3 style="font-size:16px;margin:6px 0 10px;">Share a specific free tool</h3>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              ${quickTools
+                .map(
+                  (tl) => `<button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" data-share-tool-path="${esc(tl.path)}" data-share-tool-name="${esc(tl.name)}">${icon('share', 13)} ${esc(tl.name)}</button>`,
+                )
+                .join('')}
             </div>
           </div>
           <div class="bc-callout" style="font-size:13.5px;margin:0;">
-            <strong>Transparent Program Status:</strong> Because BillCraft currently unlocks all core features for free with no paid plans active and no custom referral backend server, referral links do <em>not</em> automatically track signups or issue monetary/credit rewards yet. Participation is completely optional and exists purely for sharing.
+            <strong>Transparent Program Status:</strong> Because BillCraft currently unlocks all core features for free with no paid plans active and no custom referral backend server, referral links do <em>not</em> issue monetary/credit rewards or store personal signups. Anonymous <code>?ref=</code> visits are counted only as coarse referral tags in optional site analytics. Sharing is completely optional.
           </div>
         </div>
       </div>
@@ -12833,25 +13307,124 @@ function bindPublicPageEvents(root, ctx, pageKey = '') {
       btn.addEventListener('click', () => { activeLearnCat = btn.dataset.learnCat; ctx.rerender(); }),
     );
   }
+  if (pageKey === 'article') {
+    root.querySelector('#article-share-btn')?.addEventListener('click', (e) => {
+      const slug = e.currentTarget.dataset.shareSlug || '';
+      const title = e.currentTarget.dataset.shareTitle || 'BillCraft Business School';
+      shareOrCopy({
+        url: buildShareUrl({ path: slug ? `learn/${slug}` : 'learn' }),
+        title: `${title} — BillCraft`,
+        text: 'Practical free business & GST guide from BillCraft Business School.',
+        toast: ctx.toast,
+        target: `article_${slug || 'hub'}`,
+      });
+    });
+  }
   if (pageKey === 'snapshot') {
     root.querySelector('#snap-print-btn')?.addEventListener('click', () => window.print());
   }
+  if (pageKey === 'contact') {
+    const email = APP_CONFIG.supportEmail || 'billcraftapp@gmail.com';
+    const trackContactMail = () => trackEvent('contact_email_clicked', { source: 'contact_page' });
+    root.querySelector('#contact-hero-mail')?.addEventListener('click', trackContactMail);
+    root.querySelector('#contact-direct-mail')?.addEventListener('click', trackContactMail);
+    root.querySelector('#contact-open-mail')?.addEventListener('click', trackContactMail);
+    root.querySelector('#contact-copy-email')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(email);
+        ctx.toast?.(`Copied ${email}!`, 'success');
+      } catch {
+        ctx.toast?.(`Email: ${email}`, 'info');
+      }
+    });
+
+    const syncDraft = (form) => {
+      feedbackDraft = {
+        category: form.category.value,
+        page: form.page.value,
+        device: form.device.value,
+        replyEmail: form.replyEmail.value,
+        message: form.message.value,
+      };
+    };
+
+    root.querySelector('#bc-feedback-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      syncDraft(e.target);
+      const check = validateFeedbackInput(feedbackDraft);
+      feedbackErrors = check.errors;
+      feedbackWarning = check.warning;
+      if (!check.ok) {
+        feedbackPrepared = null;
+        ctx.rerender();
+        return;
+      }
+      feedbackPrepared = buildFeedbackMailto({
+        category: check.clean.category,
+        message: check.clean.message,
+        page: feedbackDraft.page,
+        device: feedbackDraft.device,
+        replyEmail: check.clean.replyEmail,
+      });
+      trackEvent('feedback_opened', { category: check.clean.category });
+      ctx.toast?.('Email draft prepared! Click "Open Email App" and press Send.', 'success');
+      ctx.rerender();
+    });
+
+    root.querySelector('#fb-launch-mailto')?.addEventListener('click', () => {
+      trackEvent('contact_email_clicked', { source: 'feedback_draft', category: feedbackDraft.category });
+    });
+
+    root.querySelector('#fb-copy-draft')?.addEventListener('click', async () => {
+      if (!feedbackPrepared) return;
+      const fullText = `To: ${feedbackPrepared.recipient}\nSubject: ${feedbackPrepared.subject}\n\n${feedbackPrepared.body}`;
+      try {
+        await navigator.clipboard.writeText(fullText);
+        ctx.toast?.('Formatted feedback draft copied!', 'success');
+      } catch {
+        ctx.toast?.('Open "Preview draft content" to copy manually.', 'info');
+      }
+    });
+  }
   if (pageKey === 'referral') {
+    const currentUrl = () => buildShareUrl({ path: '', refTag: referralTag });
     root.querySelector('#ref-tag-input')?.addEventListener('input', (e) => {
       referralTag = e.target.value;
-      const clean = referralTag.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '').slice(0, 24);
       const out = root.querySelector('#ref-link-out');
-      if (out) out.textContent = `${APP_CONFIG.websiteUrl}${clean ? `?ref=${encodeURIComponent(clean)}` : ''}`;
+      if (out) out.textContent = currentUrl();
     });
     root.querySelector('#ref-copy-btn')?.addEventListener('click', async () => {
-      const txt = root.querySelector('#ref-link-out')?.textContent || APP_CONFIG.websiteUrl;
+      const txt = root.querySelector('#ref-link-out')?.textContent || currentUrl();
       try {
         await navigator.clipboard.writeText(txt);
+        trackEvent('share_clicked', { method: 'copy', target: 'referral_page' });
         ctx.toast?.('Share link copied!', 'success');
       } catch {
         ctx.toast?.('Select the link and press Ctrl+C.', 'info');
       }
     });
+    root.querySelector('#ref-native-share-btn')?.addEventListener('click', () => {
+      shareOrCopy({
+        url: currentUrl(),
+        title: 'BillCraft — Free GST Invoicing & Business Tools',
+        text: 'Create free, watermark-free GST invoices, quotes, UPI QR codes & reports in your browser.',
+        toast: ctx.toast,
+        target: 'referral_page',
+      });
+    });
+    root.querySelectorAll('[data-share-tool-path]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const p = btn.dataset.shareToolPath;
+        const n = btn.dataset.shareToolName;
+        shareOrCopy({
+          url: buildShareUrl({ path: p, refTag: referralTag }),
+          title: `${n} — Free on BillCraft`,
+          text: `Try this free ${n} from BillCraft (no signup, no watermark).`,
+          toast: ctx.toast,
+          target: p.replace('tools/', ''),
+        });
+      }),
+    );
   }
 }
 
@@ -12863,8 +13436,123 @@ Object.defineProperty(__exp, "renderAboutPage", { get: () => renderAboutPage, en
 Object.defineProperty(__exp, "renderPrivacyPage", { get: () => renderPrivacyPage, enumerable: true });
 Object.defineProperty(__exp, "renderTermsPage", { get: () => renderTermsPage, enumerable: true });
 Object.defineProperty(__exp, "renderSnapshotPage", { get: () => renderSnapshotPage, enumerable: true });
+Object.defineProperty(__exp, "renderContactPage", { get: () => renderContactPage, enumerable: true });
 Object.defineProperty(__exp, "renderReferralPage", { get: () => renderReferralPage, enumerable: true });
 Object.defineProperty(__exp, "bindPublicPageEvents", { get: () => bindPublicPageEvents, enumerable: true });
+
+  };
+  __mods["src/lib/feedback.js"] = function(__exp, __req) {
+const { APP_CONFIG } = __req("src/config/pricing.js");
+const FEEDBACK_CATEGORIES = [
+  'General Feedback',
+  'Report a Bug',
+  'Suggest a Feature',
+  'Report an Incorrect Calculation',
+  'Report a Usability Problem',
+];
+
+const FEEDBACK_PAGES = [
+  'Landing Page / Website',
+  'Invoice & Document Builder',
+  'GST Calculator / GSTIN Validator',
+  'GSTR-1 JSON / GSTR-3B Report',
+  'Quotation / Credit / Debit Note',
+  'UPI QR Generator / ?pay= Link',
+  'Inventory & Products',
+  'Payments & Bank CSV Match',
+  'Customers / Suppliers',
+  'Sign In / Account / Cloud Sync',
+  'Mobile Layout / Navigation',
+  'Other',
+];
+
+const DEVICE_CATEGORIES = [
+  'Desktop / Laptop (Windows)',
+  'Desktop / Laptop (Mac)',
+  'Desktop / Laptop (Linux / ChromeOS)',
+  'Android Phone / Tablet',
+  'iPhone / iPad',
+  'Other',
+];
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SENSITIVE_PATTERNS = [
+  /\?pay=[A-Za-z0-9\-_]{24,}/i,
+  /\b(?:password|passwd|api[_-]?key|access[_-]?token|secret[_-]?key)\s*[:=]\s*\S+/i,
+  /\bAIza[0-9A-Za-z\-_]{20,}/,
+];
+
+function detectSensitiveFeedbackWarning(message = '') {
+  const txt = String(message || '');
+  for (const re of SENSITIVE_PATTERNS) {
+    if (re.test(txt)) {
+      return 'Your message appears to include a password, token, API key, or payment link. Please remove sensitive details before opening your email app.';
+    }
+  }
+  return '';
+}
+
+function validateFeedbackInput({ category, message, replyEmail = '' }) {
+  const errors = {};
+  const cleanCat = FEEDBACK_CATEGORIES.includes(category) ? category : '';
+  const cleanMsg = String(message || '').trim();
+  const cleanReply = String(replyEmail || '').trim();
+
+  if (!cleanCat) errors.category = 'Please choose a feedback category.';
+  if (cleanMsg.length < 10) errors.message = 'Please describe your feedback in at least 10 characters.';
+  else if (cleanMsg.length > 2000) errors.message = 'Please keep your message under 2,000 characters.';
+  if (cleanReply && !EMAIL_RE.test(cleanReply)) {
+    errors.replyEmail = 'Please enter a valid reply email address, or leave it blank.';
+  }
+
+  return {
+    ok: Object.keys(errors).length === 0,
+    errors,
+    warning: detectSensitiveFeedbackWarning(cleanMsg),
+    clean: {
+      category: cleanCat || FEEDBACK_CATEGORIES[0],
+      message: cleanMsg,
+      replyEmail: cleanReply,
+    },
+  };
+}
+
+function buildFeedbackMailto({
+  category = 'General Feedback',
+  message = '',
+  page = '',
+  device = '',
+  replyEmail = '',
+} = {}) {
+  const recipient = APP_CONFIG.supportEmail || 'billcraftapp@gmail.com';
+  const safeCat = FEEDBACK_CATEGORIES.includes(category) ? category : 'General Feedback';
+  const subject = `[BillCraft Feedback] ${safeCat}`;
+
+  const lines = [
+    `Category: ${safeCat}`,
+    page ? `Feature / Page: ${String(page).trim().slice(0, 80)}` : null,
+    device ? `Device / Browser Category: ${String(device).trim().slice(0, 80)}` : null,
+    replyEmail ? `Optional Reply Email: ${String(replyEmail).trim().slice(0, 120)}` : null,
+    '',
+    'Message:',
+    String(message || '').trim().slice(0, 2000),
+    '',
+    '---',
+    'Reminder: Please do not attach complete invoices, passwords, tokens, or sensitive financial records.',
+  ].filter((line) => line !== null);
+
+  const body = lines.join('\n');
+  const mailtoUrl = `mailto:${recipient}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+  return { recipient, subject, body, mailtoUrl };
+}
+
+Object.defineProperty(__exp, "detectSensitiveFeedbackWarning", { get: () => detectSensitiveFeedbackWarning, enumerable: true });
+Object.defineProperty(__exp, "validateFeedbackInput", { get: () => validateFeedbackInput, enumerable: true });
+Object.defineProperty(__exp, "buildFeedbackMailto", { get: () => buildFeedbackMailto, enumerable: true });
+Object.defineProperty(__exp, "FEEDBACK_CATEGORIES", { get: () => FEEDBACK_CATEGORIES, enumerable: true });
+Object.defineProperty(__exp, "FEEDBACK_PAGES", { get: () => FEEDBACK_PAGES, enumerable: true });
+Object.defineProperty(__exp, "DEVICE_CATEGORIES", { get: () => DEVICE_CATEGORIES, enumerable: true });
 
   };
   __mods["src/views/recurring.js"] = function(__exp, __req) {
@@ -15428,6 +16116,7 @@ const { amountInWords, buildUpiUri, computeDocumentTotals, esc, formatMoney, rou
 const { icon } = __req("src/lib/icons.js");
 const { computeGstinCheckDigit, INDIAN_STATES, validateGstin } = __req("src/lib/india.js");
 const { qrSvg } = __req("src/lib/qr.js");
+const { buildShareUrl, shareOrCopy } = __req("src/lib/share.js");
 const { INVOICE_TEMPLATES, PRINT_FORMATS, renderDocumentHtml } = __req("src/lib/templates.js");
 const FREE_TOOLS = [
   {
@@ -16131,18 +16820,82 @@ function renderToolGuideSection(slug) {
       title: 'What a GST tax invoice should include',
       points: [
         ['Mandatory fields', 'Include supplier name, address, GSTIN, sequential FY invoice number, issue date, buyer details, Place of Supply, HSN/SAC codes, taxable value, and CGST/SGST or IGST breakdown.'],
-        ['Zero watermarks', 'Print directly to PDF from your browser (`Ctrl+P` / `Cmd+P` → Save as PDF) with no login required and zero BillCraft watermarks.'],
+        ['Zero watermarks', 'Print directly to PDF from your browser (Ctrl+P / Cmd+P → Save as PDF) with no login required and zero BillCraft watermarks.'],
         ['Need client saving?', 'Open the free BillCraft workspace to save clients, track payments, deduct TDS, and export GSTR-1 JSON.'],
       ],
       guideLink: ['#/learn/how-to-prepare-a-gst-invoice', 'Read GST Invoice Checklist'],
+    },
+    'gstin-validator': {
+      title: 'Understanding the 15-character GSTIN format',
+      points: [
+        ['Structure breakdown', 'Characters 1–2 are the state code, 3–12 are the business PAN, 13 is entity number, 14 is usually Z, and character 15 is the Mod-36 checksum digit.'],
+        ['Checksum vs active status', 'This offline tool validates structure and checksum math mathematically. It does not query the live government GST portal for active/cancelled status.'],
+        ['Why check before billing?', 'Catching a single-character typo prevents GSTR-1 B2B upload rejections and protects your client’s Input Tax Credit claim.'],
+      ],
+      guideLink: ['#/learn/gst-basics-for-small-businesses', 'Read GST Basics Guide'],
     },
     'quotation-generator': {
       title: 'Tips for winning client approvals faster',
       points: [
         ['Clear scope & validity', 'Itemize deliverables clearly, specify whether GST is extra, and set a validity date (e.g. 30 days) to encourage timely decisions.'],
         ['1-click invoice conversion', 'Inside the BillCraft workspace, convert an accepted quotation directly into a Tax Invoice without retyping line items.'],
+        ['Add payment terms early', 'State advance deposit %, milestone dates, and revision limits so both sides share clear expectations.'],
       ],
       guideLink: ['#/learn/freelancer-finances-india', 'Read Freelancer Finance Guide'],
+    },
+    'profit-margin-calculator': {
+      title: 'Profit margin vs markup explained simply',
+      points: [
+        ['Margin formula', 'Margin % = (Selling Price − Cost) ÷ Selling Price × 100. It shows how much of each revenue rupee becomes gross profit.'],
+        ['Markup formula', 'Markup % = (Selling Price − Cost) ÷ Cost × 100. A 25% markup yields a 20% gross margin — confusing the two underprices goods.'],
+        ['Always exclude GST', 'GST collected belongs to the government, not your margin. Toggle "GST included" when entering MRP figures.'],
+      ],
+      guideLink: ['#/learn/profit-margin-vs-markup-explained', 'Read Margin vs Markup Guide'],
+    },
+    'invoice-template-generator': {
+      title: 'Choosing the right invoice layout for your business',
+      points: [
+        ['A4 & A5 for B2B / services', 'Clean Studio, Executive Slate, and GST Boxed (CA) highlight HSN/SAC columns, bank details, and formal tax tables clearly.'],
+        ['80mm Thermal POS for retail', 'Use 80mm compact monochrome layout for quick retail counter printing without wasting paper or ink.'],
+        ['Consistent brand colors', 'Pick one readable accent color and keep your logo crisp on a light background for both digital PDFs and printed copies.'],
+      ],
+      guideLink: ['#/templates', 'Compare All Templates'],
+    },
+    'credit-note-generator': {
+      title: 'When to issue a GST Credit Note',
+      points: [
+        ['Common situations', 'Use a credit note when goods are returned, services are reduced, a post-sale discount applies, or an original tax invoice was overcharged.'],
+        ['Reference original invoice', 'Always list the original invoice number and date so both your books and GSTR-1 CDNR summary stay reconciled.'],
+        ['Avoid deleting issued invoices', 'Preserve sequential FY numbering by issuing a linked credit note instead of deleting or altering finalized invoices.'],
+      ],
+      guideLink: ['#/learn/how-to-prepare-a-gst-invoice', 'Read Invoice Guide'],
+    },
+    'debit-note-generator': {
+      title: 'When to issue a GST Debit Note',
+      points: [
+        ['Common situations', 'Issue a debit note when you need to charge an additional amount, revise prices upward, or correct an underbilled tax rate on an existing invoice.'],
+        ['Link to original bill', 'Clearly note the original invoice number and reason for revision to support clean audit trails and GSTR-1 reporting.'],
+        ['Confirm tax split', 'Apply the same intra-state (CGST+SGST) or inter-state (IGST) treatment as the original supply.'],
+      ],
+      guideLink: ['#/learn/gst-basics-for-small-businesses', 'Read GST Basics Guide'],
+    },
+    'upi-qr-generator': {
+      title: 'How offline UPI QR codes work',
+      points: [
+        ['100% browser-generated', 'Your QR code is built locally in JavaScript using the standard upi://pay format. Nothing is uploaded to any server.'],
+        ['Fixed vs open amount', 'Leave the amount blank for reusable counter posters, or enter a fixed INR invoice total and reference note to avoid payment typos.'],
+        ['Download PNG or SVG', 'Download crisp SVG for print banners or PNG for quick WhatsApp and invoice attachments. Always test-scan before sharing widely.'],
+      ],
+      guideLink: ['#/learn/getting-paid-faster-upi-reminders', 'Read UPI Payment Tips'],
+    },
+    'hsn-sac-lookup': {
+      title: 'Quick guide to HSN and SAC codes in India',
+      points: [
+        ['HSN for goods, SAC for services', 'Harmonized System of Nomenclature (HSN) codes classify physical goods, while Services Accounting Codes (SAC, starting with 99) classify services.'],
+        ['Copy with one click', 'Search by keyword or code, copy the value instantly, and paste it into your invoice line item inside BillCraft.'],
+        ['Check latest notifications', 'Displayed slabs reflect common rates as reference guidance only. Verify exact applicable rates with your CA or CBIC notifications.'],
+      ],
+      guideLink: ['#/learn/gst-basics-for-small-businesses', 'Read GST Basics Guide'],
     },
   };
   const g = guides[slug];
@@ -16159,8 +16912,9 @@ function renderToolGuideSection(slug) {
               )
               .join('')}
           </div>
-          <div style="margin-top:16px;">
+          <div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
             <a href="${g.guideLink[0]}" class="bc-btn bc-btn-secondary bc-btn-sm">${esc(g.guideLink[1])} ${icon('arrowRight', 14)}</a>
+            <a href="#/contact" class="bc-btn bc-btn-ghost bc-btn-sm">${icon('mail', 14)} Report an issue</a>
           </div>
         </div>
       </div>
@@ -16189,8 +16943,13 @@ function renderToolsView(state, slug = '') {
     <section class="bc-sub-hero bc-no-print">
       <div class="bc-container">
         ${renderBreadcrumbs(meta.name)}
-        <h1>${esc(meta.name)}</h1>
-        <p>${esc(meta.shortDesc)}</p>
+        <div class="bc-tool-hero-row">
+          <div>
+            <h1>${esc(meta.name)}</h1>
+            <p>${esc(meta.shortDesc)}</p>
+          </div>
+          <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="tool-share-btn" data-tool-slug="${esc(meta.slug)}" data-tool-name="${esc(meta.name)}">${icon('share', 14)} Share Tool</button>
+        </div>
       </div>
     </section>
     <section class="bc-sec" style="padding-top:40px;">
@@ -16208,6 +16967,18 @@ function bindToolsEvents(root, ctx, slug = '') {
   bindPublicChrome(root, ctx);
   if (!slug) return;
   trackEvent('tool_used', { tool: slug });
+
+  root.querySelector('#tool-share-btn')?.addEventListener('click', (e) => {
+    const toolSlug = e.currentTarget.dataset.toolSlug || slug;
+    const toolName = e.currentTarget.dataset.toolName || 'Free Business Tool';
+    shareOrCopy({
+      url: buildShareUrl({ path: `tools/${toolSlug}` }),
+      title: `${toolName} — Free on BillCraft`,
+      text: `Try this free ${toolName} from BillCraft — works in your browser with no signup.`,
+      toast: ctx.toast,
+      target: toolSlug,
+    });
+  });
 
   if (slug === 'gst-calculator') {
     const refresh = () => {

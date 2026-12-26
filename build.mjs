@@ -251,6 +251,56 @@ const homeJsonLd = {
         'Multi-currency (INR, USD, EUR, GBP, AUD, CAD), Multi-Business switcher, deterministic local assistant, JSON v2.0 backup, and optional Firebase Firestore Cloud Sync',
       ],
     },
+    {
+      '@type': 'Organization',
+      name: 'BillCraft',
+      url: siteUrl,
+      email: 'billcraftapp@gmail.com',
+      logo: `${siteUrl}assets/logo-profile-512.png`,
+      contactPoint: {
+        '@type': 'ContactPoint',
+        email: 'billcraftapp@gmail.com',
+        contactType: 'customer support',
+        availableLanguage: ['English', 'Hindi', 'Gujarati'],
+      },
+    },
+    {
+      '@type': 'FAQPage',
+      mainEntity: [
+        {
+          '@type': 'Question',
+          name: 'Is BillCraft really free right now?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Yes. Every implemented feature is currently 100% free — unlimited invoices, quotes, credit/debit notes, delivery challans, inventory tracking, GSTR-1 JSON export, UPI QR codes, Time Tracker, Bank CSV matching, and zero invoice watermarks.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'Do I need to create an account to use the Free Tools?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'No. All 10 utilities in the Free Tools directory — including the GST Calculator, GSTIN Validator, GST Invoice Generator, Quotation Generator, and UPI QR Generator — work immediately without signing in.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'Where is my business data stored?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'By default, all workspace records stay strictly in your browser localStorage with versioned JSON v2.0 backups. Signed-in Google or Cloud Email users can also optionally enable Firebase Cloud Firestore sync in Settings.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'Where can I get help, report a bug, or share feedback?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Email billcraftapp@gmail.com or open the Contact & Feedback page to prepare a structured bug report or suggestion.',
+          },
+        },
+      ],
+    },
   ],
 };
 
@@ -264,6 +314,7 @@ const htmlOut = buildHtmlPage({
     <li>Smart India GST (CGST/SGST/IGST, Mod-36 GSTIN, RCM, TDS, tax-inclusive), GSTR-1 JSON &amp; GSTR-3B prep with purchase ITC</li>
     <li>10 Free Tools including GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator &amp; HSN/SAC Lookup</li>
     <li>6 Core Invoice Templates (7 Gallery Presets) &amp; BillCraft Business School educational guides</li>
+    <li>Support &amp; Feedback: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a> · <a href="${siteUrl}contact/">Contact Us</a></li>
   </ul>`,
   jsonLdObj: homeJsonLd,
   assetPrefix: './',
@@ -340,6 +391,14 @@ const staticPages = [
     priority: '0.5',
   },
   {
+    routePath: 'contact',
+    title: 'Contact Us & Feedback — BillCraft Support',
+    description: 'Contact BillCraft at billcraftapp@gmail.com for support, bug reports, GST calculation checks, or feature suggestions. Privacy-first feedback with zero spam.',
+    heading: 'Contact BillCraft & Send Feedback',
+    priority: '0.7',
+    schemaType: 'ContactPage',
+  },
+  {
     routePath: 'snapshot',
     title: 'Monthly Business Snapshot — Printable Financial Summary | BillCraft',
     description: 'Generate a clean monthly summary of revenue, expenses, outstanding dues, and net cash flow from your BillCraft workspace.',
@@ -398,6 +457,24 @@ const sitemapUrls = [
   { loc: siteUrl, priority: '1.0', changefreq: 'weekly' },
 ];
 
+const toolFaqMap = {
+  'tools/gst-calculator': [
+    ['How do I calculate GST exclusive vs inclusive?', 'For GST exclusive, multiply base price by (rate / 100) and add it. For GST inclusive (like MRP), divide the gross price by (1 + rate / 100) to find the taxable base.'],
+    ['When do I use CGST + SGST vs IGST?', 'Use equal CGST + SGST for intra-state supplies (same state) and IGST for inter-state supplies (different states).'],
+  ],
+  'tools/gst-invoice-generator': [
+    ['Is this GST invoice generator free without login?', 'Yes. You can create, preview, and print watermark-free GST tax invoices directly in your browser without creating an account.'],
+    ['Does it support A4 PDF export?', 'Yes. Click Print / Save PDF and select Save as PDF in your browser print dialog for a clean watermark-free A4 invoice.'],
+  ],
+  'tools/quotation-generator': [
+    ['Can I turn a quotation into a tax invoice?', 'Yes. Inside the free BillCraft workspace, convert an accepted quotation directly into a Tax Invoice with zero retyping.'],
+  ],
+  contact: [
+    ['What is the official BillCraft support email?', 'Reach BillCraft at billcraftapp@gmail.com for support, bug reports, GST calculation questions, or feature suggestions.'],
+    ['Does the feedback form send emails automatically?', 'No. BillCraft has no backend email relay for feedback. Submitting prepares a prefilled email draft for your default email app — you review it and press Send yourself.'],
+  ],
+};
+
 for (const sp of staticPages) {
   const depth = sp.routePath.split('/').filter(Boolean).length;
   const assetPrefix = '../'.repeat(depth);
@@ -407,34 +484,59 @@ for (const sp of staticPages) {
     { '@type': 'ListItem', position: 1, name: 'Home', item: siteUrl },
     { '@type': 'ListItem', position: 2, name: sp.heading, item: `${siteUrl}${sp.routePath}/` },
   ];
-  const ld = {
-    '@context': 'https://schema.org',
-    '@graph': [
-      { '@type': 'BreadcrumbList', itemListElement: crumbs },
-      sp.schemaType === 'Article'
-        ? {
-            '@type': 'Article',
-            headline: sp.heading,
-            description: sp.description,
-            inLanguage: 'en-IN',
-            publisher: { '@type': 'Organization', name: 'BillCraft', url: siteUrl },
-          }
-        : {
-            '@type': sp.schemaType || 'WebPage',
-            name: sp.heading,
-            description: sp.description,
-            url: `${siteUrl}${sp.routePath}/`,
-            applicationCategory: sp.schemaType === 'SoftwareApplication' ? 'BusinessApplication' : undefined,
-            offers: sp.schemaType === 'SoftwareApplication' ? { '@type': 'Offer', price: '0', priceCurrency: 'INR' } : undefined,
+  const graph = [
+    { '@type': 'BreadcrumbList', itemListElement: crumbs },
+    sp.schemaType === 'Article'
+      ? {
+          '@type': 'Article',
+          headline: sp.heading,
+          description: sp.description,
+          inLanguage: 'en-IN',
+          publisher: { '@type': 'Organization', name: 'BillCraft', url: siteUrl },
+        }
+      : sp.schemaType === 'ContactPage'
+      ? {
+          '@type': 'ContactPage',
+          name: sp.heading,
+          description: sp.description,
+          url: `${siteUrl}${sp.routePath}/`,
+          mainEntity: {
+            '@type': 'Organization',
+            name: 'BillCraft',
+            email: 'billcraftapp@gmail.com',
+            url: siteUrl,
           },
-    ],
-  };
+        }
+      : {
+          '@type': sp.schemaType || 'WebPage',
+          name: sp.heading,
+          description: sp.description,
+          url: `${siteUrl}${sp.routePath}/`,
+          applicationCategory: sp.schemaType === 'SoftwareApplication' ? 'BusinessApplication' : undefined,
+          offers: sp.schemaType === 'SoftwareApplication' ? { '@type': 'Offer', price: '0', priceCurrency: 'INR' } : undefined,
+        },
+  ];
+  if (toolFaqMap[sp.routePath]) {
+    graph.push({
+      '@type': 'FAQPage',
+      mainEntity: toolFaqMap[sp.routePath].map(([q, a]) => ({
+        '@type': 'Question',
+        name: q,
+        acceptedAnswer: { '@type': 'Answer', text: a },
+      })),
+    });
+  }
+  const ld = { '@context': 'https://schema.org', '@graph': graph };
+  const contactNote =
+    sp.routePath === 'contact'
+      ? `<p>Official Support &amp; Feedback Email: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a></p>`
+      : '';
   const pageHtml = buildHtmlPage({
     routePath: sp.routePath,
     title: sp.title,
     description: sp.description,
     heading: sp.heading,
-    noscriptBody: `<nav aria-label="BillCraft Sections"><ul style="display:flex;flex-wrap:wrap;gap:12px;list-style:none;padding:0;margin:16px 0;">
+    noscriptBody: `${contactNote}<nav aria-label="BillCraft Sections"><ul style="display:flex;flex-wrap:wrap;gap:12px;list-style:none;padding:0;margin:16px 0;">
       <li><a href="${siteUrl}">Home</a></li>
       <li><a href="${siteUrl}product/">Product</a></li>
       <li><a href="${siteUrl}templates/">Templates</a></li>
@@ -442,7 +544,9 @@ for (const sp of staticPages) {
       <li><a href="${siteUrl}learn/">Business School</a></li>
       <li><a href="${siteUrl}privacy/">Privacy &amp; Security</a></li>
       <li><a href="${siteUrl}terms/">Terms of Service</a></li>
+      <li><a href="${siteUrl}contact/">Contact &amp; Feedback</a></li>
       <li><a href="${siteUrl}about/">About</a></li>
+      <li><a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a></li>
     </ul></nav>`,
     jsonLdObj: ld,
     assetPrefix,

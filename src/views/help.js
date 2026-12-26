@@ -1,5 +1,6 @@
 import { APP_CONFIG } from '../config/pricing.js';
 import { isEmailJsConfigured, isFirebaseConfigured } from '../lib/auth.js';
+import { esc } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 
 export function renderHelpView() {
@@ -39,6 +40,20 @@ export function renderHelpView() {
         </div>
       </div>
 
+      <div class="bc-card bc-form-stack">
+        <h3>${icon('mail', 17)} Support &amp; Feedback</h3>
+        <p class="bc-text-sm bc-text-muted" style="margin:0;line-height:1.65;">
+          Need help, spotted a bug, or found an incorrect calculation? Reach us at
+          <a href="mailto:${esc(APP_CONFIG.supportEmail)}"><strong>${esc(APP_CONFIG.supportEmail)}</strong></a>
+          or open the structured feedback form. Please never share passwords, tokens, or complete financial records.
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;">
+          <a href="#/contact" class="bc-btn bc-btn-primary bc-btn-sm">${icon('message', 14)} Open Feedback Form</a>
+          <a href="mailto:${esc(APP_CONFIG.supportEmail)}?subject=${encodeURIComponent('[BillCraft Support]')}" class="bc-btn bc-btn-secondary bc-btn-sm">${icon('mail', 14)} Email ${esc(APP_CONFIG.supportEmail)}</a>
+          <a href="${esc(APP_CONFIG.supportUrl)}" target="_blank" rel="noopener noreferrer" class="bc-btn bc-btn-ghost bc-btn-sm">GitHub Issues</a>
+        </div>
+      </div>
+
       <div class="bc-card">
         <h3>Integrations, Security Scope &amp; Honest Limitations</h3>
         <div class="bc-table-wrap">
@@ -54,7 +69,7 @@ export function renderHelpView() {
             </tbody>
           </table>
         </div>
-        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft v2 · Provided as-is without warranty · <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · Bugs &amp; feedback: <a href="${APP_CONFIG.supportUrl}" target="_blank" rel="noopener noreferrer">GitHub Issues</a> · <a href="${APP_CONFIG.websiteUrl}" target="_blank" rel="noopener noreferrer">${APP_CONFIG.websiteUrl}</a></p>
+        <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">BillCraft · Provided as-is without warranty · <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · <a href="#/contact">Contact &amp; Feedback</a> · <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a> · <a href="${esc(APP_CONFIG.supportUrl)}" target="_blank" rel="noopener noreferrer">GitHub Issues</a></p>
       </div>
     </div>`;
 }

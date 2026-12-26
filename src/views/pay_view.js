@@ -18,6 +18,7 @@ export function renderPublicPayView(token) {
           <h1>Invalid or Expired Payment Link</h1>
           <p class="bc-text-muted">This payment link could not be decoded. Please ask the sender to share a fresh link from their invoice.</p>
           <a href="#/" class="bc-btn bc-btn-primary">Go to ${esc(APP_CONFIG.brandName)}</a>
+          <p class="bc-text-xs bc-text-muted" style="margin:12px 0 0;">Need help? <a href="#/contact">Contact Us</a> · <a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></p>
         </div>
       </div>`;
   }
