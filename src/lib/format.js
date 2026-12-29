@@ -57,7 +57,12 @@ export function buildCsv(headers, rows) {
 export function round2(n) {
   const v = Number(n);
   if (!Number.isFinite(v)) return 0;
-  return Math.round((v + Number.EPSILON) * 100) / 100;
+  const sign = v < 0 ? -1 : 1;
+  const abs = Math.abs(v);
+  // Shift via exponential notation to avoid binary float errors like 1.005 * 100 === 100.49999999999999
+  const rounded = Number(`${Math.round(Number(`${abs}e2`))}e-2`);
+  const result = Number.isFinite(rounded) ? sign * rounded : sign * Math.round((abs + 1e-9) * 100) / 100;
+  return result === 0 ? 0 : result;
 }
 
 export function getCurrencyMeta(code = 'INR') {

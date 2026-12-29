@@ -309,6 +309,94 @@ export function buildGstr1Json(documents, business, clients = [], fp = getGstr1P
   };
 }
 
+/**
+ * Validates documents, seller GSTIN, client GSTINs, HSN/SAC codes, and B2CS netting
+ * before exporting GSTR-1 JSON. Returns { ok, errors, warnings, stats }.
+ */
+export function validateGstr1Data(documents, business, clients = [], fp = getGstr1Period(todayIso())) {
+  const errors = [];
+  const warnings = [];
+  const clientMap = new Map((clients || []).map((c) => [c.id, c]));
+
+  const sellerGstin = String(business?.taxId || '').trim().toUpperCase();
+  if (business?.gstRegistered !== false) {
+    if (!sellerGstin) {
+      errors.push('Business GSTIN is missing in Settings. Required for official GSTR-1 JSON upload.');
+    } else {
+      const check = validateGstin(sellerGstin);
+      if (!check.valid) {
+        errors.push(`Business GSTIN "${sellerGstin}" is invalid: ${check.message}`);
+      } else if (business?.stateCode && String(business.stateCode).padStart(2, '0') !== check.stateCode) {
+        warnings.push(`Business state code (${business.stateCode}) does not match GSTIN prefix (${check.stateCode}).`);
+      }
+    }
+  }
+
+  const eligible = (documents || []).filter(
+    (d) => ['invoice', 'credit_note', 'debit_note'].includes(d.type) && getEffectiveStatus(d) !== 'void',
+  );
+  const nonInrCount = eligible.filter((d) => (d.currency || 'INR') !== 'INR').length;
+  if (nonInrCount > 0) {
+    warnings.push(`${nonInrCount} non-INR document(s) are excluded from GSTR-1 JSON (INR only).`);
+  }
+
+  let missingHsnCount = 0;
+  let invalidClientGstinCount = 0;
+  let missingOrigRefCount = 0;
+  let missingPosCount = 0;
+
+  for (const doc of eligible) {
+    if ((doc.currency || 'INR') !== 'INR') continue;
+    const client = clientMap.get(doc.clientId) || doc.clientSnapshot || {};
+    const ctin = String(client?.taxId || '').trim().toUpperCase();
+    const isB2b = ctin ? validateGstin(ctin).valid : false;
+    if (ctin && !isB2b) {
+      invalidClientGstinCount++;
+    }
+    if (!doc.placeOfSupply && !client?.stateCode && !isB2b) {
+      missingPosCount++;
+    }
+    if ((doc.type === 'credit_note' || doc.type === 'debit_note') && isB2b && (!doc.originalInvoiceNumber || !doc.originalInvoiceDate)) {
+      missingOrigRefCount++;
+    }
+    for (const it of doc.items || []) {
+      const hsn = String(it?.hsn || business?.defaultHsn || '').trim();
+      if (!hsn) missingHsnCount++;
+    }
+  }
+
+  if (invalidClientGstinCount > 0) {
+    warnings.push(`${invalidClientGstinCount} document(s) have an invalid client GSTIN and will be grouped under B2CS (Unregistered).`);
+  }
+  if (missingHsnCount > 0) {
+    warnings.push(`${missingHsnCount} line item(s) lack an HSN/SAC code and appear as "UNSPECIFIED".`);
+  }
+  if (missingOrigRefCount > 0) {
+    warnings.push(`${missingOrigRefCount} B2B Credit/Debit Note(s) are missing original invoice number or date.`);
+  }
+  if (missingPosCount > 0) {
+    warnings.push(`${missingPosCount} document(s) have no Place of Supply set (defaulting to seller state).`);
+  }
+
+  const payload = buildGstr1Json(documents, business, clients, fp);
+  const negativeB2cs = (payload.b2cs || []).filter((b) => b.txval < 0 || b.iamt < 0 || b.camt < 0 || b.samt < 0);
+  if (negativeB2cs.length > 0) {
+    warnings.push(`${negativeB2cs.length} B2CS summary bucket(s) are negative after netting credit notes — review with your CA before filing.`);
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    stats: {
+      b2bCount: payload.b2b.reduce((s, g) => s + g.inv.length, 0),
+      b2csBuckets: payload.b2cs.length,
+      cdnrCount: payload.cdnr.reduce((s, g) => s + g.nt.length, 0),
+      hsnRows: payload.hsn.data.length,
+    },
+  };
+}
+
 export function exportGstr1Json(documents, business, clients = [], periodLabel = 'all', fpOverride = '') {
   const validDocs = (documents || []).filter((d) => ['invoice', 'credit_note', 'debit_note'].includes(d.type) && getEffectiveStatus(d) !== 'void');
   const inferredDate = validDocs.length ? validDocs.map((d) => d.issueDate).filter(Boolean).sort().at(-1) : todayIso();

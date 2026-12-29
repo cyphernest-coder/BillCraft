@@ -1,4 +1,4 @@
-import { computeGstr3bSummary, exportGstReportCsv, exportGstr1Json } from '../lib/exports.js';
+import { computeGstr3bSummary, exportGstReportCsv, exportGstr1Json, validateGstr1Data } from '../lib/exports.js';
 import {
   computeDocumentTotals,
   esc,
@@ -107,6 +107,7 @@ export function renderGstReportView(state) {
   const purchaseTaxable = round2(periodPurchases.reduce((s, p) => s + Number(p.taxableAmount || 0), 0));
   const rcmTaxSum = round2(validInvoices.reduce((s, d) => { const t = computeDocumentTotals(d); return s + (t.rcm ? t.taxTotal : 0); }, 0));
   const gstr3b = computeGstr3bSummary(periodDocs, periodPurchases, primaryCur);
+  const gstrValidation = validateGstr1Data(periodDocs, state.business, state.clients);
 
   const periodLabels = {
     all: 'All Time',
@@ -132,6 +133,18 @@ export function renderGstReportView(state) {
         ${icon('shield', 16)}
         <span><strong>Preparation Report Only:</strong> BillCraft does not submit returns directly to the GST Portal. Upload the exported JSON/CSV to the official GST Offline Tool or review with your CA before filing.${missingHsnCount > 0 ? ` <strong>Note:</strong> ${missingHsnCount} line item(s) lack an HSN/SAC code and appear as <code>UNSPECIFIED</code>.` : ''}</span>
       </div>
+
+      ${
+        gstrValidation.errors.length || gstrValidation.warnings.length
+          ? `<div style="margin-bottom:12px;padding:12px 14px;border-radius:10px;border:1px solid ${gstrValidation.errors.length ? '#fecaca' : '#fde68a'};background:${gstrValidation.errors.length ? '#fef2f2' : '#fffbeb'};color:${gstrValidation.errors.length ? '#991b1b' : '#92400e'};font-size:13px;line-height:1.5;">
+              <strong>${gstrValidation.errors.length ? 'GSTR-1 Readiness Issues' : 'GSTR-1 Pre-Export Checks'}</strong>
+              <ul style="margin:6px 0 0;padding-left:18px;">
+                ${gstrValidation.errors.map((m) => `<li><strong>Error:</strong> ${esc(m)}</li>`).join('')}
+                ${gstrValidation.warnings.map((m) => `<li>${esc(m)}</li>`).join('')}
+              </ul>
+            </div>`
+          : ''
+      }
 
       <div class="bc-toolbar" style="margin-bottom:12px;">
         <div class="bc-filter-pills">

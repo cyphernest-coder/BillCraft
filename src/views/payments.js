@@ -242,6 +242,7 @@ function openReceiptModal(row, business) {
     const html = host.querySelector('#receipt-area')?.innerHTML || '';
     const win = window.open('', '_blank', 'width=520,height=640');
     if (win) {
+      win.opener = null;
       win.document.write(`<!doctype html><html><head><title>Receipt_${esc(row.docNumber)}</title><style>body{font-family:Inter,system-ui,sans-serif;padding:24px;color:#0f172a}.bc-kv{display:flex;justify-content:space-between;padding:6px 0;font-size:14px}.bc-hr{border:0;border-top:1px solid #e2e8f0;margin:10px 0}</style></head><body>${html}</body></html>`);
       win.document.close();
       win.focus();

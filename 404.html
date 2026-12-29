@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en-IN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Redirecting — BillCraft</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/BillCraft/assets/favicon-32.png" />
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+        background: #f8fafc;
+        color: #0b192c;
+      }
+      .card {
+        max-width: 480px;
+        width: 100%;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        padding: 32px;
+        box-shadow: 0 12px 32px rgba(11, 25, 44, 0.08);
+        text-align: center;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        background: #0b192c;
+        color: #ffffff;
+        font-weight: 800;
+        font-size: 18px;
+        letter-spacing: -0.02em;
+        margin-bottom: 16px;
+      }
+      h1 { margin: 0 0 8px; font-size: 22px; }
+      p { margin: 0 0 20px; color: #475569; font-size: 14px; line-height: 1.6; }
+      .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+      a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 10px 16px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .primary { background: #059669; color: #ffffff; }
+      .secondary { background: #f1f5f9; color: #0b192c; border: 1px solid #cbd5e1; }
+    </style>
+    <script>
+      (function () {
+        var base = '/BillCraft/';
+        var pathname = window.location.pathname || '/';
+        var search = window.location.search || '';
+        var hash = window.location.hash || '';
+        var knownSpaRoutes = [
+          '/dashboard', '/documents', '/builder', '/clients', '/payments', '/time',
+          '/catalog', '/expenses', '/suppliers', '/gst-report', '/reports', '/assistant',
+          '/automation', '/recurring', '/settings', '/help', '/setup', '/auth', '/login',
+          '/signup', '/pay', '/product', '/templates', '/tools', '/learn', '/privacy',
+          '/terms', '/contact', '/about', '/solutions', '/snapshot', '/referral'
+        ];
+        var rel = pathname.indexOf(base) === 0 ? pathname.slice(base.length - 1) : pathname;
+        var clean = rel.replace(/\/+$/, '') || '/';
+        var matched = knownSpaRoutes.some(function (r) {
+          return clean === r || clean.indexOf(r + '/') === 0;
+        });
+        if (matched && !hash) {
+          window.location.replace(base + '#' + clean + search);
+        } else if (clean === '/' && search && !hash) {
+          window.location.replace(base + search);
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge" aria-hidden="true">BC</div>
+      <h1>Page not found</h1>
+      <p>We couldn&apos;t find that page on BillCraft. Your invoices and workspace data remain safe in your browser.</p>
+      <div class="actions">
+        <a class="primary" href="/BillCraft/">Go to BillCraft Home</a>
+        <a class="secondary" href="/BillCraft/#/dashboard">Open Workspace</a>
+        <a class="secondary" href="/BillCraft/tools/">Free Tools</a>
+      </div>
+    </main>
+  </body>
+</html>

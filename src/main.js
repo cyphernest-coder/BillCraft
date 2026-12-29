@@ -405,10 +405,49 @@ function renderShell(activePath, contentHtml) {
   `;
 }
 
+function renderErrorRecovery(root, err) {
+  const msg = String(err?.message || err || 'Unexpected rendering error');
+  root.innerHTML = `
+    <main style="max-width:560px;margin:64px auto;padding:28px;border:1px solid var(--bc-border, #e2e8f0);border-radius:16px;background:var(--bc-surface, #fff);font-family:Inter,system-ui,sans-serif;text-align:center;">
+      <h1 style="margin:0 0 10px;font-size:22px;color:var(--bc-text, #0b192c);">Something went wrong</h1>
+      <p style="margin:0 0 16px;font-size:14px;color:var(--bc-muted, #475569);line-height:1.6;">
+        Your saved business data is safe in your browser. Try reloading this page or export an emergency backup.
+      </p>
+      <p style="margin:0 0 20px;padding:10px 12px;border-radius:10px;background:#fef2f2;color:#991b1b;font-size:12px;font-family:monospace;word-break:break-word;">${esc(msg)}</p>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;">
+        <button type="button" class="bc-btn bc-btn-primary" id="err-retry-btn">Try Again</button>
+        <button type="button" class="bc-btn bc-btn-secondary" id="err-home-btn">Go to Home</button>
+        <button type="button" class="bc-btn bc-btn-secondary" id="err-backup-btn">Export Backup JSON</button>
+      </div>
+    </main>
+  `;
+  root.querySelector('#err-retry-btn')?.addEventListener('click', () => render());
+  root.querySelector('#err-home-btn')?.addEventListener('click', () => {
+    window.location.hash = '#/';
+    render();
+  });
+  root.querySelector('#err-backup-btn')?.addEventListener('click', () => {
+    try {
+      downloadFile(`billcraft-emergency-backup-${new Date().toISOString().slice(0, 10)}.json`, exportJsonBackup(), 'application/json');
+      showToast('Emergency backup downloaded!', 'success');
+    } catch {
+      showToast('Could not generate emergency backup.', 'error');
+    }
+  });
+}
+
 function render() {
   applyTheme();
   const root = document.getElementById('app');
   if (!root) return;
+  try {
+    renderInner(root);
+  } catch (err) {
+    renderErrorRecovery(root, err);
+  }
+}
+
+function renderInner(root) {
 
   // Stateless public "?pay=<base64>" View & Pay link (bypasses auth gate completely, strictly noindex)
   const payToken = getStatelessPayToken();
@@ -797,11 +836,16 @@ document.addEventListener('keydown', (e) => {
 });
 
 let lastStorageToastAt = 0;
-subscribeStorageError(() => {
+subscribeStorageError((err) => {
   const now = Date.now();
   if (now - lastStorageToastAt < 4000) return;
   lastStorageToastAt = now;
-  showToast('Browser storage is full! Export a JSON backup and remove large logos/old data.', 'error');
+  const msg = String(err?.message || '');
+  if (msg.toLowerCase().includes('corrupt') || msg.toLowerCase().includes('recovered')) {
+    showToast(msg, 'error');
+  } else {
+    showToast('Browser storage is full! Export a JSON backup and remove large logos/old data.', 'error');
+  }
 });
 
 subscribeAuth((user) => {

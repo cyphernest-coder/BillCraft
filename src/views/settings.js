@@ -8,12 +8,18 @@ import {
   clearAllData,
   createBusinessWorkspace,
   deleteAllUserData,
+  exportCorruptQuarantine,
   exportJsonBackup,
   getActiveBusinessId,
+  getAutoSnapshotMeta,
+  getStorageUsageInfo,
+  hasCorruptQuarantine,
   importJsonBackup,
   listBusinesses,
   logAudit,
   parseBackupJson,
+  restoreAutoSnapshot,
+  saveAutoSnapshot,
   switchBusinessWorkspace,
 } from '../lib/store.js';
 import {
@@ -39,6 +45,10 @@ export function renderSettingsView(state) {
   const businesses = listBusinesses();
   const activeBizId = getActiveBusinessId();
   const recentAudit = (state.auditLog || []).slice(0, 15);
+  const snapMeta = getAutoSnapshotMeta();
+  const storageInfo = getStorageUsageInfo();
+  const storageKb = Math.max(1, Math.round((storageInfo.usedBytes || 0) / 1024));
+  const hasQuarantine = hasCorruptQuarantine();
 
   return `
     <div class="bc-page">
@@ -274,11 +284,25 @@ export function renderSettingsView(state) {
           </div>
 
           <div class="bc-card bc-form-stack">
-            <h3>${icon('shield', 17)} Backup & Restore (Schema v2.0)</h3>
-            <p class="bc-text-xs bc-text-muted" style="margin:0;">Last backup: <strong>${state.lastBackupAt ? esc(formatDate(state.lastBackupAt.slice(0, 10))) : 'Never'}</strong>. Export includes all docs, clients, suppliers, inventory, expenses, purchases & settings.</p>
+            <h3>${icon('shield', 17)} Backup &amp; Restore (Schema v2.0)</h3>
+            <p class="bc-text-xs bc-text-muted" style="margin:0;">
+              Last backup: <strong>${state.lastBackupAt ? esc(formatDate(state.lastBackupAt.slice(0, 10))) : 'Never'}</strong> ·
+              Storage used: <strong>~${storageKb} KB</strong><br />
+              Local safety snapshot: <strong>${snapMeta ? `${esc(formatDate(snapMeta.savedAt.slice(0, 10)))} (${snapMeta.docs} docs)` : 'None yet'}</strong>
+            </p>
+            ${
+              hasQuarantine
+                ? `<div class="bc-alert" style="padding:8px 10px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;">
+                    <strong>Recovery copy available:</strong> Earlier unreadable browser data was quarantined safely.
+                    <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="export-quarantine-btn" style="margin-top:6px;">Download Raw Copy</button>
+                  </div>`
+                : ''
+            }
             <div class="bc-btn-stack">
               <button type="button" class="bc-btn bc-btn-secondary bc-btn-block" data-action="backup-json">${icon('download', 15)} Export Full Backup (.json)</button>
               <label class="bc-btn bc-btn-secondary bc-btn-block">${icon('upload', 15)} Import / Restore Backup<input type="file" id="restore-file-input" accept="application/json,.json" hidden /></label>
+              <button type="button" class="bc-btn bc-btn-ghost bc-btn-sm bc-btn-block" id="save-snapshot-btn">${icon('shield', 14)} Save Local Safety Snapshot</button>
+              ${snapMeta ? `<button type="button" class="bc-btn bc-btn-ghost bc-btn-sm bc-btn-block" id="restore-snapshot-btn">${icon('history', 14)} Restore Last Safety Snapshot</button>` : ''}
               <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" data-action="clear-all">${icon('trash', 15)} Clear Profile Data</button>
             </div>
             <div style="margin-top:8px;padding-top:14px;border-top:1px solid rgba(220,38,38,0.28);display:flex;flex-direction:column;gap:8px;">
@@ -313,18 +337,32 @@ export function renderSettingsView(state) {
 
 function openRestoreChoiceModal(jsonText, parsed, ctx) {
   const host = document.getElementById('modal-host');
+  const integrityBadge =
+    parsed.integrityStatus === 'verified'
+      ? `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#ecfdf5;color:#065f46;font-size:11px;font-weight:600;">Integrity verified</span>`
+      : parsed.integrityStatus === 'mismatch'
+        ? `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#fef2f2;color:#991b1b;font-size:11px;font-weight:600;">Checksum mismatch</span>`
+        : `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:#475569;font-size:11px;font-weight:600;">Legacy format (no checksum)</span>`;
+  const warningsHtml =
+    parsed.warnings && parsed.warnings.length
+      ? `<div style="padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12px;line-height:1.5;">
+          ${parsed.warnings.map((w) => `<div>• ${esc(w)}</div>`).join('')}
+        </div>`
+      : '';
   host.innerHTML = `
     <div class="bc-modal-backdrop" data-modal-close>
       <div class="bc-modal bc-modal-sm" role="dialog" aria-modal="true" aria-label="Restore Backup">
         <div class="bc-modal-head">
           <h2 class="bc-modal-title">Restore Backup (v${esc(parsed.version)})</h2>
-          <button type="button" class="bc-icon-btn" data-modal-close>${icon('x', 18)}</button>
+          <button type="button" class="bc-icon-btn" data-modal-close aria-label="Close">${icon('x', 18)}</button>
         </div>
         <div class="bc-modal-body bc-form-stack">
+          <div>${integrityBadge}</div>
           <p class="bc-text-sm bc-text-muted" style="margin:0;">
             Found <strong>${parsed.data.documents.length}</strong> documents, <strong>${parsed.data.clients.length}</strong> clients, <strong>${parsed.data.catalog.length}</strong> catalog items, <strong>${parsed.data.expenses.length}</strong> expenses.
             ${parsed.exportedAt ? `<br>Exported: ${esc(parsed.exportedAt.slice(0, 10))}` : ''}
           </p>
+          ${warningsHtml}
           <button type="button" class="bc-btn bc-btn-primary bc-btn-block" id="restore-merge-btn">${icon('layers', 15)} Merge with Existing Data (Safe)</button>
           <button type="button" class="bc-btn bc-btn-danger-outline bc-btn-block" id="restore-overwrite-btn">${icon('upload', 15)} Overwrite Workspace</button>
           <button type="button" class="bc-btn bc-btn-ghost bc-btn-block" data-modal-close>Cancel</button>
@@ -346,13 +384,19 @@ function openRestoreChoiceModal(jsonText, parsed, ctx) {
     }
   });
   host.querySelector('#restore-overwrite-btn')?.addEventListener('click', () => {
-    try {
-      const msg = importJsonBackup(jsonText, 'overwrite');
-      host.innerHTML = '';
-      ctx.toast(msg, 'success');
-    } catch (err) {
-      ctx.toast(err.message || 'Restore failed.', 'warning');
-    }
+    ctx.confirm(
+      'Overwrite current workspace?',
+      'A local safety snapshot of your current data will be saved automatically first. Existing records not in the backup will be replaced.',
+      () => {
+        try {
+          const msg = importJsonBackup(jsonText, 'overwrite');
+          host.innerHTML = '';
+          ctx.toast(msg, 'success');
+        } catch (err) {
+          ctx.toast(err.message || 'Restore failed.', 'warning');
+        }
+      },
+    );
   });
 }
 
@@ -536,6 +580,42 @@ export function bindSettingsEvents(root, ctx) {
     } finally {
       e.target.value = '';
     }
+  });
+
+  root.querySelector('#save-snapshot-btn')?.addEventListener('click', () => {
+    const ok = saveAutoSnapshot('manual');
+    if (ok) {
+      ctx.toast('Local safety snapshot saved.', 'success');
+      ctx.rerender();
+    } else {
+      ctx.toast('Could not save snapshot (browser storage may be full).', 'error');
+    }
+  });
+
+  root.querySelector('#restore-snapshot-btn')?.addEventListener('click', () => {
+    ctx.confirm(
+      'Restore last local safety snapshot?',
+      'Your current workspace will be replaced with the most recent saved safety snapshot.',
+      () => {
+        try {
+          const msg = restoreAutoSnapshot();
+          ctx.toast(msg, 'success');
+          ctx.rerender();
+        } catch (err) {
+          ctx.toast(err.message || 'Could not restore safety snapshot.', 'error');
+        }
+      },
+    );
+  });
+
+  root.querySelector('#export-quarantine-btn')?.addEventListener('click', () => {
+    const raw = exportCorruptQuarantine();
+    if (!raw) {
+      ctx.toast('No quarantined data found.', 'info');
+      return;
+    }
+    downloadFile(`billcraft-quarantined-recovery-${new Date().toISOString().slice(0, 10)}.json`, raw, 'application/json');
+    ctx.toast('Quarantined raw data downloaded.', 'success');
   });
 
   root.querySelector('#cloud-autosync-toggle')?.addEventListener('change', (e) => {

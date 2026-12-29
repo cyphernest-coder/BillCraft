@@ -27,6 +27,7 @@ import {
   getIndianFYShort,
   getIndianQuarter,
   parseCsv,
+  round2,
   safeUrl,
 } from '../src/lib/format.js';
 import { computeGstinCheckDigit, resolveGstMode, validateGstin } from '../src/lib/india.js';
@@ -54,18 +55,24 @@ import {
 } from '../src/lib/auth.js';
 import {
   adjustStock,
+  computeIntegrityHash,
   convertDocToInvoice,
   createBusinessWorkspace,
   createCreditNoteFromInvoice,
   createEmptyState,
   deleteAllUserData,
+  exportCorruptQuarantine,
   exportJsonBackup,
   generateNextNumber,
+  getAutoSnapshotMeta,
   getState,
+  hasCorruptQuarantine,
   importJsonBackup,
   listBusinesses,
   parseBackupJson,
   replaceState,
+  restoreAutoSnapshot,
+  saveAutoSnapshot,
   saveDocument,
   setActiveUser,
   shouldRemindBackup,
@@ -74,7 +81,7 @@ import {
 } from '../src/lib/store.js';
 import { decodePayPayload, encodePayPayload } from '../src/lib/paylink.js';
 import { getSampleCatalogCsv, getSampleClientsCsv, previewCatalogCsvImport, previewClientsCsvImport } from '../src/lib/csv_import.js';
-import { buildGstr1Json, computeGstr3bSummary } from '../src/lib/exports.js';
+import { buildGstr1Json, computeGstr3bSummary, validateGstr1Data } from '../src/lib/exports.js';
 import { answerBusinessQuestion } from '../src/lib/assistant.js';
 import { getSampleBankStatementCsv, matchDepositsToInvoices, parseBankStatementCsv } from '../src/lib/bank_match.js';
 import { canUseCloudSync, FIRESTORE_RULES_SNIPPET } from '../src/lib/cloud_sync.js';
@@ -1031,6 +1038,143 @@ test('All static SEO pages have unique titles, descriptions, valid canonicals, J
   const appJs = fs.readFileSync(path.join(rootDir, 'dist', 'app.js'), 'utf8');
   assert.ok(appJs.includes('billcraftapp@gmail.com'), 'Bundled app.js missing billcraftapp@gmail.com');
   assert.ok(!appJs.includes('purchase-order-generator'), 'Should not fabricate nonexistent PO generator route');
+});
+
+test('Decimal-safe round2 handles binary float edge cases and negatives', () => {
+  assert.equal(round2(1.005), 1.01);
+  assert.equal(round2(35.855), 35.86);
+  assert.equal(round2(2.675), 2.68);
+  assert.equal(round2(-1.005), -1.01);
+  assert.equal(Object.is(round2(-0.001), 0), true);
+  assert.equal(round2(NaN), 0);
+  assert.equal(round2(Infinity), 0);
+});
+
+test('Backup v2.0 includes integrity checksum, strips prototype pollution, sanitizes image URIs, and assigns missing IDs on merge', () => {
+  const prevStorage = globalThis.localStorage;
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+    get length() { return mem.size; },
+    key: (i) => Array.from(mem.keys())[i] ?? null,
+  };
+  try {
+    setActiveUser({ uid: 'bak_hardening_u1', name: 'Test Owner', email: 'test@example.com' });
+    updateState((s) => {
+      s.business.name = 'Hardening Co';
+      s.clients.push({ id: 'cl_1', name: 'Alpha Corp', state: 'Karnataka', stateCode: '29' });
+      s.documents.push({ id: 'doc_1', type: 'invoice', number: 'INV/26-27/001', clientId: 'cl_1', items: [{ qty: 1, rate: 1000 }] });
+    });
+
+    const rawBackup = exportJsonBackup();
+    const obj = JSON.parse(rawBackup);
+    assert.equal(obj.integrity?.algorithm, 'fnv1a-64');
+    assert.equal(obj.integrity?.hash, computeIntegrityHash(JSON.stringify(obj.data)));
+
+    const parsedOk = parseBackupJson(rawBackup);
+    assert.equal(parsedOk.integrityStatus, 'verified');
+    assert.equal(parsedOk.warnings.length, 0);
+
+    // Tampered payload triggers mismatch warning
+    const tampered = JSON.parse(rawBackup);
+    tampered.data.business.name = 'Tampered Name';
+    const parsedTampered = parseBackupJson(JSON.stringify(tampered));
+    assert.equal(parsedTampered.integrityStatus, 'mismatch');
+    assert.ok(parsedTampered.warnings.some((w) => w.includes('checksum mismatch')));
+
+    // Dangerous keys & unsafe logo URL are stripped
+    const evil = '{"version":"2.0","data":{"business":{"name":"Evil","logoDataUrl":"javascript:alert(1)"},"__proto__":{"polluted":true},"clients":[{"name":"NoId Client"}],"documents":[{"type":"invoice","number":"INV-NO-ID","items":[]}]}}';
+    const parsedEvil = parseBackupJson(evil);
+    assert.equal(parsedEvil.data.business.logoDataUrl, '');
+    assert.equal(({}).polluted, undefined);
+    assert.ok(parsedEvil.data.clients[0].id);
+    assert.ok(parsedEvil.data.documents[0].id);
+    assert.ok(parsedEvil.warnings.length >= 2);
+
+    // Merge assigns IDs instead of dropping records and counts skipped duplicates
+    const msg = importJsonBackup(rawBackup, 'merge');
+    assert.ok(msg.includes('duplicates skipped'));
+  } finally {
+    deleteAllUserData('bak_hardening_u1');
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test('Auto/manual safety snapshots protect overwrite and corrupted localStorage is quarantined', () => {
+  const prevStorage = globalThis.localStorage;
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+    get length() { return mem.size; },
+    key: (i) => Array.from(mem.keys())[i] ?? null,
+  };
+  try {
+    setActiveUser({ uid: 'snap_u1', name: 'Snap User', email: 'snap@example.com' });
+    updateState((s) => {
+      s.business.name = 'Original Biz';
+      s.documents.push({ id: 'doc_orig', type: 'invoice', number: 'INV/26-27/010', items: [{ qty: 2, rate: 500 }] });
+      s.clients.push({ id: 'cl_orig', name: 'Original Client' });
+    });
+    assert.equal(saveAutoSnapshot('manual'), true);
+    const meta = getAutoSnapshotMeta();
+    assert.ok(meta && meta.docs === 1 && meta.clients === 1);
+
+    // Overwriting with an empty backup creates pre_restore_overwrite snapshot
+    importJsonBackup(JSON.stringify({ version: '2.0', data: createEmptyState() }), 'overwrite');
+    assert.equal(getState().documents.length, 0);
+
+    // Restoring safety snapshot recovers Original Biz
+    const msg = restoreAutoSnapshot();
+    assert.ok(msg.includes('1 docs'));
+    assert.equal(getState().business.name, 'Original Biz');
+    assert.equal(getState().documents.length, 1);
+
+    // Simulate corrupted raw storage payload and verify quarantine preservation
+    mem.set('billcraft_state_v2_corrupt_u1', '{not-valid-json');
+    setActiveUser({ uid: 'corrupt_u1', name: 'Corrupt Test', email: 'c@example.com' });
+    assert.equal(hasCorruptQuarantine(), true);
+    assert.equal(exportCorruptQuarantine(), '{not-valid-json');
+  } finally {
+    deleteAllUserData('snap_u1');
+    deleteAllUserData('corrupt_u1');
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test('validateGstr1Data flags missing GSTIN, invalid client GSTIN, missing HSN, non-INR docs, missing CN refs, and negative B2CS', () => {
+  const business = { gstRegistered: true, taxId: '', stateCode: '29', defaultHsn: '' };
+  const clients = [
+    { id: 'c_bad', name: 'Bad GST Co', taxId: '29ABCDE1234F1Z0', stateCode: '29' },
+    { id: 'c_good', name: 'Valid GST Co', taxId: '27AAPFU0939F1ZV', stateCode: '27' },
+  ];
+  const docs = [
+    { id: 'd1', type: 'invoice', number: 'INV-1', currency: 'USD', taxMode: 'none', items: [{ qty: 1, rate: 100 }] },
+    { id: 'd2', type: 'credit_note', number: 'CN-1', currency: 'INR', taxMode: 'gst_intra', placeOfSupply: '29', clientId: 'c_bad', items: [{ qty: 1, rate: 500, taxRate: 18 }] },
+    { id: 'd3', type: 'credit_note', number: 'CN-2', currency: 'INR', taxMode: 'gst_inter', placeOfSupply: '27', clientId: 'c_good', items: [{ qty: 1, rate: 200, taxRate: 18, hsn: '998314' }] },
+  ];
+  const res = validateGstr1Data(docs, business, clients, '042026');
+  assert.equal(res.ok, false);
+  assert.ok(res.errors.some((e) => e.includes('Business GSTIN is missing')));
+  assert.ok(res.warnings.some((w) => w.includes('non-INR')));
+  assert.ok(res.warnings.some((w) => w.includes('invalid client GSTIN')));
+  assert.ok(res.warnings.some((w) => w.includes('HSN/SAC')));
+  assert.ok(res.warnings.some((w) => w.includes('original invoice number')));
+  assert.ok(res.warnings.some((w) => w.includes('negative')));
+});
+
+test('Generated dist/404.html supports GitHub Pages SPA route redirects and fallback links', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const html404Path = path.join(rootDir, 'dist', '404.html');
+  assert.ok(fs.existsSync(html404Path), 'Missing dist/404.html');
+  const html = fs.readFileSync(html404Path, 'utf8');
+  assert.ok(html.includes('/dashboard'), '404.html missing /dashboard route');
+  assert.ok(html.includes('/settings'), '404.html missing /settings route');
+  assert.ok(html.includes('/gst-report'), '404.html missing /gst-report route');
+  assert.ok(html.includes('href="/BillCraft/"'), '404.html missing home link');
 });
 
 console.log(`\nAll ${passed} tests passed.\n`);

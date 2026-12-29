@@ -1,13 +1,17 @@
 import { APP_CONFIG } from '../config/pricing.js';
-import { addDaysIso, daysUntil, getIndianFYShort, monthKey, todayIso, uid } from './format.js';
+import { addDaysIso, daysUntil, getIndianFYShort, monthKey, safeUrl, todayIso, uid } from './format.js';
 
 const BASE_STORAGE_KEY = 'billcraft_state_v2';
 const BIZ_INDEX_KEY = 'billcraft_businesses_v1';
 const LICENSE_KEY = 'billcraft_license_v1';
+const AUTO_SNAPSHOT_KEY = 'billcraft_auto_snapshot_v1';
+const CORRUPT_KEY = 'billcraft_corrupt_backup_v1';
+const MAX_BACKUP_BYTES = 10 * 1024 * 1024; // 10 MB
 
 let activeUserId = null;
 let activeBusinessId = 'default';
 let lastUserInfo = null;
+let lastAutoSnapshotMs = 0;
 const storageErrorListeners = new Set();
 
 export function subscribeStorageError(fn) {
@@ -35,6 +39,50 @@ function bizIndexKey(userId = activeUserId) {
 function storageKeyForUser(userId = activeUserId, bizId = activeBusinessId) {
   const base = userId ? `${BASE_STORAGE_KEY}_${userId}` : `${BASE_STORAGE_KEY}_guest`;
   return !bizId || bizId === 'default' ? base : `${base}__biz_${bizId}`;
+}
+
+function snapshotKeyForUser(userId = activeUserId, bizId = activeBusinessId) {
+  const base = userId ? `${AUTO_SNAPSHOT_KEY}_${userId}` : `${AUTO_SNAPSHOT_KEY}_guest`;
+  return !bizId || bizId === 'default' ? base : `${base}__biz_${bizId}`;
+}
+
+function corruptKeyForUser(userId = activeUserId, bizId = activeBusinessId) {
+  const base = userId ? `${CORRUPT_KEY}_${userId}` : `${CORRUPT_KEY}_guest`;
+  return !bizId || bizId === 'default' ? base : `${base}__biz_${bizId}`;
+}
+
+/**
+ * Deterministic 64-bit-style dual FNV-1a integrity hash (hex string).
+ * Synchronous across browsers, file://, and Node.js test environments.
+ */
+export function computeIntegrityHash(input) {
+  const s = String(input ?? '');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+/**
+ * Recursively strips prototype-pollution keys from untrusted JSON objects.
+ */
+function stripDangerousKeys(value, depth = 0) {
+  if (depth > 20 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => stripDangerousKeys(item, depth + 1));
+  }
+  const clean = {};
+  for (const key of Object.keys(value)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    clean[key] = stripDangerousKeys(value[key], depth + 1);
+  }
+  return clean;
 }
 
 export function defaultBusiness() {
@@ -134,27 +182,35 @@ export function createEmptyState(user = null) {
 
 function normalizeState(parsed) {
   const base = createEmptyState();
+  const safeParsed = stripDangerousKeys(parsed) || {};
+  const mergedBusiness = { ...defaultBusiness(), ...(safeParsed.business || {}) };
+  if (mergedBusiness.logoDataUrl) {
+    mergedBusiness.logoDataUrl = safeUrl(mergedBusiness.logoDataUrl, true);
+  }
+  if (mergedBusiness.signatureDataUrl) {
+    mergedBusiness.signatureDataUrl = safeUrl(mergedBusiness.signatureDataUrl, true);
+  }
   return {
     ...base,
-    ...parsed,
+    ...safeParsed,
     schemaVersion: 2,
-    lastBackupAt: parsed.lastBackupAt || '',
-    lastCloudSyncAt: parsed.lastCloudSyncAt || '',
-    lastLocalEditAt: parsed.lastLocalEditAt || '',
-    ui: { ...base.ui, ...(parsed.ui || {}) },
-    business: { ...defaultBusiness(), ...(parsed.business || {}) },
-    clients: Array.isArray(parsed.clients) ? parsed.clients : [],
-    suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
-    catalog: Array.isArray(parsed.catalog) ? parsed.catalog : [],
-    stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
-    documents: Array.isArray(parsed.documents) ? parsed.documents : [],
-    expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
-    purchases: Array.isArray(parsed.purchases) ? parsed.purchases : [],
-    recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
-    timeEntries: Array.isArray(parsed.timeEntries) ? parsed.timeEntries : [],
-    activeTimer: parsed.activeTimer && parsed.activeTimer.startedAt ? parsed.activeTimer : null,
-    automations: { ...defaultAutomations(), ...(parsed.automations || {}) },
-    auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
+    lastBackupAt: safeParsed.lastBackupAt || '',
+    lastCloudSyncAt: safeParsed.lastCloudSyncAt || '',
+    lastLocalEditAt: safeParsed.lastLocalEditAt || '',
+    ui: { ...base.ui, ...(safeParsed.ui || {}) },
+    business: mergedBusiness,
+    clients: Array.isArray(safeParsed.clients) ? safeParsed.clients : [],
+    suppliers: Array.isArray(safeParsed.suppliers) ? safeParsed.suppliers : [],
+    catalog: Array.isArray(safeParsed.catalog) ? safeParsed.catalog : [],
+    stockMovements: Array.isArray(safeParsed.stockMovements) ? safeParsed.stockMovements : [],
+    documents: Array.isArray(safeParsed.documents) ? safeParsed.documents : [],
+    expenses: Array.isArray(safeParsed.expenses) ? safeParsed.expenses : [],
+    purchases: Array.isArray(safeParsed.purchases) ? safeParsed.purchases : [],
+    recurring: Array.isArray(safeParsed.recurring) ? safeParsed.recurring : [],
+    timeEntries: Array.isArray(safeParsed.timeEntries) ? safeParsed.timeEntries : [],
+    activeTimer: safeParsed.activeTimer && safeParsed.activeTimer.startedAt ? safeParsed.activeTimer : null,
+    automations: { ...defaultAutomations(), ...(safeParsed.automations || {}) },
+    auditLog: Array.isArray(safeParsed.auditLog) ? safeParsed.auditLog : [],
   };
 }
 
@@ -220,19 +276,137 @@ export function switchBusinessWorkspace(bizId) {
 
 function loadStateForUser(user = null) {
   if (typeof localStorage === 'undefined') return createEmptyState(user);
+  const key = storageKeyForUser(user?.uid || null, activeBusinessId);
+  let raw = null;
   try {
-    const raw = localStorage.getItem(storageKeyForUser(user?.uid || null, activeBusinessId));
+    raw = localStorage.getItem(key);
     if (!raw) return createEmptyState(user);
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return createEmptyState(user);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Stored workspace data is not a valid object.');
+    }
     return normalizeState(parsed);
-  } catch {
+  } catch (err) {
+    // Quarantine raw corrupted payload so it is never silently overwritten on next save
+    if (raw) {
+      try {
+        localStorage.setItem(corruptKeyForUser(user?.uid || null, activeBusinessId), raw);
+      } catch {
+        // ignore quota error when quarantining
+      }
+      emitStorageError(new Error(`Recovered from corrupted local data. Raw copy preserved for support. (${err.message || 'parse error'})`));
+    }
     return createEmptyState(user);
   }
 }
 
 let state = createEmptyState(null);
 const listeners = new Set();
+
+export function saveAutoSnapshot(reason = 'auto') {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    const serializedData = JSON.stringify(state);
+    const payload = {
+      version: '2.1',
+      reason,
+      savedAt: new Date().toISOString(),
+      docs: (state.documents || []).length,
+      clients: (state.clients || []).length,
+      catalog: (state.catalog || []).length,
+      hash: computeIntegrityHash(serializedData),
+      data: serializedData,
+    };
+    localStorage.setItem(snapshotKeyForUser(), JSON.stringify(payload));
+    lastAutoSnapshotMs = Date.now();
+    return true;
+  } catch {
+    // Never fail the primary save just because the optional snapshot hit quota
+    return false;
+  }
+}
+
+export function getAutoSnapshotMeta() {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(snapshotKeyForUser());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.data || !parsed?.savedAt) return null;
+    return {
+      savedAt: parsed.savedAt,
+      reason: parsed.reason || 'auto',
+      docs: Number(parsed.docs) || 0,
+      clients: Number(parsed.clients) || 0,
+      catalog: Number(parsed.catalog) || 0,
+      hash: parsed.hash || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function restoreAutoSnapshot() {
+  if (typeof localStorage === 'undefined') {
+    throw new Error('Browser storage is unavailable.');
+  }
+  const raw = localStorage.getItem(snapshotKeyForUser());
+  if (!raw) throw new Error('No safety snapshot is available for this workspace.');
+  const parsed = JSON.parse(raw);
+  if (!parsed?.data) throw new Error('Safety snapshot is empty or unreadable.');
+  if (parsed.hash && computeIntegrityHash(parsed.data) !== parsed.hash) {
+    throw new Error('Safety snapshot integrity check failed.');
+  }
+  const nextData = JSON.parse(parsed.data);
+  replaceState(nextData);
+  updateState((s) => {
+    reconcileDocumentSequences(s);
+    logAudit('Restored Safety Snapshot', `From ${String(parsed.savedAt || '').slice(0, 16)} (${s.documents.length} docs)`);
+  });
+  return `Restored safety snapshot from ${String(parsed.savedAt || '').slice(0, 10)} (${state.documents.length} docs, ${state.clients.length} clients).`;
+}
+
+export function hasCorruptQuarantine() {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return Boolean(localStorage.getItem(corruptKeyForUser()));
+  } catch {
+    return false;
+  }
+}
+
+export function exportCorruptQuarantine() {
+  if (typeof localStorage === 'undefined') return '';
+  try {
+    return localStorage.getItem(corruptKeyForUser()) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function getStorageUsageInfo() {
+  if (typeof localStorage === 'undefined') return { usedBytes: 0, workspaceBytes: 0, snapshotBytes: 0 };
+  try {
+    const ws = localStorage.getItem(storageKeyForUser()) || '';
+    const snap = localStorage.getItem(snapshotKeyForUser()) || '';
+    let totalChars = 0;
+    if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        const v = localStorage.getItem(k) || '';
+        totalChars += k.length + v.length;
+      }
+    }
+    return {
+      usedBytes: totalChars * 2,
+      workspaceBytes: ws.length * 2,
+      snapshotBytes: snap.length * 2,
+    };
+  } catch {
+    return { usedBytes: 0, workspaceBytes: 0, snapshotBytes: 0 };
+  }
+}
 
 function persist() {
   if (typeof localStorage === 'undefined') return true;
@@ -244,6 +418,11 @@ function persist() {
     if (cur && state.business?.name && cur.name !== state.business.name) {
       cur.name = state.business.name;
       writeBizIndex(idx);
+    }
+    // Rate-limited automatic safety snapshot when workspace has user data (every 5 minutes)
+    const hasData = (state.documents?.length || 0) > 0 || (state.clients?.length || 0) > 0;
+    if (hasData && Date.now() - lastAutoSnapshotMs > 5 * 60 * 1000) {
+      saveAutoSnapshot('auto');
     }
     return true;
   } catch (err) {
@@ -527,6 +706,9 @@ export function createCreditNoteFromInvoice(invoiceId) {
 }
 
 export function clearAllData(user = null) {
+  if ((state.documents?.length || 0) > 0 || (state.clients?.length || 0) > 0) {
+    saveAutoSnapshot('pre_clear');
+  }
   replaceState(createEmptyState(user));
 }
 
@@ -541,10 +723,16 @@ export function deleteAllUserData(userId = activeUserId) {
   const bizIds = Array.from(new Set(['default', ...idx.map((b) => b.id).filter(Boolean)]));
   if (typeof localStorage !== 'undefined') {
     for (const bizId of bizIds) {
-      try {
-        localStorage.removeItem(storageKeyForUser(uidToDelete, bizId));
-      } catch {
-        // ignore storage errors
+      for (const key of [
+        storageKeyForUser(uidToDelete, bizId),
+        snapshotKeyForUser(uidToDelete, bizId),
+        corruptKeyForUser(uidToDelete, bizId),
+      ]) {
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          // ignore storage errors
+        }
       }
     }
     try {
@@ -554,11 +742,15 @@ export function deleteAllUserData(userId = activeUserId) {
     }
     // Sweep any orphaned keys matching this user's prefix (when localStorage.length/key are available)
     if (uidToDelete && typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
-      const prefix = `${BASE_STORAGE_KEY}_${uidToDelete}`;
+      const prefixes = [
+        `${BASE_STORAGE_KEY}_${uidToDelete}`,
+        `${AUTO_SNAPSHOT_KEY}_${uidToDelete}`,
+        `${CORRUPT_KEY}_${uidToDelete}`,
+      ];
       const toRemove = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && (k === prefix || k.startsWith(`${prefix}__biz_`))) toRemove.push(k);
+        if (k && prefixes.some((p) => k === p || k.startsWith(`${p}__biz_`))) toRemove.push(k);
       }
       for (const k of toRemove) {
         try {
@@ -590,20 +782,35 @@ export function shouldRemindBackup(st = state) {
 }
 
 /**
- * Versioned v2.0 full workspace JSON backup schema:
- * { version: "2.0", app: "BillCraft", exportedAt, data: {...} }
+ * Versioned v2.0 full workspace JSON backup schema with integrity verification:
+ * { version: "2.0", app: "BillCraft", schemaVersion: 2, exportedAt, counts, integrity, data: {...} }
  */
 export function exportJsonBackup() {
   state.lastBackupAt = new Date().toISOString();
   logAudit('Exported Backup', `JSON v2.0 (${state.documents.length} docs, ${state.clients.length} clients)`);
   persist();
   notify();
+  const dataJson = JSON.stringify(state);
+  const integrity = {
+    algorithm: 'fnv1a-64',
+    hash: computeIntegrityHash(dataJson),
+    length: dataJson.length,
+  };
   return JSON.stringify(
     {
       version: '2.0',
       app: APP_CONFIG.brandName,
       schemaVersion: 2,
       exportedAt: state.lastBackupAt,
+      counts: {
+        documents: state.documents.length,
+        clients: state.clients.length,
+        suppliers: (state.suppliers || []).length,
+        catalog: state.catalog.length,
+        expenses: state.expenses.length,
+        purchases: (state.purchases || []).length,
+      },
+      integrity,
       data: state,
     },
     null,
@@ -612,37 +819,84 @@ export function exportJsonBackup() {
 }
 
 /**
- * Validates and restores a BillCraft backup JSON (supports both v2.0 `{ data }` and legacy `{ state }`).
- * mode: 'overwrite' | 'merge'
+ * Validates and parses a BillCraft backup JSON (supports both v2.0 `{ data }` and legacy `{ state }`).
+ * Performs size check, prototype-pollution stripping, integrity checksum verification, and field warnings.
  */
 export function parseBackupJson(jsonText) {
-  const parsed = JSON.parse(jsonText);
-  const incoming = parsed?.data && typeof parsed.data === 'object'
+  if (typeof jsonText !== 'string' || !jsonText.trim()) {
+    throw new Error('Backup file is empty.');
+  }
+  if (jsonText.length > MAX_BACKUP_BYTES) {
+    throw new Error('Backup file exceeds the 10 MB safety limit.');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('Backup file is not valid JSON. Make sure it was not modified or truncated.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid backup file format. Expected a JSON object.');
+  }
+
+  const rawIncoming = parsed?.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
     ? parsed.data
-    : parsed?.state && typeof parsed.state === 'object'
+    : parsed?.state && typeof parsed.state === 'object' && !Array.isArray(parsed.state)
       ? parsed.state
       : parsed;
-  if (!incoming || !Array.isArray(incoming.documents) || !Array.isArray(incoming.clients)) {
+  if (!rawIncoming || !Array.isArray(rawIncoming.documents) || !Array.isArray(rawIncoming.clients)) {
     throw new Error('Invalid backup file format. Expected BillCraft JSON export containing documents & clients.');
   }
+
+  let integrityStatus = 'missing';
+  if (parsed?.integrity?.hash && parsed?.data) {
+    const actualHash = computeIntegrityHash(JSON.stringify(parsed.data));
+    integrityStatus = actualHash === parsed.integrity.hash ? 'verified' : 'mismatch';
+  }
+
+  const warnings = [];
+  if (integrityStatus === 'mismatch') {
+    warnings.push('Integrity checksum mismatch: this backup file may have been edited or corrupted after export.');
+  }
+
+  const missingDocIds = rawIncoming.documents.filter((d) => !d || !d.id).length;
+  const missingClientIds = rawIncoming.clients.filter((c) => !c || !c.id).length;
+  if (missingDocIds > 0) warnings.push(`${missingDocIds} document(s) missing an ID (new IDs will be assigned safely during merge).`);
+  if (missingClientIds > 0) warnings.push(`${missingClientIds} client(s) missing an ID (new IDs will be assigned safely during merge).`);
+
+  const normalized = normalizeState(rawIncoming);
+  // Ensure every document and client has a valid object and ID
+  normalized.documents = normalized.documents
+    .filter((d) => d && typeof d === 'object')
+    .map((d) => (d.id ? d : { ...d, id: uid('doc') }));
+  normalized.clients = normalized.clients
+    .filter((c) => c && typeof c === 'object')
+    .map((c) => (c.id ? c : { ...c, id: uid('cl') }));
+
   return {
     version: String(parsed?.version || parsed?.schemaVersion || '1.0'),
     exportedAt: parsed?.exportedAt || '',
-    data: normalizeState(incoming),
+    integrityStatus,
+    warnings,
+    data: normalized,
   };
 }
 
-function mergeById(existing = [], incoming = []) {
-  const map = new Map(existing.map((item) => [item.id, item]));
+function mergeById(existing = [], incoming = [], idPrefix = 'rec') {
+  const map = new Map(existing.filter((it) => it && it.id).map((item) => [item.id, item]));
   let added = 0;
+  let skippedDuplicates = 0;
   for (const item of incoming) {
-    if (!item?.id) continue;
-    if (!map.has(item.id)) {
-      map.set(item.id, item);
+    if (!item || typeof item !== 'object') continue;
+    const itemId = item.id || uid(idPrefix);
+    if (!map.has(itemId)) {
+      map.set(itemId, item.id ? item : { ...item, id: itemId });
       added++;
+    } else {
+      skippedDuplicates++;
     }
   }
-  return { merged: [...map.values()], added };
+  return { merged: [...map.values()], added, skippedDuplicates };
 }
 
 export function importJsonBackup(jsonText, mode = 'overwrite') {
@@ -650,15 +904,15 @@ export function importJsonBackup(jsonText, mode = 'overwrite') {
   if (mode === 'merge') {
     let summary = '';
     updateState((s) => {
-      const c = mergeById(s.clients, parsed.data.clients);
-      const sup = mergeById(s.suppliers, parsed.data.suppliers);
-      const cat = mergeById(s.catalog, parsed.data.catalog);
-      const stk = mergeById(s.stockMovements, parsed.data.stockMovements);
-      const docs = mergeById(s.documents, parsed.data.documents);
-      const exp = mergeById(s.expenses, parsed.data.expenses);
-      const pur = mergeById(s.purchases, parsed.data.purchases);
-      const rec = mergeById(s.recurring, parsed.data.recurring);
-      const tm = mergeById(s.timeEntries, parsed.data.timeEntries);
+      const c = mergeById(s.clients, parsed.data.clients, 'cl');
+      const sup = mergeById(s.suppliers, parsed.data.suppliers, 'sup');
+      const cat = mergeById(s.catalog, parsed.data.catalog, 'cat');
+      const stk = mergeById(s.stockMovements, parsed.data.stockMovements, 'stk');
+      const docs = mergeById(s.documents, parsed.data.documents, 'doc');
+      const exp = mergeById(s.expenses, parsed.data.expenses, 'exp');
+      const pur = mergeById(s.purchases, parsed.data.purchases, 'pur');
+      const rec = mergeById(s.recurring, parsed.data.recurring, 'rec');
+      const tm = mergeById(s.timeEntries, parsed.data.timeEntries, 'tm');
       s.clients = c.merged;
       s.suppliers = sup.merged;
       s.catalog = cat.merged;
@@ -672,15 +926,20 @@ export function importJsonBackup(jsonText, mode = 'overwrite') {
         s.business = { ...defaultBusiness(), ...parsed.data.business };
       }
       reconcileDocumentSequences(s);
-      summary = `Merged ${docs.added} docs, ${c.added} clients, ${cat.added} items.`;
+      const dupTotal = docs.skippedDuplicates + c.skippedDuplicates + cat.skippedDuplicates;
+      summary = `Merged ${docs.added} docs, ${c.added} clients, ${cat.added} items${dupTotal ? ` (${dupTotal} duplicates skipped)` : ''}.`;
       logAudit('Merged Backup', summary);
     });
     return summary;
   }
+  // Always capture a safety snapshot before overwriting existing data
+  if ((state.documents?.length || 0) > 0 || (state.clients?.length || 0) > 0) {
+    saveAutoSnapshot('pre_restore_overwrite');
+  }
   replaceState(parsed.data);
   updateState((s) => {
     reconcileDocumentSequences(s);
-    logAudit('Restored Backup', `Overwrite from v${parsed.version} (${parsed.data.documents.length} docs)`);
+    logAudit('Restored Backup', `Overwrite from v${parsed.version} (${parsed.data.documents.length} docs, integrity: ${parsed.integrityStatus})`);
   });
   return `Restored ${parsed.data.documents.length} docs and ${parsed.data.clients.length} clients.`;
 }

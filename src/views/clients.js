@@ -145,6 +145,7 @@ function openStatementModal(clientId, ctx) {
     const area = host.querySelector('#stmt-print-area')?.innerHTML || '';
     const win = window.open('', '_blank', 'width=900,height=700');
     if (win) {
+      win.opener = null;
       const css = [...document.styleSheets]
         .map((sheet) => {
           try {
