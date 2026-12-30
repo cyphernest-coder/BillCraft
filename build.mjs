@@ -399,6 +399,14 @@ const staticPages = [
     schemaType: 'ContactPage',
   },
   {
+    routePath: 'partners',
+    title: 'Partners — For CAs, Accounting Firms, Incubators & SMEs | BillCraft',
+    description: 'Evaluate BillCraft as a free, watermark-free GST invoicing and business toolkit for accounting clients and startup cohorts. Includes fictional workflow demos, honest disclosures, and PDF overview.',
+    heading: 'BillCraft Strategic Partnerships',
+    priority: '0.8',
+    schemaType: 'WebPage',
+  },
+  {
     routePath: 'snapshot',
     title: 'Monthly Business Snapshot — Printable Financial Summary | BillCraft',
     description: 'Generate a clean monthly summary of revenue, expenses, outstanding dues, and net cash flow from your BillCraft workspace.',
@@ -473,6 +481,11 @@ const toolFaqMap = {
     ['What is the official BillCraft support email?', 'Reach BillCraft at billcraftapp@gmail.com for support, bug reports, GST calculation questions, or feature suggestions.'],
     ['Does the feedback form send emails automatically?', 'No. BillCraft has no backend email relay for feedback. Submitting prepares a prefilled email draft for your default email app — you review it and press Send yourself.'],
   ],
+  partners: [
+    ['Does BillCraft charge fees or commissions for partnerships?', 'No. BillCraft is currently unlocked for free with no paid partner tiers, monetary commissions, or exclusive lock-in.'],
+    ['Does BillCraft file GST returns directly on gst.gov.in?', 'No. BillCraft generates preparation reports and GST Offline Tool-oriented JSON only. Always review exported files in the official GST Offline Tool and with a qualified Chartered Accountant before filing.'],
+    ['Do clients need an account to use BillCraft free tools?', 'No. All 10 standalone business and GST tools work directly in the browser without compulsory registration.'],
+  ],
 };
 
 for (const sp of staticPages) {
@@ -530,6 +543,8 @@ for (const sp of staticPages) {
   const contactNote =
     sp.routePath === 'contact'
       ? `<p>Official Support &amp; Feedback Email: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a></p>`
+      : sp.routePath === 'partners'
+      ? `<p>Partnership Enquiries: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a> · <a href="${siteUrl}assets/billcraft-partnership-overview.pdf">Download Partnership Overview (PDF)</a></p>`
       : '';
   const pageHtml = buildHtmlPage({
     routePath: sp.routePath,
@@ -542,6 +557,7 @@ for (const sp of staticPages) {
       <li><a href="${siteUrl}templates/">Templates</a></li>
       <li><a href="${siteUrl}tools/">Free Tools</a></li>
       <li><a href="${siteUrl}learn/">Business School</a></li>
+      <li><a href="${siteUrl}partners/">Partners</a></li>
       <li><a href="${siteUrl}privacy/">Privacy &amp; Security</a></li>
       <li><a href="${siteUrl}terms/">Terms of Service</a></li>
       <li><a href="${siteUrl}contact/">Contact &amp; Feedback</a></li>
@@ -647,7 +663,7 @@ const spa404Html = `<!doctype html>
           '/catalog', '/expenses', '/suppliers', '/gst-report', '/reports', '/assistant',
           '/automation', '/recurring', '/settings', '/help', '/setup', '/auth', '/login',
           '/signup', '/pay', '/product', '/templates', '/tools', '/learn', '/privacy',
-          '/terms', '/contact', '/about', '/solutions', '/snapshot', '/referral'
+          '/terms', '/contact', '/partners', '/about', '/solutions', '/snapshot', '/referral'
         ];
         var rel = pathname.indexOf(base) === 0 ? pathname.slice(base.length - 1) : pathname;
         var clean = rel.replace(/\\/+$/, '') || '/';

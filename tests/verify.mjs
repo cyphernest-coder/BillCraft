@@ -1174,7 +1174,70 @@ test('Generated dist/404.html supports GitHub Pages SPA route redirects and fall
   assert.ok(html.includes('/dashboard'), '404.html missing /dashboard route');
   assert.ok(html.includes('/settings'), '404.html missing /settings route');
   assert.ok(html.includes('/gst-report'), '404.html missing /gst-report route');
+  assert.ok(html.includes('/partners'), '404.html missing /partners route');
   assert.ok(html.includes('href="/BillCraft/"'), '404.html missing home link');
+});
+
+test('Partnership enquiry helper validates fields, detects sensitive text, and builds mailto draft', async () => {
+  const {
+    buildPartnerEnquiryMailto,
+    PARTNER_INTEREST_AREAS,
+    PARTNER_ORG_TYPES,
+    validatePartnerEnquiryInput,
+  } = await import('../src/lib/partners.js');
+
+  const bad = validatePartnerEnquiryInput({
+    orgName: 'A',
+    contactName: '',
+    orgType: 'Invalid',
+    interest: 'Invalid',
+    replyEmail: 'not-an-email',
+    message: 'Too short',
+  });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.orgName);
+  assert.ok(bad.errors.contactName);
+  assert.ok(bad.errors.orgType);
+  assert.ok(bad.errors.interest);
+  assert.ok(bad.errors.replyEmail);
+  assert.ok(bad.errors.message);
+
+  const sensitive = validatePartnerEnquiryInput({
+    orgName: 'Demo CA Firm',
+    contactName: 'Priya',
+    orgType: PARTNER_ORG_TYPES[0],
+    interest: PARTNER_INTEREST_AREAS[0],
+    replyEmail: 'priya@example.com',
+    message: 'Testing password: supersecretvalue123 for review.',
+  });
+  assert.equal(sensitive.ok, true);
+  assert.ok(sensitive.warning.length > 0, 'Expected sensitive data warning');
+
+  const draft = buildPartnerEnquiryMailto(sensitive.clean);
+  assert.equal(draft.recipient, 'billcraftapp@gmail.com');
+  assert.ok(draft.subject.includes('[BillCraft Partnership]'));
+  assert.ok(draft.subject.includes('Demo CA Firm'));
+  assert.ok(draft.mailtoUrl.startsWith('mailto:billcraftapp@gmail.com?'));
+  assert.ok(draft.body.includes('Organization: Demo CA Firm'));
+});
+
+test('Generated /partners/ page, sitemap.xml, and PDF brochure asset are valid and linked', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const partnersHtmlPath = path.join(rootDir, 'dist', 'partners', 'index.html');
+  assert.ok(fs.existsSync(partnersHtmlPath), 'Missing dist/partners/index.html');
+  const html = fs.readFileSync(partnersHtmlPath, 'utf8');
+  assert.ok(html.includes('rel="canonical" href="https://cyphernest-coder.github.io/BillCraft/partners/"'));
+  assert.ok(html.includes('billcraftapp@gmail.com'));
+  assert.ok(html.includes('billcraft-partnership-overview.pdf'));
+  assert.ok(html.includes('application/ld+json'));
+
+  const sm = fs.readFileSync(path.join(rootDir, 'dist', 'sitemap.xml'), 'utf8');
+  assert.ok(sm.includes('https://cyphernest-coder.github.io/BillCraft/partners/'));
+
+  const pdfPath = path.join(rootDir, 'assets', 'billcraft-partnership-overview.pdf');
+  assert.ok(fs.existsSync(pdfPath), 'Missing assets/billcraft-partnership-overview.pdf');
+  const pdfHead = fs.readFileSync(pdfPath).subarray(0, 5).toString('ascii');
+  assert.equal(pdfHead, '%PDF-', 'Partnership brochure is not a valid PDF file');
 });
 
 console.log(`\nAll ${passed} tests passed.\n`);

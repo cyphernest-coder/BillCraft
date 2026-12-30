@@ -46,6 +46,7 @@ import {
   renderPrivacyPage,
   renderProductPage,
   renderReferralPage,
+  renderPartnersPage,
   renderSnapshotPage,
   renderSolutionsPage,
   renderTermsPage,
@@ -620,6 +621,18 @@ function renderInner(root) {
     root.innerHTML = renderReferralPage(getState());
     bindPublicPageEvents(root, ctx, 'referral');
     trackPublicView('referral');
+    return;
+  }
+
+  if (path === '/partners' || path === '/partnerships' || path === '/for-accountants') {
+    setPageMeta({
+      title: 'Partners — For CAs, Accounting Firms, Incubators & SMEs | BillCraft',
+      description: 'Evaluate BillCraft as a free, watermark-free GST invoicing and business toolkit for accounting clients and startup cohorts. Includes fictional workflow demos, honest disclosures, and PDF overview.',
+      canonicalPath: 'partners',
+    });
+    root.innerHTML = renderPartnersPage(getState());
+    bindPublicPageEvents(root, ctx, 'partners');
+    trackPublicView('partners');
     return;
   }
 

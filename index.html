@@ -5420,7 +5420,186 @@ code {
   }
 }
 
-
+/* ================= Strategic Partnership Foundation (/partners/) ================= */
+.bc-partner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 22px;
+  align-items: center;
+}
+.bc-partner-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.bc-partner-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.bc-partner-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bc-surface-2);
+  color: var(--bc-text-muted);
+  border: 1px solid var(--bc-border);
+  margin-bottom: 10px;
+}
+.bc-partner-pill.is-emerald {
+  background: rgba(5, 150, 105, 0.12);
+  color: var(--bc-emerald-text);
+  border-color: rgba(5, 150, 105, 0.28);
+}
+.bc-partner-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.bc-partner-tab {
+  appearance: none;
+  border: 1px solid var(--bc-border);
+  background: var(--bc-surface);
+  color: var(--bc-text-muted);
+  padding: 9px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.bc-partner-tab:hover {
+  border-color: var(--bc-border-strong, var(--bc-border));
+  color: var(--bc-text);
+}
+.bc-partner-tab.is-active {
+  background: var(--bc-navy, #0b192c);
+  color: #ffffff;
+  border-color: var(--bc-navy, #0b192c);
+}
+[data-theme="dark"] .bc-partner-tab.is-active {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+.bc-demo-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--bc-border);
+  border-radius: 10px;
+  background: var(--bc-surface);
+}
+.bc-demo-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 520px;
+}
+.bc-demo-table th,
+.bc-demo-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--bc-border);
+  text-align: left;
+}
+.bc-demo-table th {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--bc-text-muted);
+  background: var(--bc-surface-2);
+}
+.bc-demo-table td.is-num,
+.bc-demo-table th.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bc-demo-table tr.is-total td {
+  font-weight: 700;
+  background: var(--bc-surface-2);
+  border-bottom: 0;
+}
+.bc-partner-deck-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr);
+  gap: 24px;
+  align-items: center;
+  padding: 28px;
+  border-radius: var(--bc-radius-lg);
+  background: var(--bc-surface);
+  border: 1.5px solid var(--bc-border);
+}
+.bc-partner-disclaimer {
+  border-left: 3.5px solid #d97706;
+  background: rgba(217, 119, 6, 0.08);
+  padding: 16px 18px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--bc-text);
+}
+.bc-partner-sec-head {
+  max-width: 720px;
+  margin-bottom: 24px;
+}
+.bc-partner-sec-head h2 {
+  font-size: clamp(22px, 3vw, 29px);
+  margin: 0 0 8px;
+}
+.bc-partner-sec-head p {
+  color: var(--bc-text-muted);
+  margin: 0;
+  line-height: 1.6;
+}
+.bc-partner-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+.bc-partner-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--bc-navy, #0b192c);
+  color: #34d399;
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+[data-theme="dark"] .bc-partner-step-num {
+  background: #059669;
+  color: #ffffff;
+}
+@media (max-width: 960px) {
+  .bc-partner-grid-3,
+  .bc-partner-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bc-partner-deck-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 680px) {
+  .bc-partner-grid-2,
+  .bc-partner-grid-3,
+  .bc-partner-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bc-partner-deck-card {
+    padding: 20px;
+  }
+}
 </style>
     
   </head>
@@ -5442,6 +5621,6 @@ code {
         <p><a href="https://cyphernest-coder.github.io/BillCraft/">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
       </main>
     </noscript>
-    <script src="./app.js?v=5de7eb02e1"></script>
+    <script src="./app.js?v=7c07844780"></script>
   </body>
 </html>

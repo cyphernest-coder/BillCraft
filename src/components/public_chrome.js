@@ -129,7 +129,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
 
               <!-- Resources Dropdown -->
               <div class="bc-nav-item-dd" data-dd="resources">
-                <button type="button" class="bc-nav-trigger ${isActive('/learn') || isActive('/privacy') || isActive('/contact')}" aria-expanded="false" aria-haspopup="true">
+                <button type="button" class="bc-nav-trigger ${isActive('/learn') || isActive('/privacy') || isActive('/contact') || isActive('/partners')}" aria-expanded="false" aria-haspopup="true">
                   <span>${esc(t('nav.resources', lang))}</span>
                   ${icon('chevronDown', 14, 'bc-nav-caret')}
                 </button>
@@ -145,6 +145,10 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
                   <a href="#/referral" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-amber">${icon('gift', 17)}</span>
                     <span class="bc-dd-copy"><strong>Share BillCraft</strong><span>Invite fellow business owners &amp; program info</span></span>
+                  </a>
+                  <a href="#/partners" class="bc-dd-item" role="menuitem">
+                    <span class="bc-dd-icon">${icon('briefcase', 17)}</span>
+                    <span class="bc-dd-copy"><strong>Partners (CAs &amp; Incubators)</strong><span>Evaluation kit, sample workflows &amp; PDF deck</span></span>
                   </a>
                   <a href="#/contact" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('mail', 17)}</span>
@@ -211,6 +215,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
             <a href="#/privacy" class="bc-drawer-link" data-drawer-close>${icon('lock', 17)} Privacy &amp; Data</a>
             <a href="#/terms" class="bc-drawer-link" data-drawer-close>${icon('fileText', 17)} Terms of Service</a>
             <a href="#/about" class="bc-drawer-link" data-drawer-close>${icon('globe', 17)} About BillCraft</a>
+            <a href="#/partners" class="bc-drawer-link" data-drawer-close>${icon('briefcase', 17)} Partners (CAs &amp; Incubators)</a>
             <a href="#/contact" class="bc-drawer-link" data-drawer-close>${icon('mail', 17)} Contact &amp; Feedback</a>
           </div>
         </div>
@@ -289,6 +294,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
                 <li><a href="#/contact">Contact Us &amp; Feedback</a></li>
                 <li><a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></li>
                 <li><a href="#/about">About BillCraft</a></li>
+                <li><a href="#/partners">Partners (CAs &amp; Incubators)</a></li>
                 <li><a href="#/privacy">Privacy &amp; Data Ownership</a></li>
                 <li><a href="#/terms">Terms of Service</a></li>
                 <li><a href="#/referral">Share BillCraft</a></li>
