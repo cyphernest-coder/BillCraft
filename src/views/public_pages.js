@@ -917,7 +917,7 @@ export function renderPartnersPage(state) {
               )
               .join('')}
           </div>
-          <div role="tabpanel">
+          <div role="tabpanel" class="bc-partner-panel-in">
             ${renderDemoContent()}
           </div>
         </div>
