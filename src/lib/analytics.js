@@ -20,6 +20,7 @@ const ALLOWED_KEYS = [
   'page_type',
   'ref_tag',
   'is_returning',
+  'org_type',
 ];
 
 export function sanitizeRefTag(raw) {

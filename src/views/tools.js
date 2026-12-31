@@ -25,7 +25,7 @@ export const FREE_TOOLS = [
     badge: 'Most Used',
     icon: 'calculator',
     shortDesc: 'Calculate inclusive or exclusive Indian GST with CGST, SGST, and IGST splits and amount in words.',
-    seoTitle: 'Free GST Calculator India — Inclusive & Exclusive CGST/SGST/IGST | BillCraft',
+    seoTitle: 'Free GST Calculator India — CGST, SGST & IGST | BillCraft',
     seoDesc: 'Free Indian GST calculator for 5%, 12%, 18%, and 28% slabs. Instantly split CGST + SGST vs IGST for tax-inclusive or tax-exclusive amounts.',
   },
   {
@@ -173,8 +173,24 @@ function renderBreadcrumbs(toolName = '') {
   `;
 }
 
+const RELATED_TOOLS_MAP = {
+  'gst-calculator': ['gst-invoice-generator', 'hsn-sac-lookup', 'profit-margin-calculator'],
+  'gst-invoice-generator': ['gstin-validator', 'hsn-sac-lookup', 'upi-qr-generator'],
+  'gstin-validator': ['gst-invoice-generator', 'hsn-sac-lookup', 'gst-calculator'],
+  'quotation-generator': ['gst-invoice-generator', 'profit-margin-calculator', 'invoice-template-generator'],
+  'profit-margin-calculator': ['gst-calculator', 'quotation-generator', 'invoice-template-generator'],
+  'invoice-template-generator': ['gst-invoice-generator', 'quotation-generator', 'upi-qr-generator'],
+  'credit-note-generator': ['debit-note-generator', 'gst-invoice-generator', 'gst-calculator'],
+  'debit-note-generator': ['credit-note-generator', 'gst-invoice-generator', 'gstin-validator'],
+  'upi-qr-generator': ['gst-invoice-generator', 'quotation-generator', 'invoice-template-generator'],
+  'hsn-sac-lookup': ['gst-calculator', 'gst-invoice-generator', 'gstin-validator'],
+};
+
 function renderRelatedToolsBar(currentSlug) {
-  const others = FREE_TOOLS.filter((x) => x.slug !== currentSlug).slice(0, 3);
+  const mapped = (RELATED_TOOLS_MAP[currentSlug] || [])
+    .map((s) => FREE_TOOLS.find((x) => x.slug === s))
+    .filter(Boolean);
+  const others = mapped.length ? mapped : FREE_TOOLS.filter((x) => x.slug !== currentSlug).slice(0, 3);
   return `
     <section class="bc-sec bc-sec-alt bc-no-print">
       <div class="bc-container">

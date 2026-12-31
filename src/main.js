@@ -515,10 +515,10 @@ function renderInner(root) {
     const slug = path.startsWith('/tools/') ? path.slice('/tools/'.length).replace(/\/+$/, '') : '';
     const tMeta = slug ? getToolMeta(slug) : null;
     setPageMeta({
-      title: tMeta ? tMeta.seoTitle : 'Free Business & GST Tools — Calculators, Generators & Validators | BillCraft',
+      title: tMeta ? tMeta.seoTitle : 'Free Business & GST Tools for India | BillCraft',
       description: tMeta
         ? tMeta.seoDesc
-        : '10 free browser-based business tools for India: GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator, HSN/SAC Lookup, and more.',
+        : '10 free browser-based business tools for India: GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator, and HSN/SAC Lookup.',
       canonicalPath: tMeta ? `tools/${tMeta.slug}` : 'tools',
     });
     root.innerHTML = renderToolsView(getState(), tMeta ? tMeta.slug : '');
@@ -532,7 +532,7 @@ function renderInner(root) {
     const art = slug ? getArticleBySlug(slug) : null;
     if (art) {
       setPageMeta({
-        title: `${art.title} | BillCraft Business School`,
+        title: `${art.seoTitle || art.title} | BillCraft`,
         description: art.summary,
         canonicalPath: `learn/${art.slug}`,
       });
@@ -541,7 +541,7 @@ function renderInner(root) {
       trackPublicView('article', { category: art.category });
     } else {
       setPageMeta({
-        title: 'BillCraft Business School — Free Guides on GST, Invoicing & Profits',
+        title: 'Business School — GST, Invoicing & Profit Guides | BillCraft',
         description: 'Practical guides covering Indian GST basics, tax invoices, expense tracking, UPI payments, freelancer finances, profit margins, and inventory control.',
         canonicalPath: 'learn',
       });

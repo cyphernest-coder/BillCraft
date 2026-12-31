@@ -357,14 +357,14 @@ const staticPages = [
   },
   {
     routePath: 'tools',
-    title: 'Free Business & GST Tools — Calculators, Generators & Validators | BillCraft',
-    description: '10 free browser-based business tools for India: GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator, HSN/SAC Lookup, and more.',
+    title: 'Free Business & GST Tools for India | BillCraft',
+    description: '10 free browser-based business tools for India: GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator, and HSN/SAC Lookup.',
     heading: 'Free Business & GST Tools',
     priority: '0.9',
   },
   {
     routePath: 'learn',
-    title: 'BillCraft Business School — Free Guides on GST, Invoicing & Profits',
+    title: 'Business School — GST, Invoicing & Profit Guides | BillCraft',
     description: 'Practical guides covering Indian GST basics, tax invoices, expense tracking, UPI payments, freelancer finances, profit margins, and inventory control.',
     heading: 'BillCraft Business School',
     priority: '0.8',
@@ -422,44 +422,47 @@ const staticPages = [
   },
 ];
 
-// Dynamically add tool & article pages (use regex fallback if tools.js cannot import in Node due to DOM refs)
-const toolSlugs = [
-  ['gst-calculator', 'Free GST Calculator India — Inclusive & Exclusive CGST/SGST/IGST | BillCraft', 'Free Indian GST calculator for 5%, 12%, 18%, and 28% slabs. Instantly split CGST + SGST vs IGST.'],
-  ['gst-invoice-generator', 'Free GST Invoice Generator (No Login, No Watermark) | BillCraft', 'Generate professional Indian GST tax invoices online for free with auto CGST/SGST/IGST and PDF print.'],
-  ['gstin-validator', 'Free GSTIN Validator (Mod-36 Checksum, State & PAN) | BillCraft', 'Validate Indian 15-character GSTIN numbers offline with the official Mod-36 checksum algorithm.'],
-  ['quotation-generator', 'Free Quotation Generator Online (India GST Ready) | BillCraft', 'Create clean business quotes and estimates online for free with itemized GST and PDF print.'],
-  ['profit-margin-calculator', 'Free Profit Margin & Markup Calculator (Ex-GST) | BillCraft', 'Compare profit margin vs markup percentage accurately excluding GST in INR.'],
-  ['invoice-template-generator', 'Free Invoice Template Generator & Customizer | BillCraft', 'Customize professional GST invoice templates across 6 layouts, accent colors, and A4/A5/80mm sizes.'],
-  ['credit-note-generator', 'Free GST Credit Note Generator Online | BillCraft', 'Create and print clean Indian GST credit notes linked to original invoices.'],
-  ['debit-note-generator', 'Free GST Debit Note Generator Online | BillCraft', 'Generate printable GST debit notes referencing an original invoice for supplementary charges.'],
-  ['upi-qr-generator', 'Free UPI QR Code Generator (Offline, Download SVG/PNG) | BillCraft', 'Generate scannable UPI payment QR codes offline with optional fixed INR amount and note.'],
-  ['hsn-sac-lookup', 'Free HSN & SAC Code Lookup (India GST Rates) | BillCraft', 'Search common Indian HSN codes for goods and SAC codes for services with typical GST slabs.'],
+// Pull tool SEO metadata from FREE_TOOLS when available (fallback only if import fails in Node)
+const fallbackToolSlugs = [
+  ['gst-calculator', 'Free GST Calculator India — CGST, SGST & IGST | BillCraft', 'Free Indian GST calculator for 5%, 12%, 18%, and 28% slabs. Instantly split CGST + SGST vs IGST for tax-inclusive or tax-exclusive amounts.'],
+  ['gst-invoice-generator', 'Free GST Invoice Generator (No Login, No Watermark) | BillCraft', 'Generate professional Indian GST tax invoices online for free. Auto CGST/SGST/IGST, HSN/SAC, amounts in words, and A4 PDF printing with zero watermarks.'],
+  ['gstin-validator', 'Free GSTIN Validator (Mod-36 Checksum, State & PAN) | BillCraft', 'Validate Indian 15-character GSTIN numbers offline with the official Mod-36 checksum algorithm. Extract state name, state code, and PAN instantly.'],
+  ['quotation-generator', 'Free Quotation Generator Online (India GST Ready) | BillCraft', 'Create clean business quotes and estimates online for free with itemized GST, validity terms, and print-ready A4 PDF output.'],
+  ['profit-margin-calculator', 'Free Profit Margin & Markup Calculator (Ex-GST) | BillCraft', 'Compare profit margin vs markup percentage accurately excluding GST. Find optimal selling prices for products and services in INR.'],
+  ['invoice-template-generator', 'Free Invoice Template Generator & Customizer | BillCraft', 'Customize professional GST invoice templates across 6 layouts, accent colors, and A4, A5, or 80mm thermal POS formats.'],
+  ['credit-note-generator', 'Free GST Credit Note Generator Online | BillCraft', 'Create and print clean Indian GST credit notes linked to original invoices for returns, discounts, or billing corrections.'],
+  ['debit-note-generator', 'Free GST Debit Note Generator Online | BillCraft', 'Generate printable GST debit notes referencing an original invoice for supplementary charges or price revisions.'],
+  ['upi-qr-generator', 'Free UPI QR Code Generator (Offline, Download SVG/PNG) | BillCraft', 'Generate scannable UPI payment QR codes offline with optional fixed INR amount and note. Works with GPay, PhonePe, Paytm, and BHIM.'],
+  ['hsn-sac-lookup', 'Free HSN & SAC Code Lookup (India GST Rates) | BillCraft', 'Search common Indian HSN codes for goods and SAC codes for services with typical GST slabs. Copy codes in one click for your invoices.'],
 ];
 
-for (const [slug, title, description] of toolSlugs) {
+const toolEntries = FREE_TOOLS.length
+  ? FREE_TOOLS.map((t) => [t.slug, t.seoTitle, t.seoDesc, t.name])
+  : fallbackToolSlugs.map(([slug, title, desc]) => [slug, title, desc, title.replace(' | BillCraft', '')]);
+
+for (const [slug, title, description, toolName] of toolEntries) {
   staticPages.push({
     routePath: `tools/${slug}`,
     title,
     description,
-    heading: title.replace(' | BillCraft', ''),
+    heading: toolName || title.replace(' | BillCraft', ''),
     priority: '0.8',
     schemaType: 'SoftwareApplication',
+    toolSlug: slug,
   });
 }
 
 for (const art of BUSINESS_SCHOOL_ARTICLES) {
   staticPages.push({
     routePath: `learn/${art.slug}`,
-    title: `${art.title} | BillCraft Business School`,
+    title: `${art.seoTitle || art.title} | BillCraft`,
     description: art.summary,
     heading: art.title,
     priority: '0.7',
     schemaType: 'Article',
+    article: art,
   });
 }
-
-// Keep unused FREE_TOOLS reference silent
-void FREE_TOOLS;
 
 const sitemapUrls = [
   { loc: siteUrl, priority: '1.0', changefreq: 'weekly' },
@@ -474,8 +477,29 @@ const toolFaqMap = {
     ['Is this GST invoice generator free without login?', 'Yes. You can create, preview, and print watermark-free GST tax invoices directly in your browser without creating an account.'],
     ['Does it support A4 PDF export?', 'Yes. Click Print / Save PDF and select Save as PDF in your browser print dialog for a clean watermark-free A4 invoice.'],
   ],
+  'tools/gstin-validator': [
+    ['Does this GSTIN validator check live GST portal status?', 'No. It validates the 15-character structure, state code, embedded PAN, and official Mod-36 checksum digit mathematically offline. Verify active/cancelled status on gst.gov.in.'],
+  ],
   'tools/quotation-generator': [
     ['Can I turn a quotation into a tax invoice?', 'Yes. Inside the free BillCraft workspace, convert an accepted quotation directly into a Tax Invoice with zero retyping.'],
+  ],
+  'tools/profit-margin-calculator': [
+    ['What is the difference between profit margin and markup?', 'Profit margin divides gross profit by selling price, while markup divides gross profit by cost. Always calculate both on ex-GST figures.'],
+  ],
+  'tools/invoice-template-generator': [
+    ['Which print formats are supported?', 'All templates support A4 Standard, A5 Compact, and 80mm Thermal POS layouts with zero watermarks.'],
+  ],
+  'tools/credit-note-generator': [
+    ['When should I issue a GST credit note?', 'Issue a credit note linked to an original tax invoice for sales returns, post-sale discounts, or overbilling corrections instead of deleting the original invoice.'],
+  ],
+  'tools/debit-note-generator': [
+    ['When should I issue a GST debit note?', 'Issue a debit note referencing an original invoice for supplementary charges, upward price revisions, or underbilled tax amounts.'],
+  ],
+  'tools/upi-qr-generator': [
+    ['Is my UPI ID sent to a server?', 'No. The QR code is generated locally in your browser using the standard upi://pay URI format and can be downloaded as SVG or PNG.'],
+  ],
+  'tools/hsn-sac-lookup': [
+    ['Are all HSN and SAC codes listed?', 'This tool includes 59 common Indian HSN (goods) and SAC (services) codes as a quick reference. Always verify applicable codes and slabs with CBIC notifications or your CA.'],
   ],
   contact: [
     ['What is the official BillCraft support email?', 'Reach BillCraft at billcraftapp@gmail.com for support, bug reports, GST calculation questions, or feature suggestions.'],
@@ -488,15 +512,27 @@ const toolFaqMap = {
   ],
 };
 
+function renderStaticRouteHref(rawHref) {
+  const clean = String(rawHref || '').replace(/^#\/?/, '').replace(/^\/+|\/+$/g, '');
+  return clean ? `${siteUrl}${clean}/` : siteUrl;
+}
+
 for (const sp of staticPages) {
   const depth = sp.routePath.split('/').filter(Boolean).length;
   const assetPrefix = '../'.repeat(depth);
   const outDir = path.join(distDir, ...sp.routePath.split('/'));
   fs.mkdirSync(outDir, { recursive: true });
-  const crumbs = [
-    { '@type': 'ListItem', position: 1, name: 'Home', item: siteUrl },
-    { '@type': 'ListItem', position: 2, name: sp.heading, item: `${siteUrl}${sp.routePath}/` },
-  ];
+  const crumbs = [{ '@type': 'ListItem', position: 1, name: 'Home', item: siteUrl }];
+  if (sp.routePath.startsWith('tools/')) {
+    crumbs.push({ '@type': 'ListItem', position: 2, name: 'Free Tools', item: `${siteUrl}tools/` });
+    crumbs.push({ '@type': 'ListItem', position: 3, name: sp.heading, item: `${siteUrl}${sp.routePath}/` });
+  } else if (sp.routePath.startsWith('learn/')) {
+    crumbs.push({ '@type': 'ListItem', position: 2, name: 'Business School', item: `${siteUrl}learn/` });
+    crumbs.push({ '@type': 'ListItem', position: 3, name: sp.heading, item: `${siteUrl}${sp.routePath}/` });
+  } else {
+    crumbs.push({ '@type': 'ListItem', position: 2, name: sp.heading, item: `${siteUrl}${sp.routePath}/` });
+  }
+  const pageUrl = `${siteUrl}${sp.routePath}/`;
   const graph = [
     { '@type': 'BreadcrumbList', itemListElement: crumbs },
     sp.schemaType === 'Article'
@@ -505,14 +541,24 @@ for (const sp of staticPages) {
           headline: sp.heading,
           description: sp.description,
           inLanguage: 'en-IN',
-          publisher: { '@type': 'Organization', name: 'BillCraft', url: siteUrl },
+          image: ogImageUrl,
+          datePublished: sp.article?.updatedIso || '2026-12-31',
+          dateModified: sp.article?.updatedIso || '2026-12-31',
+          mainEntityOfPage: pageUrl,
+          author: { '@type': 'Organization', name: 'BillCraft', url: siteUrl },
+          publisher: {
+            '@type': 'Organization',
+            name: 'BillCraft',
+            url: siteUrl,
+            logo: { '@type': 'ImageObject', url: `${siteUrl}assets/logo-profile-512.png` },
+          },
         }
       : sp.schemaType === 'ContactPage'
       ? {
           '@type': 'ContactPage',
           name: sp.heading,
           description: sp.description,
-          url: `${siteUrl}${sp.routePath}/`,
+          url: pageUrl,
           mainEntity: {
             '@type': 'Organization',
             name: 'BillCraft',
@@ -524,7 +570,10 @@ for (const sp of staticPages) {
           '@type': sp.schemaType || 'WebPage',
           name: sp.heading,
           description: sp.description,
-          url: `${siteUrl}${sp.routePath}/`,
+          url: pageUrl,
+          inLanguage: sp.schemaType === 'SoftwareApplication' ? 'en-IN' : undefined,
+          operatingSystem: sp.schemaType === 'SoftwareApplication' ? 'Any (Web Browser)' : undefined,
+          browserRequirements: sp.schemaType === 'SoftwareApplication' ? 'Requires JavaScript' : undefined,
           applicationCategory: sp.schemaType === 'SoftwareApplication' ? 'BusinessApplication' : undefined,
           offers: sp.schemaType === 'SoftwareApplication' ? { '@type': 'Offer', price: '0', priceCurrency: 'INR' } : undefined,
         },
@@ -540,18 +589,46 @@ for (const sp of staticPages) {
     });
   }
   const ld = { '@context': 'https://schema.org', '@graph': graph };
-  const contactNote =
-    sp.routePath === 'contact'
-      ? `<p>Official Support &amp; Feedback Email: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a></p>`
-      : sp.routePath === 'partners'
-      ? `<p>Partnership Enquiries: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a> · <a href="${siteUrl}assets/billcraft-partnership-overview.pdf">Download Partnership Overview (PDF)</a></p>`
+  let richNoscript = '';
+  if (sp.routePath === 'contact') {
+    richNoscript = `<p>Official Support &amp; Feedback Email: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a></p>`;
+  } else if (sp.routePath === 'partners') {
+    richNoscript = `<p>Partnership Enquiries: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a> · <a href="${siteUrl}assets/billcraft-partnership-overview.pdf">Download Partnership Overview (PDF)</a></p>`;
+  } else if (sp.article) {
+    const artSectionsHtml = sp.article.sections
+      .map(
+        (sec) => `<section>
+          <h2>${escapeHtmlAttr(sec.heading)}</h2>
+          ${(sec.paragraphs || []).map((p) => `<p>${escapeHtmlAttr(p)}</p>`).join('')}
+          ${sec.bullets ? `<ul>${sec.bullets.map((b) => `<li>${escapeHtmlAttr(b)}</li>`).join('')}</ul>` : ''}
+          ${sec.callout ? `<p><strong>Example:</strong> ${escapeHtmlAttr(sec.callout)}</p>` : ''}
+        </section>`,
+      )
+      .join('');
+    const relToolsHtml = (sp.article.relatedTools || []).length
+      ? `<h2>Related Free Tools</h2><ul>${sp.article.relatedTools
+          .map((tl) => `<li><a href="${renderStaticRouteHref(tl.href)}">${escapeHtmlAttr(tl.label)}</a></li>`)
+          .join('')}</ul>`
       : '';
+    const relArtsHtml = (sp.article.relatedArticles || []).length
+      ? `<h2>Continue Learning</h2><ul>${sp.article.relatedArticles
+          .map((slug) => BUSINESS_SCHOOL_ARTICLES.find((a) => a.slug === slug))
+          .filter(Boolean)
+          .map((a) => `<li><a href="${siteUrl}learn/${a.slug}/">${escapeHtmlAttr(a.title)}</a></li>`)
+          .join('')}</ul>`
+      : '';
+    richNoscript = `<article>${artSectionsHtml}${relToolsHtml}${relArtsHtml}</article>`;
+  } else if (sp.toolSlug && toolFaqMap[sp.routePath]) {
+    richNoscript = `<section><h2>Frequently Asked Questions</h2>${toolFaqMap[sp.routePath]
+      .map(([q, a]) => `<h3>${escapeHtmlAttr(q)}</h3><p>${escapeHtmlAttr(a)}</p>`)
+      .join('')}</section>`;
+  }
   const pageHtml = buildHtmlPage({
     routePath: sp.routePath,
     title: sp.title,
     description: sp.description,
     heading: sp.heading,
-    noscriptBody: `${contactNote}<nav aria-label="BillCraft Sections"><ul style="display:flex;flex-wrap:wrap;gap:12px;list-style:none;padding:0;margin:16px 0;">
+    noscriptBody: `${richNoscript}<nav aria-label="BillCraft Sections"><ul style="display:flex;flex-wrap:wrap;gap:12px;list-style:none;padding:0;margin:16px 0;">
       <li><a href="${siteUrl}">Home</a></li>
       <li><a href="${siteUrl}product/">Product</a></li>
       <li><a href="${siteUrl}templates/">Templates</a></li>
@@ -569,7 +646,7 @@ for (const sp of staticPages) {
     initialRoute: `/${sp.routePath}`,
   });
   fs.writeFileSync(path.join(outDir, 'index.html'), pageHtml, 'utf8');
-  sitemapUrls.push({ loc: `${siteUrl}${sp.routePath}/`, priority: sp.priority, changefreq: 'monthly' });
+  sitemapUrls.push({ loc: pageUrl, priority: sp.priority, changefreq: 'monthly' });
 }
 
 const lastmod = new Date().toISOString().slice(0, 10);

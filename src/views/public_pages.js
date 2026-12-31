@@ -198,11 +198,16 @@ export function renderLearnHubPage(state) {
 export function renderArticlePage(state, slug) {
   const article = getArticleBySlug(slug);
   if (!article) return renderLearnHubPage(state);
-  const others = BUSINESS_SCHOOL_ARTICLES.filter((a) => a.slug !== slug).slice(0, 3);
+  const startHref = getStartFreeHref(state);
+  const primaryTool = article.relatedTools?.[0] || null;
+  const relatedSlugs = Array.isArray(article.relatedArticles) ? article.relatedArticles : [];
+  const others = relatedSlugs.length
+    ? relatedSlugs.map((s) => getArticleBySlug(s)).filter(Boolean)
+    : BUSINESS_SCHOOL_ARTICLES.filter((a) => a.slug !== slug).slice(0, 3);
   const body = `
     <section class="bc-sub-hero">
       <div class="bc-container">
-        <nav class="bc-breadcrumbs">
+        <nav class="bc-breadcrumbs" aria-label="Breadcrumb">
           <a href="#/">Home</a><span>/</span><a href="#/learn">Business School</a><span>/</span><span style="color:var(--bc-text);font-weight:600;">${esc(article.category)}</span>
         </nav>
         <div style="font-size:12.5px;font-weight:700;color:var(--bc-primary-text);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:10px;">
@@ -215,11 +220,11 @@ export function renderArticlePage(state, slug) {
     <section class="bc-sec" style="padding-top:42px;">
       <div class="bc-container bc-reader-layout">
         <aside class="bc-toc" aria-label="Table of contents">
-          <h4>On this page</h4>
+          <p style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--bc-text-muted);margin:0 0 10px;">On this page</p>
           ${article.sections.map((s) => `<a href="#sec-${esc(s.id)}" data-scroll-to="sec-${esc(s.id)}">${esc(s.heading)}</a>`).join('')}
           ${
             article.relatedTools?.length
-              ? `<h4 style="margin-top:20px;">Related free tools</h4>
+              ? `<p style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--bc-text-muted);margin:20px 0 10px;">Related free tools</p>
                  ${article.relatedTools.map((tl) => `<a href="${tl.href}" style="color:var(--bc-primary-text);font-weight:600;">${esc(tl.label)} →</a>`).join('')}`
               : ''
           }
@@ -239,12 +244,22 @@ export function renderArticlePage(state, slug) {
           <div class="bc-callout" style="margin-top:36px;">
             <strong>Educational Note:</strong> This guide is provided for general business literacy and is not formal tax or legal advice. Always verify current GST rules, HSN/SAC rates, and compliance obligations with your Chartered Accountant or official CBIC notifications.
           </div>
+          <div class="bc-tool-panel" style="margin-top:28px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;">
+            <div style="max-width:460px;">
+              <h2 style="font-size:1.15rem;margin:0 0 6px;">Put this guide into practice — free</h2>
+              <p class="bc-text-sm bc-text-muted" style="margin:0;line-height:1.55;">No watermark, no compulsory signup for standalone tools, and data stays in your browser by default.</p>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;">
+              ${primaryTool ? `<a href="${primaryTool.href}" class="bc-btn bc-btn-primary bc-btn-sm">${esc(primaryTool.label)} ${icon('arrowRight', 14)}</a>` : ''}
+              <a href="${startHref}" class="bc-btn bc-btn-secondary bc-btn-sm">Open BillCraft Free</a>
+            </div>
+          </div>
           <div style="margin-top:24px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
             <button type="button" class="bc-btn bc-btn-secondary bc-btn-sm" id="article-share-btn" data-share-slug="${esc(article.slug)}" data-share-title="${esc(article.title)}">${icon('share', 14)} Share this guide</button>
             <a href="#/contact" class="bc-btn bc-btn-ghost bc-btn-sm">${icon('mail', 14)} Suggest an edit or question</a>
           </div>
           <div style="margin-top:28px;padding-top:24px;border-top:1px solid var(--bc-border);">
-            <h3 style="margin-top:0;">Continue learning</h3>
+            <h2 style="font-size:1.15rem;margin:0 0 12px;">Continue learning</h2>
             <div style="display:flex;flex-wrap:wrap;gap:12px;">
               ${others.map((o) => `<a href="#/learn/${o.slug}" class="bc-btn bc-btn-secondary bc-btn-sm">${esc(o.title)}</a>`).join('')}
             </div>
@@ -1344,7 +1359,7 @@ export function bindPublicPageEvents(root, ctx, pageKey = '') {
         return;
       }
       partnerPrepared = buildPartnerEnquiryMailto(check.clean);
-      trackEvent('partner_enquiry_prepared', { orgType: check.clean.orgType });
+      trackEvent('partner_enquiry_prepared', { org_type: check.clean.orgType });
       ctx.toast?.('Partnership email draft prepared! Click "Open Email App" and press Send.', 'success');
       ctx.rerender();
     });
