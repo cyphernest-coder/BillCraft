@@ -128,7 +128,7 @@ export function bindAutomationEvents(root, ctx) {
           discountValue: 0,
           template: s.business.template || 'studio',
           printFormat: s.business.printFormat || 'a4',
-          accentColor: s.business.accentColor || '#059669',
+          accentColor: s.business.accentColor || '#2563eb',
           items,
           payments: [],
           notes: rec.notes || s.business.defaultNotes || '',

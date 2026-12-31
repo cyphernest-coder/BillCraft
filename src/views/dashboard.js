@@ -312,7 +312,7 @@ export function bindDashboardEvents(root, ctx) {
           discountValue: 0,
           template: st.business.template || 'studio',
           printFormat: st.business.printFormat || 'a4',
-          accentColor: st.business.accentColor || '#059669',
+          accentColor: st.business.accentColor || '#2563eb',
           items: [
             { id: uid('it'), catalogItemId: '', description: 'Website Design & Development (Sample)', hsn: '998314', qty: 1, rate: cur === 'INR' ? 25000 : 800, discountPct: 0, taxRate: '' },
             { id: uid('it'), catalogItemId: '', description: 'Monthly Maintenance Support (Sample)', hsn: '998313', qty: 1, rate: cur === 'INR' ? 5000 : 200, discountPct: 0, taxRate: '' },

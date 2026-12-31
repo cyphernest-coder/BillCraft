@@ -127,7 +127,7 @@ export function defaultBusiness() {
     nextCreditNoteSeq: 1,
     nextDebitNoteSeq: 1,
     nextChallanSeq: 1,
-    accentColor: '#059669',
+    accentColor: '#2563eb',
     template: 'studio',
     printFormat: 'a4', // 'a4' | 'a5' | 'thermal'
     logoDataUrl: '',

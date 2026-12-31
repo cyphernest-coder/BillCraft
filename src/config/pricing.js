@@ -113,6 +113,7 @@ export const APP_CONFIG = {
   },
 
   accentColors: [
+    { name: 'Blue', value: '#2563eb' },
     { name: 'Emerald', value: '#059669' },
     { name: 'Ocean', value: '#0284c7' },
     { name: 'Indigo', value: '#4f46e5' },

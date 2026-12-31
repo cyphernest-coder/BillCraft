@@ -54,7 +54,7 @@ function makeNewDraft(state, type = 'invoice', clientId = '') {
     discountValue: 0,
     template: b.template || 'studio',
     printFormat: b.printFormat || 'a4',
-    accentColor: b.accentColor || '#059669',
+    accentColor: b.accentColor || '#2563eb',
     items: [
       { id: uid('it'), catalogItemId: '', description: '', hsn: b.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' },
     ],

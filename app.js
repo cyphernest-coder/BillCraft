@@ -1001,6 +1001,7 @@ const APP_CONFIG = {
   },
 
   accentColors: [
+    { name: 'Blue', value: '#2563eb' },
     { name: 'Emerald', value: '#059669' },
     { name: 'Ocean', value: '#0284c7' },
     { name: 'Indigo', value: '#4f46e5' },
@@ -3294,7 +3295,7 @@ function defaultBusiness() {
     nextCreditNoteSeq: 1,
     nextDebitNoteSeq: 1,
     nextChallanSeq: 1,
-    accentColor: '#059669',
+    accentColor: '#2563eb',
     template: 'studio',
     printFormat: 'a4', // 'a4' | 'a5' | 'thermal'
     logoDataUrl: '',
@@ -6252,7 +6253,7 @@ function bindAutomationEvents(root, ctx) {
           discountValue: 0,
           template: s.business.template || 'studio',
           printFormat: s.business.printFormat || 'a4',
-          accentColor: s.business.accentColor || '#059669',
+          accentColor: s.business.accentColor || '#2563eb',
           items,
           payments: [],
           notes: rec.notes || s.business.defaultNotes || '',
@@ -6343,7 +6344,7 @@ function makeNewDraft(state, type = 'invoice', clientId = '') {
     discountValue: 0,
     template: b.template || 'studio',
     printFormat: b.printFormat || 'a4',
-    accentColor: b.accentColor || '#059669',
+    accentColor: b.accentColor || '#2563eb',
     items: [
       { id: uid('it'), catalogItemId: '', description: '', hsn: b.defaultHsn || '', qty: 1, rate: 0, discountPct: 0, taxRate: '' },
     ],
@@ -7073,7 +7074,7 @@ function renderDocumentHtml(doc, client, business, opts = {}) {
   const biz = opts.useSnapshot && doc.businessSnapshot ? { ...business, ...doc.businessSnapshot } : business;
   const cli = client || doc.clientSnapshot || null;
   const currency = doc.currency || biz.defaultCurrency || 'INR';
-  const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : biz.accentColor || '#059669';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : biz.accentColor || '#2563eb';
   const template = TEMPLATE_IDS.includes(doc.template) ? doc.template : TEMPLATE_IDS.includes(biz.template) ? biz.template : 'studio';
   const rawFmt = opts.printFormat || doc.printFormat || biz.printFormat || 'a4';
   const printFormat = PRINT_FORMAT_IDS.includes(rawFmt) ? rawFmt : 'a4';
@@ -7447,7 +7448,7 @@ function renderClientStatementHtml(client, documents, business) {
     .join('');
 
   const closing = Math.max(0, billed - credits - paid);
-  const accent = business.accentColor || '#059669';
+  const accent = business.accentColor || '#2563eb';
 
   return `
     <article class="doc-paper doc-tpl-studio" style="--doc-accent:${esc(accent)}">
@@ -9549,7 +9550,7 @@ function bindDashboardEvents(root, ctx) {
           discountValue: 0,
           template: st.business.template || 'studio',
           printFormat: st.business.printFormat || 'a4',
-          accentColor: st.business.accentColor || '#059669',
+          accentColor: st.business.accentColor || '#2563eb',
           items: [
             { id: uid('it'), catalogItemId: '', description: 'Website Design & Development (Sample)', hsn: '998314', qty: 1, rate: cur === 'INR' ? 25000 : 800, discountPct: 0, taxRate: '' },
             { id: uid('it'), catalogItemId: '', description: 'Monthly Maintenance Support (Sample)', hsn: '998313', qty: 1, rate: cur === 'INR' ? 5000 : 200, discountPct: 0, taxRate: '' },
@@ -14828,7 +14829,7 @@ function bindRecurringEvents(root, ctx) {
           discountType: 'percent',
           discountValue: 0,
           template: st.business.template || 'studio',
-          accentColor: st.business.accentColor || '#059669',
+          accentColor: st.business.accentColor || '#2563eb',
           items: JSON.parse(JSON.stringify(rec.items || [])),
           payments: [],
           notes: rec.notes || st.business.defaultNotes || '',
@@ -15888,7 +15889,7 @@ function renderMiniPreview() {
   const isGst = b.defaultTaxMode === 'gst_intra' || b.defaultTaxMode === 'gst_inter';
   const sampleMode = resolveGstMode({ business: b, client: firstClient, placeOfSupply: firstClient.stateCode });
   const rate = b.defaultTaxMode === 'none' ? 0 : Number(b.defaultTaxRate) || 0;
-  const accent = b.accentColor || '#059669';
+  const accent = b.accentColor || '#2563eb';
   const logoSrc = safeUrl(b.logoDataUrl, true);
   const sigSrc = safeUrl(b.signatureDataUrl, true);
   const upiUri = b.upiId ? buildUpiUri({ upiId: b.upiId, payeeName: b.name || 'Your Business', amount: 1000, note: 'Test QR' }) : '';
@@ -17153,7 +17154,7 @@ function convertEntriesToInvoice(entryIds, ctx) {
       discountValue: 0,
       template: b.template || 'studio',
       printFormat: b.printFormat || 'a4',
-      accentColor: b.accentColor || '#059669',
+      accentColor: b.accentColor || '#2563eb',
       items: entries.map((e) => ({
         id: uid('it'),
         description: `${e.task || 'Billable Work'} (${e.date})`,

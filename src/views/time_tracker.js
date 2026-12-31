@@ -174,7 +174,7 @@ function convertEntriesToInvoice(entryIds, ctx) {
       discountValue: 0,
       template: b.template || 'studio',
       printFormat: b.printFormat || 'a4',
-      accentColor: b.accentColor || '#059669',
+      accentColor: b.accentColor || '#2563eb',
       items: entries.map((e) => ({
         id: uid('it'),
         description: `${e.task || 'Billable Work'} (${e.date})`,

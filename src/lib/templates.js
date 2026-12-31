@@ -46,7 +46,7 @@ export function renderDocumentHtml(doc, client, business, opts = {}) {
   const biz = opts.useSnapshot && doc.businessSnapshot ? { ...business, ...doc.businessSnapshot } : business;
   const cli = client || doc.clientSnapshot || null;
   const currency = doc.currency || biz.defaultCurrency || 'INR';
-  const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : biz.accentColor || '#059669';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(doc.accentColor || '') ? doc.accentColor : biz.accentColor || '#2563eb';
   const template = TEMPLATE_IDS.includes(doc.template) ? doc.template : TEMPLATE_IDS.includes(biz.template) ? biz.template : 'studio';
   const rawFmt = opts.printFormat || doc.printFormat || biz.printFormat || 'a4';
   const printFormat = PRINT_FORMAT_IDS.includes(rawFmt) ? rawFmt : 'a4';
@@ -420,7 +420,7 @@ export function renderClientStatementHtml(client, documents, business) {
     .join('');
 
   const closing = Math.max(0, billed - credits - paid);
-  const accent = business.accentColor || '#059669';
+  const accent = business.accentColor || '#2563eb';
 
   return `
     <article class="doc-paper doc-tpl-studio" style="--doc-accent:${esc(accent)}">

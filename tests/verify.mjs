@@ -1240,4 +1240,34 @@ test('Generated /partners/ page, sitemap.xml, and PDF brochure asset are valid a
   assert.equal(pdfHead, '%PDF-', 'Partnership brochure is not a valid PDF file');
 });
 
+test('Invoice editor uses sticky side preview and blue default while preserving saved colors', async () => {
+  const { defaultBusiness } = await import('../src/lib/store.js');
+  const { renderDocumentHtml } = await import('../src/lib/templates.js');
+  const { APP_CONFIG } = await import('../src/config/pricing.js');
+
+  assert.equal(APP_CONFIG.accentColors[0].value, '#2563eb', 'First accent swatch should be Blue #2563eb');
+  assert.ok(APP_CONFIG.accentColors.some((c) => c.value === '#059669'), 'Emerald swatch must remain available');
+  assert.equal(defaultBusiness().accentColor, '#2563eb', 'New businesses must default to Blue #2563eb');
+
+  const htmlDefault = renderDocumentHtml(
+    { id: 't1', type: 'invoice', number: 'INV-1', items: [{ description: 'Item', qty: 1, rate: 100 }] },
+    null,
+    { name: 'Test Biz', defaultCurrency: 'INR' },
+  );
+  assert.ok(htmlDefault.includes('--doc-accent:#2563eb'), 'Default rendered invoice must use blue accent');
+
+  const htmlSaved = renderDocumentHtml(
+    { id: 't2', type: 'invoice', number: 'INV-2', accentColor: '#059669', items: [{ description: 'Item', qty: 1, rate: 100 }] },
+    null,
+    { name: 'Test Biz', defaultCurrency: 'INR', accentColor: '#2563eb' },
+  );
+  assert.ok(htmlSaved.includes('--doc-accent:#059669'), 'Saved invoice accentColor must be preserved');
+
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const css = fs.readFileSync(path.join(rootDir, 'dist', 'styles.css'), 'utf8');
+  assert.ok(css.includes('overflow-x: clip;'), 'body must use overflow-x: clip for reliable sticky positioning');
+  assert.ok(css.includes('.bc-builder-preview-pane') && css.includes('position: sticky;'), 'Preview pane must be sticky');
+  assert.ok(css.includes('overflow-y: auto;'), 'Preview container must allow internal scrolling when taller than viewport');
+});
+
 console.log(`\nAll ${passed} tests passed.\n`);

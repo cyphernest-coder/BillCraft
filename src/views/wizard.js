@@ -50,7 +50,7 @@ function renderMiniPreview() {
   const isGst = b.defaultTaxMode === 'gst_intra' || b.defaultTaxMode === 'gst_inter';
   const sampleMode = resolveGstMode({ business: b, client: firstClient, placeOfSupply: firstClient.stateCode });
   const rate = b.defaultTaxMode === 'none' ? 0 : Number(b.defaultTaxRate) || 0;
-  const accent = b.accentColor || '#059669';
+  const accent = b.accentColor || '#2563eb';
   const logoSrc = safeUrl(b.logoDataUrl, true);
   const sigSrc = safeUrl(b.signatureDataUrl, true);
   const upiUri = b.upiId ? buildUpiUri({ upiId: b.upiId, payeeName: b.name || 'Your Business', amount: 1000, note: 'Test QR' }) : '';

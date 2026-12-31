@@ -148,7 +148,7 @@ export function bindRecurringEvents(root, ctx) {
           discountType: 'percent',
           discountValue: 0,
           template: st.business.template || 'studio',
-          accentColor: st.business.accentColor || '#059669',
+          accentColor: st.business.accentColor || '#2563eb',
           items: JSON.parse(JSON.stringify(rec.items || [])),
           payments: [],
           notes: rec.notes || st.business.defaultNotes || '',

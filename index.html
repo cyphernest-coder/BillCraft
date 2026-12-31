@@ -1190,8 +1190,36 @@ code {
   min-width: 0;
 }
 .bc-builder-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.bc-builder-preview-pane { min-width: 0; container-type: inline-size; container-name: docpane; }
-.bc-preview-sticky { position: sticky; top: 20px; min-width: 0; }
+.bc-builder-preview-pane {
+  position: sticky;
+  top: 18px;
+  align-self: start;
+  max-height: calc(100vh - 36px);
+  max-height: calc(100dvh - 36px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: docpane;
+}
+.bc-preview-sticky {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bc-border-strong) transparent;
+  padding-right: 4px;
+  padding-bottom: 4px;
+}
+.bc-preview-sticky::-webkit-scrollbar { width: 6px; }
+.bc-preview-sticky::-webkit-scrollbar-track { background: transparent; }
+.bc-preview-sticky::-webkit-scrollbar-thumb {
+  background: var(--bc-border-strong);
+  border-radius: 999px;
+}
+.bc-preview-sticky::-webkit-scrollbar-thumb:hover { background: var(--bc-text-soft); }
 
 /* ================= Settings ================= */
 .bc-settings-grid {
@@ -1593,7 +1621,14 @@ code {
 /* ================= Responsive ================= */
 @media (max-width: 1120px) {
   .bc-builder-split { grid-template-columns: 1fr; }
-  .bc-preview-sticky { position: static; }
+  .bc-builder-preview-pane,
+  .bc-preview-sticky-wrap,
+  .bc-preview-sticky {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
   .bc-settings-grid { grid-template-columns: 1fr; }
 }
 
@@ -1751,11 +1786,12 @@ code {
   .bc-app-shell {
     display: block !important;
   }
-  .bc-main, .bc-page, .bc-builder-split, .bc-builder-preview-pane, .bc-preview-sticky, .doc-table-wrap {
+  .bc-main, .bc-page, .bc-builder-split, .bc-builder-preview-pane, .bc-preview-sticky-wrap, .bc-preview-sticky, .doc-table-wrap {
     display: block !important;
     padding: 0 !important;
     margin: 0 !important;
     max-width: none !important;
+    max-height: none !important;
     overflow: visible !important;
     position: static !important;
     container-type: normal !important;
@@ -2454,17 +2490,26 @@ code {
 .doc-tot-rcm { text-decoration: line-through; opacity: 0.72; }
 
 /* Print Format Switcher Toolbar */
-.bc-preview-sticky-wrap { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.bc-preview-sticky-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  max-height: inherit;
+}
 .bc-preview-toolbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  flex-shrink: 0;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--bc-radius-sm);
   background: var(--bc-surface);
   border: 1px solid var(--bc-border);
+  box-shadow: var(--bc-shadow-xs);
 }
 .bc-preview-sticky-wrap .bc-preview-sticky { position: static; }
 
@@ -2882,7 +2927,7 @@ body {
   background: var(--bc-bg);
   color: var(--bc-text);
   transition: background-color var(--bc-dur-med) var(--bc-ease), color var(--bc-dur-med) var(--bc-ease);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 h1, h2, h3, h4 {
@@ -5831,6 +5876,6 @@ code {
         <p><a href="https://cyphernest-coder.github.io/BillCraft/">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
       </main>
     </noscript>
-    <script src="./app.js?v=4811d7fa61"></script>
+    <script src="./app.js?v=57201ec43b"></script>
   </body>
 </html>

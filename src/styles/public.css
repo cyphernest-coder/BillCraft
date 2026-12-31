@@ -179,7 +179,7 @@ body {
   background: var(--bc-bg);
   color: var(--bc-text);
   transition: background-color var(--bc-dur-med) var(--bc-ease), color var(--bc-dur-med) var(--bc-ease);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 h1, h2, h3, h4 {
