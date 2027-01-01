@@ -5,6 +5,26 @@ import { esc } from '../lib/format.js';
 import { icon } from '../lib/icons.js';
 import { bindNavScrollElevation, initScrollReveals } from './motion.js';
 
+export function getAppBasePath() {
+  if (typeof window === 'undefined') return '';
+  const p = window.location.pathname || '/';
+  if (p === '/BillCraft' || p.startsWith('/BillCraft/')) return '/BillCraft/';
+  if (window.location.protocol === 'file:') return '';
+  return '/';
+}
+
+export function appHashHref(hashRoute) {
+  const clean = String(hashRoute || '#/').startsWith('#') ? String(hashRoute) : `#${hashRoute}`;
+  const base = getAppBasePath();
+  return `${base}${clean}`;
+}
+
+function normalizeShellHashLinks(html) {
+  const base = getAppBasePath();
+  if (!base) return html;
+  return html.replace(/href="#\/([^"]*)"/g, (_, rest) => `href="${base}#/${rest}"`);
+}
+
 export function getStartFreeHref(state) {
   const user = getCurrentUser();
   if (!user) return '#/auth?next=/setup';
@@ -19,7 +39,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
 
   const isActive = (p) => (activePath === p || (p !== '/' && activePath.startsWith(p)) ? 'is-active' : '');
 
-  return `
+  return normalizeShellHashLinks(`
     <div class="bc-site">
       <a href="#bc-main-content" class="bc-skip-link">Skip to main content</a>
 
@@ -317,47 +337,82 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
         </div>
       </footer>
     </div>
-  `;
+  `);
 }
 
 export function bindPublicChrome(root, ctx) {
   bindNavScrollElevation(root);
   initScrollReveals(root);
 
-  // Desktop accessible dropdowns
+  // Desktop accessible dropdowns with synchronized hover/click state
   const ddItems = Array.from(root.querySelectorAll('.bc-nav-item-dd'));
-  const closeAllDropdowns = () => {
+  const hoverTimers = new WeakMap();
+  const hoverOpenedAt = new WeakMap();
+  const clickClosed = new WeakSet();
+
+  const clearTimer = (item) => {
+    const tId = hoverTimers.get(item);
+    if (tId) {
+      clearTimeout(tId);
+      hoverTimers.delete(item);
+    }
+  };
+
+  const setDropdownOpen = (item, open) => {
+    clearTimer(item);
+    item.classList.toggle('is-open', open);
+    item.querySelector('.bc-nav-trigger')?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) hoverOpenedAt.delete(item);
+  };
+
+  const closeAllDropdowns = (exceptItem = null) => {
     ddItems.forEach((item) => {
-      item.classList.remove('is-open');
-      item.querySelector('.bc-nav-trigger')?.setAttribute('aria-expanded', 'false');
+      if (item !== exceptItem) {
+        setDropdownOpen(item, false);
+        clickClosed.delete(item);
+      }
     });
   };
 
   ddItems.forEach((item) => {
     const trigger = item.querySelector('.bc-nav-trigger');
-    let hoverTimer = null;
     trigger?.addEventListener('click', (e) => {
       e.stopPropagation();
-      const willOpen = !item.classList.contains('is-open');
-      closeAllDropdowns();
-      if (willOpen) {
-        item.classList.add('is-open');
-        trigger.setAttribute('aria-expanded', 'true');
+      const isOpen = item.classList.contains('is-open');
+      const openedAt = hoverOpenedAt.get(item) || 0;
+      const justHoveredOpen = isOpen && openedAt > 0 && Date.now() - openedAt < 300;
+      closeAllDropdowns(item);
+      if (justHoveredOpen) {
+        // User moved onto the trigger and clicked immediately: keep it open instead of toggling shut.
+        hoverOpenedAt.delete(item);
+        clickClosed.delete(item);
+        setDropdownOpen(item, true);
+      } else if (!isOpen) {
+        clickClosed.delete(item);
+        setDropdownOpen(item, true);
+      } else {
+        clickClosed.add(item);
+        setDropdownOpen(item, false);
       }
     });
     item.addEventListener('mouseenter', () => {
-      clearTimeout(hoverTimer);
-      closeAllDropdowns();
-      item.classList.add('is-open');
-      trigger?.setAttribute('aria-expanded', 'true');
+      if (clickClosed.has(item)) return;
+      clearTimer(item);
+      closeAllDropdowns(item);
+      if (!item.classList.contains('is-open')) {
+        hoverOpenedAt.set(item, Date.now());
+      }
+      setDropdownOpen(item, true);
     });
     item.addEventListener('mouseleave', () => {
-      hoverTimer = setTimeout(() => {
-        item.classList.remove('is-open');
-        trigger?.setAttribute('aria-expanded', 'false');
+      clearTimer(item);
+      const tId = setTimeout(() => {
+        clickClosed.delete(item);
+        setDropdownOpen(item, false);
       }, 140);
+      hoverTimers.set(item, tId);
     });
-    item.querySelectorAll('a').forEach((a) => a.addEventListener('click', closeAllDropdowns));
+    item.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => closeAllDropdowns()));
   });
 
   if (window.__bcDocClickHandler) {

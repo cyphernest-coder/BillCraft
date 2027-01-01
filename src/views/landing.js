@@ -194,8 +194,8 @@ function renderHeroPreviewContent() {
 function renderShowcaseVisual(step) {
   if (step.id === 'invoice') {
     const doc = buildExampleDoc({ template: 'studio', accentColor: '#2563eb' });
-    return `<div style="max-height:390px;overflow:auto;border-radius:12px;">
-      <div style="width:740px;transform:scale(0.68);transform-origin:top left;margin-bottom:-220px;">
+    return `<div class="bc-showcase-doc-wrap">
+      <div class="bc-showcase-doc-inner">
         ${renderDocumentHtml(doc, EXAMPLE_CLIENT, EXAMPLE_BUSINESS, { previewMode: true })}
       </div>
     </div>`;
@@ -209,8 +209,8 @@ function renderShowcaseVisual(step) {
       accentColor: '#0b192c',
       terms: 'Quotation valid for 30 days. Convert to Tax Invoice upon approval.',
     });
-    return `<div style="max-height:390px;overflow:auto;border-radius:12px;">
-      <div style="width:740px;transform:scale(0.68);transform-origin:top left;margin-bottom:-220px;">
+    return `<div class="bc-showcase-doc-wrap">
+      <div class="bc-showcase-doc-inner">
         ${renderDocumentHtml(doc, EXAMPLE_CLIENT, EXAMPLE_BUSINESS, { previewMode: true })}
       </div>
     </div>`;

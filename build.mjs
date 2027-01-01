@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -649,7 +650,32 @@ for (const sp of staticPages) {
   sitemapUrls.push({ loc: pageUrl, priority: sp.priority, changefreq: 'monthly' });
 }
 
-const lastmod = new Date().toISOString().slice(0, 10);
+function getDeterministicLastmod() {
+  const envDate = process.env.BILLCRAFT_LASTMOD;
+  if (envDate && /^\d{4}-\d{2}-\d{2}$/.test(envDate)) return envDate;
+  try {
+    const out = execSync('git log -1 --format=%cs -- src build.mjs assets manifest.webmanifest robots.txt llms.txt', {
+      cwd: rootDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(out)) return out;
+  } catch {
+    // fallback if git is unavailable
+  }
+  const latestMtime = ['src/main.js', 'build.mjs', 'src/styles/public.css']
+    .map((rel) => {
+      try {
+        return fs.statSync(path.join(rootDir, rel)).mtimeMs;
+      } catch {
+        return 0;
+      }
+    })
+    .reduce((a, b) => Math.max(a, b), 0);
+  return (latestMtime ? new Date(latestMtime) : new Date()).toISOString().slice(0, 10);
+}
+
+const lastmod = getDeterministicLastmod();
 const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${sitemapUrls
@@ -666,6 +692,20 @@ ${sitemapUrls
 `;
 fs.writeFileSync(path.join(distDir, 'sitemap.xml'), sitemapXml, 'utf8');
 
+// Copy root static assets into dist/ so Firebase Hosting (firebase.json -> public: "dist")
+// serves favicons, OG image, partnership PDF, manifest, robots.txt, and llms.txt cleanly.
+const staticAssetFiles = ['manifest.webmanifest', 'robots.txt', 'llms.txt', 'googlea0cfe3c6ca4ce23b.html'];
+for (const file of staticAssetFiles) {
+  const srcPath = path.join(rootDir, file);
+  if (fs.existsSync(srcPath)) {
+    fs.copyFileSync(srcPath, path.join(distDir, file));
+  }
+}
+const assetsSrcDir = path.join(rootDir, 'assets');
+if (fs.existsSync(assetsSrcDir)) {
+  fs.cpSync(assetsSrcDir, path.join(distDir, 'assets'), { recursive: true });
+}
+
 // GitHub Pages SPA 404 handler: redirects direct workspace/app routes cleanly into #/<route>
 // and shows a branded recovery page for unknown URLs.
 const spa404Html = `<!doctype html>
@@ -674,7 +714,7 @@ const spa404Html = `<!doctype html>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
-    <title>Redirecting — BillCraft</title>
+    <title>Page Not Found — BillCraft</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/BillCraft/assets/favicon-32.png" />
     <style>
       :root { color-scheme: light; }

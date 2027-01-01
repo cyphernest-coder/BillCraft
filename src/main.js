@@ -21,6 +21,7 @@ import {
 } from './lib/store.js';
 import { recordVisitAttribution, trackEvent } from './lib/analytics.js';
 import { canUseCloudSync, getSyncStatus, isAutoSyncEnabled, pushWorkspaceToCloud } from './lib/cloud_sync.js';
+import { bindPublicChrome, renderPublicShell } from './components/public_chrome.js';
 import { setPageMeta } from './components/seo.js';
 import { getArticleBySlug } from './data/articles.js';
 import { bindAssistantEvents, renderAssistantView } from './views/assistant.js';
@@ -644,6 +645,53 @@ function renderInner(root) {
     });
     root.innerHTML = renderAuthView(params);
     bindAuthEvents(root, ctx, params);
+    return;
+  }
+
+  const KNOWN_PROTECTED_ROUTES = new Set([
+    '/setup',
+    '/dashboard',
+    '/documents',
+    '/builder',
+    '/clients',
+    '/payments',
+    '/time',
+    '/catalog',
+    '/expenses',
+    '/suppliers',
+    '/gst-report',
+    '/reports',
+    '/assistant',
+    '/automation',
+    '/recurring',
+    '/settings',
+    '/help',
+  ]);
+
+  if (!KNOWN_PROTECTED_ROUTES.has(path)) {
+    setPageMeta({
+      title: 'Page Not Found — BillCraft',
+      description: 'The requested page could not be found on BillCraft.',
+      noindex: true,
+    });
+    const notFoundHtml = `
+      <section class="bc-section" style="padding:72px 0 88px;">
+        <div class="bc-container" style="max-width:600px;text-align:center;">
+          <div style="display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;border-radius:16px;background:var(--bc-primary-soft);color:var(--bc-primary-text);font-weight:800;font-size:20px;margin-bottom:20px;" aria-hidden="true">404</div>
+          <h1 style="font-size:clamp(28px,4vw,38px);margin:0 0 12px;letter-spacing:-0.02em;">Page not found</h1>
+          <p class="bc-text-muted" style="font-size:15px;line-height:1.65;margin:0 0 28px;">
+            We couldn&apos;t find <code>${esc(path)}</code> on BillCraft. Your invoices and workspace data remain safe in your browser.
+          </p>
+          <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;">
+            <a href="#/" class="bc-btn bc-btn-primary">Go to Home ${icon('arrowRight', 15)}</a>
+            <a href="#/tools" class="bc-btn bc-btn-secondary">Free Tools</a>
+            <a href="${isAuthenticated() ? '#/dashboard' : '#/auth?next=/dashboard'}" class="bc-btn bc-btn-ghost">${isAuthenticated() ? 'Open Workspace' : 'Sign In'}</a>
+          </div>
+        </div>
+      </section>
+    `;
+    root.innerHTML = renderPublicShell({ state: getState(), activePath: '', contentHtml: notFoundHtml });
+    bindPublicChrome(root, ctx);
     return;
   }
 

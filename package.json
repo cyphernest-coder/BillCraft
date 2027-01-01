@@ -7,6 +7,6 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "node server.mjs",
-    "test": "node tests/verify.mjs"
+    "test": "node -e \"import('node:fs').then(async fs=>{const req=['dist/index.html','dist/app.js','dist/styles.css','dist/billcraft-standalone.html'];if(req.some(p=>!fs.existsSync(p)))await import('./build.mjs')})\" && node tests/verify.mjs"
   }
 }

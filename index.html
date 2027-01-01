@@ -5855,6 +5855,144 @@ code {
   box-shadow: var(--bc-shadow-xs);
 }
 
+/* ================= Responsive Walkthrough & Public Tables ================= */
+.bc-showcase-doc-wrap {
+  max-height: 390px;
+  overflow: auto;
+  border-radius: 12px;
+}
+.bc-showcase-doc-inner {
+  width: 740px;
+  transform: scale(0.68);
+  transform-origin: top left;
+  margin-bottom: -220px;
+}
+
+@media (max-width: 768px) {
+  .bc-showcase-doc-wrap {
+    max-height: 460px;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .bc-showcase-doc-inner {
+    width: 100%;
+    transform: none;
+    margin-bottom: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .bc-table-stack {
+    border-collapse: separate;
+    border-spacing: 0;
+    min-width: 0;
+    width: 100%;
+  }
+  .bc-table-stack thead {
+    display: none;
+  }
+  .bc-table-stack tbody,
+  .bc-table-stack tr,
+  .bc-table-stack td {
+    display: block;
+    width: 100%;
+  }
+  .bc-table-stack tbody tr {
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    border: 1px solid var(--bc-border);
+    border-radius: var(--bc-radius);
+    background: var(--bc-surface);
+  }
+  .bc-table-stack tbody tr:last-child {
+    margin-bottom: 0;
+  }
+  .bc-table-stack tbody td {
+    border: 0;
+    padding: 4px 0;
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.5;
+  }
+  .bc-table-stack tbody td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--bc-text-soft);
+    margin-bottom: 2px;
+  }
+
+  .bc-demo-table-wrap {
+    overflow-x: hidden;
+  }
+  .bc-demo-table {
+    min-width: 0;
+    width: 100%;
+  }
+  .bc-demo-table thead {
+    display: none;
+  }
+  .bc-demo-table tbody,
+  .bc-demo-table tr,
+  .bc-demo-table td {
+    display: block;
+    width: 100%;
+  }
+  .bc-demo-table tbody tr {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--bc-border-subtle);
+  }
+  .bc-demo-table tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 3px 0;
+    border: 0;
+    text-align: right;
+  }
+  .bc-demo-table tbody td::before {
+    content: attr(data-label);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--bc-text-soft);
+    text-align: left;
+    flex-shrink: 0;
+  }
+  .bc-demo-table tbody td:first-child {
+    display: block;
+    text-align: left;
+    font-weight: 600;
+    padding-bottom: 5px;
+  }
+  .bc-demo-table tbody td:first-child::before {
+    display: none;
+  }
+  .bc-demo-table tbody tr.is-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    background: var(--bc-surface-2);
+  }
+  .bc-demo-table tbody tr.is-summary td {
+    display: inline;
+    width: auto;
+    padding: 0;
+    text-align: left;
+    font-weight: 600;
+  }
+  .bc-demo-table tbody tr.is-summary td::before {
+    display: none;
+  }
+  .bc-demo-table tbody tr.is-summary td:last-child {
+    text-align: right;
+    white-space: nowrap;
+  }
+}
 </style>
     
   </head>
@@ -5876,6 +6014,6 @@ code {
         <p><a href="https://cyphernest-coder.github.io/BillCraft/">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
       </main>
     </noscript>
-    <script src="./app.js?v=12d57217c2"></script>
+    <script src="./app.js?v=897e85af17"></script>
   </body>
 </html>

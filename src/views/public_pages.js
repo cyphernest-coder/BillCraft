@@ -350,14 +350,14 @@ export function renderPrivacyPage(state) {
         <div class="bc-tool-panel" style="margin-top:32px;">
           <h2 style="font-size:20px;margin:0 0 14px;">External Services Used by BillCraft</h2>
           <div class="bc-table-wrap">
-            <table class="bc-table">
+            <table class="bc-table bc-table-stack">
               <thead><tr><th>Service</th><th>Status</th><th>Purpose &amp; Data Scope</th></tr></thead>
               <tbody>
-                <tr><td><strong>Firebase Authentication</strong></td><td><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isFirebaseConfigured() ? 'Active' : 'Local Mode'}</span></td><td>Live Google Sign-In &amp; Cloud Email/Password accounts (<code>billcraft-b1368</code>). Public client config lives in <code>src/config/pricing.js</code>. Offline <code>PBKDF2-SHA256</code> local mode is available as a fallback.</td></tr>
-                <tr><td><strong>Firebase Cloud Firestore</strong></td><td><span class="bc-badge bc-badge-neutral">Opt-In Only</span></td><td>Optional cross-device sync only when a verified Google or Cloud Email user explicitly turns it on in Settings, subject to Firestore security rules (900 KB cap per business).</td></tr>
-                <tr><td><strong>EmailJS</strong></td><td><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isEmailJsConfigured() ? 'Active' : 'Not Configured'}</span></td><td>Sends one-time welcome email and 6-digit signup OTP code (name, email, OTP/app URL). Never receives invoice contents.</td></tr>
-                <tr><td><strong>Google Tag (GTM-PVPF2HDN)</strong></td><td><span class="bc-badge bc-badge-neutral">Loaded in Head</span></td><td>Site-level tag configured in the repository HTML header. BillCraft never pushes invoice records, GSTINs, or client financial values to analytics.</td></tr>
-                <tr><td><strong>Google Fonts</strong></td><td><span class="bc-badge bc-badge-neutral">Optional CDN</span></td><td>Loads Inter, Plus Jakarta Sans &amp; JetBrains Mono with automatic system font fallbacks if offline.</td></tr>
+                <tr><td data-label="Service"><strong>Firebase Authentication</strong></td><td data-label="Status"><span class="bc-badge ${isFirebaseConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isFirebaseConfigured() ? 'Active' : 'Local Mode'}</span></td><td data-label="Purpose & Data Scope">Live Google Sign-In &amp; Cloud Email/Password accounts (<code>billcraft-b1368</code>). Public client config lives in <code>src/config/pricing.js</code>. Offline <code>PBKDF2-SHA256</code> local mode is available as a fallback.</td></tr>
+                <tr><td data-label="Service"><strong>Firebase Cloud Firestore</strong></td><td data-label="Status"><span class="bc-badge bc-badge-neutral">Opt-In Only</span></td><td data-label="Purpose & Data Scope">Optional cross-device sync only when a verified Google or Cloud Email user explicitly turns it on in Settings, subject to Firestore security rules (900 KB cap per business).</td></tr>
+                <tr><td data-label="Service"><strong>EmailJS</strong></td><td data-label="Status"><span class="bc-badge ${isEmailJsConfigured() ? 'bc-badge-paid' : 'bc-badge-neutral'}">${isEmailJsConfigured() ? 'Active' : 'Not Configured'}</span></td><td data-label="Purpose & Data Scope">Sends one-time welcome email and 6-digit signup OTP code (name, email, OTP/app URL). Never receives invoice contents.</td></tr>
+                <tr><td data-label="Service"><strong>Google Tag (GTM-PVPF2HDN)</strong></td><td data-label="Status"><span class="bc-badge bc-badge-neutral">Loaded in Head</span></td><td data-label="Purpose & Data Scope">Site-level tag configured in the repository HTML header. BillCraft never pushes invoice records, GSTINs, or client financial values to analytics.</td></tr>
+                <tr><td data-label="Service"><strong>Google Fonts</strong></td><td data-label="Status"><span class="bc-badge bc-badge-neutral">Optional CDN</span></td><td data-label="Purpose & Data Scope">Loads Inter, Plus Jakarta Sans &amp; JetBrains Mono with automatic system font fallbacks if offline.</td></tr>
               </tbody>
             </table>
           </div>
@@ -847,26 +847,26 @@ export function renderPartnersPage(state) {
                 .map(
                   (it) => `
                   <tr>
-                    <td>${esc(it.description)}</td>
-                    <td><code>${esc(it.hsn)}</code></td>
-                    <td class="is-num">${esc(it.qty)}</td>
-                    <td class="is-num">${esc(formatMoney(it.rate, 'INR'))}</td>
-                    <td class="is-num">${esc(it.taxRate)}%</td>
-                    <td class="is-num">${esc(formatMoney(it.qty * it.rate, 'INR'))}</td>
+                    <td data-label="Description">${esc(it.description)}</td>
+                    <td data-label="HSN / SAC"><code>${esc(it.hsn)}</code></td>
+                    <td class="is-num" data-label="Qty">${esc(it.qty)}</td>
+                    <td class="is-num" data-label="Rate">${esc(formatMoney(it.rate, 'INR'))}</td>
+                    <td class="is-num" data-label="GST %">${esc(it.taxRate)}%</td>
+                    <td class="is-num" data-label="Line Base">${esc(formatMoney(it.qty * it.rate, 'INR'))}</td>
                   </tr>`,
                 )
                 .join('')}
-              <tr>
-                <td colspan="5" class="is-num">Subtotal (Taxable Value)</td>
-                <td class="is-num">${esc(formatMoney(sampleTotals.subtotal, 'INR'))}</td>
+              <tr class="is-summary">
+                <td colspan="5" class="is-num" data-label="Label">Subtotal (Taxable Value)</td>
+                <td class="is-num" data-label="Value">${esc(formatMoney(sampleTotals.subtotal, 'INR'))}</td>
               </tr>
-              <tr>
-                <td colspan="5" class="is-num">CGST (9%) + SGST (9%)</td>
-                <td class="is-num">${esc(formatMoney(sampleTotals.cgst, 'INR'))} + ${esc(formatMoney(sampleTotals.sgst, 'INR'))}</td>
+              <tr class="is-summary">
+                <td colspan="5" class="is-num" data-label="Label">CGST (9%) + SGST (9%)</td>
+                <td class="is-num" data-label="Value">${esc(formatMoney(sampleTotals.cgst, 'INR'))} + ${esc(formatMoney(sampleTotals.sgst, 'INR'))}</td>
               </tr>
-              <tr class="is-total">
-                <td colspan="5" class="is-num">Total Payable (INR)</td>
-                <td class="is-num">${esc(formatMoney(sampleTotals.total, 'INR'))}</td>
+              <tr class="is-total is-summary">
+                <td colspan="5" class="is-num" data-label="Label">Total Payable (INR)</td>
+                <td class="is-num" data-label="Value">${esc(formatMoney(sampleTotals.total, 'INR'))}</td>
               </tr>
             </tbody>
           </table>

@@ -1270,4 +1270,75 @@ test('Invoice editor uses sticky side preview and blue default while preserving 
   assert.ok(css.includes('overflow-y: auto;'), 'Preview container must allow internal scrolling when taller than viewport');
 });
 
+// Audit remediation regression tests
+test('dist/ includes all static assets required by Firebase Hosting', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  for (const rel of [
+    'manifest.webmanifest',
+    'robots.txt',
+    'llms.txt',
+    'googlea0cfe3c6ca4ce23b.html',
+    'assets/favicon-32.png',
+    'assets/apple-touch-icon.png',
+    'assets/og-image.png',
+    'assets/billcraft-partnership-overview.pdf',
+  ]) {
+    const full = path.join(rootDir, 'dist', rel);
+    assert.ok(fs.existsSync(full), `Missing dist/${rel}`);
+    assert.ok(fs.statSync(full).size > 0, `Empty dist/${rel}`);
+  }
+});
+
+test('404.html title is accurate and unknown hash routes render Not Found page', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const html404 = fs.readFileSync(path.join(rootDir, 'dist', '404.html'), 'utf8');
+  assert.ok(html404.includes('<title>Page Not Found — BillCraft</title>'), '404.html title must not say Redirecting');
+  assert.ok(!html404.includes('<title>Redirecting — BillCraft</title>'));
+
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'src', 'main.js'), 'utf8');
+  assert.ok(mainSrc.includes('import { bindPublicChrome, renderPublicShell }'), 'src/main.js must import public chrome helpers for 404 page');
+  assert.ok(mainSrc.includes('KNOWN_PROTECTED_ROUTES'), 'src/main.js must whitelist known protected routes');
+  assert.ok(mainSrc.includes("title: 'Page Not Found — BillCraft'"), 'Unknown hash routes must set Page Not Found title');
+  assert.ok(mainSrc.includes("Page not found"), 'Unknown hash routes must render Page not found UI');
+});
+
+test('Public navigation normalizes subpath hash links and synchronizes dropdown state', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const chromeSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'public_chrome.js'), 'utf8');
+  assert.ok(chromeSrc.includes('export function getAppBasePath()'), 'Missing getAppBasePath helper');
+  assert.ok(chromeSrc.includes('normalizeShellHashLinks'), 'Shell must normalize relative #/ links for subpaths');
+  assert.ok(chromeSrc.includes('setDropdownOpen'), 'Dropdowns must use unified aria-expanded/is-open setter');
+  assert.ok(chromeSrc.includes('clickClosed'), 'Dropdowns must suppress hover reopen immediately after click-close');
+});
+
+test('Homepage walkthrough, Privacy, and Partners tables include mobile responsive styles and labels', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const landingSrc = fs.readFileSync(path.join(rootDir, 'src', 'views', 'landing.js'), 'utf8');
+  const pagesSrc = fs.readFileSync(path.join(rootDir, 'src', 'views', 'public_pages.js'), 'utf8');
+  const publicCss = fs.readFileSync(path.join(rootDir, 'src', 'styles', 'public.css'), 'utf8');
+
+  assert.ok(landingSrc.includes('bc-showcase-doc-wrap'), 'Walkthrough preview must use responsive wrapper class');
+  assert.ok(pagesSrc.includes('bc-table bc-table-stack'), 'Privacy services table must use bc-table-stack');
+  assert.ok(pagesSrc.includes('data-label="Purpose & Data Scope"'), 'Privacy table cells must carry data-label');
+  assert.ok(pagesSrc.includes('class="is-total is-summary"'), 'Partners summary rows must use is-summary');
+  assert.ok(publicCss.includes('.bc-showcase-doc-inner'), 'Missing responsive walkthrough inner style');
+  assert.ok(publicCss.includes('.bc-table-stack tbody td::before'), 'Missing stacked privacy table mobile CSS');
+  assert.ok(publicCss.includes('.bc-demo-table tbody tr.is-summary'), 'Missing stacked partners summary mobile CSS');
+});
+
+test('Sitemap lastmod is valid YYYY-MM-DD and package.json test avoids duplicate builds', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const sm = fs.readFileSync(path.join(rootDir, 'dist', 'sitemap.xml'), 'utf8');
+  const dates = [...sm.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]);
+  assert.ok(dates.length >= 25, 'Expected sitemap lastmod entries');
+  for (const d of dates) {
+    assert.match(d, /^\d{4}-\d{2}-\d{2}$/, `Invalid lastmod format: ${d}`);
+  }
+  assert.equal(new Set(dates).size, 1, 'Sitemap lastmod dates should be consistent');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  assert.ok(pkg.scripts.test.includes('existsSync'), 'package.json test script should skip build when dist/ exists');
+  assert.ok(pkg.scripts.test.includes('build.mjs'), 'package.json test script should auto-build on fresh clone');
+});
+
 console.log(`\nAll ${passed} tests passed.\n`);
