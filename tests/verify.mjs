@@ -1341,4 +1341,21 @@ test('Sitemap lastmod is valid YYYY-MM-DD and package.json test avoids duplicate
   assert.ok(pkg.scripts.test.includes('build.mjs'), 'package.json test script should auto-build on fresh clone');
 });
 
+test('Button variants maintain high contrast, safe :visited specificity, and nested icon visibility', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const fullCss = fs.readFileSync(path.join(rootDir, 'dist', 'styles.css'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'dist', 'index.html'), 'utf8');
+  const inlineCss = (indexHtml.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
+
+  for (const [label, css] of [['dist/styles.css', fullCss], ['dist/index.html inline CSS', inlineCss]]) {
+    assert.ok(!/(^|[};])a:visited\{color:inherit/.test(css), `${label} must not use high-specificity a:visited{color:inherit}`);
+    assert.ok(css.includes(':where(a,a:visited)'), `${label} must use zero-specificity :where(a,a:visited)`);
+    assert.ok(/\.bc-btn-primary,\.bc-btn-primary:visited\{[^}]*background:#2563eb;[^}]*color:#ffffff/.test(css), `${label} primary button must keep white text on blue`);
+    assert.ok(/\.bc-btn-emerald,\.bc-btn-emerald:visited\{[^}]*background:#047857;[^}]*color:#ffffff/.test(css), `${label} emerald button must keep WCAG AA white text`);
+    assert.ok(/\.bc-btn-secondary,\.bc-btn-secondary:visited\{[^}]*color:var\(--bc-text\)/.test(css), `${label} secondary button must set explicit text color`);
+    assert.ok(/\.bc-btn>span,\.bc-btn>svg,\.bc-btn \.bc-icon\{color:inherit/.test(css), `${label} must keep nested button spans/icons inheriting button color`);
+  }
+  assert.ok(/\.bc-btn-danger,\.bc-btn-danger:visited\{[^}]*background:#dc2626;[^}]*color:#ffffff/.test(fullCss), 'dist/styles.css danger button must keep WCAG AA white text');
+});
+
 console.log(`\nAll ${passed} tests passed.\n`);

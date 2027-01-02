@@ -187,13 +187,9 @@ h1, h2, h3, h4 {
   letter-spacing: -0.025em;
 }
 
-a {
+:where(a, a:visited) {
   color: inherit;
   text-decoration: none;
-}
-
-a:visited {
-  color: inherit;
 }
 
 button, input, select, textarea {
@@ -292,57 +288,74 @@ code {
 }
 .bc-btn:disabled,
 .bc-btn[aria-disabled="true"] {
-  opacity: 0.55;
+  opacity: 0.58;
   cursor: not-allowed;
   box-shadow: none;
   transform: none;
 }
-.bc-btn-primary {
-  background: var(--bc-primary);
+.bc-btn > span,
+.bc-btn > svg,
+.bc-btn .bc-icon {
+  color: inherit;
+}
+.bc-btn-primary,
+.bc-btn-primary:visited {
+  background: #2563eb;
   color: #ffffff;
   box-shadow: var(--bc-shadow-btn);
 }
 .bc-btn-primary:hover:not(:disabled) {
-  background: var(--bc-primary-hover);
+  background: #1d4ed8;
+  color: #ffffff;
   box-shadow: var(--bc-shadow-btn-hover);
   transform: translateY(-1px);
 }
 .bc-btn-primary:active:not(:disabled) {
-  background: var(--bc-primary-active);
+  background: #1e40af;
+  color: #ffffff;
   transform: translateY(0.5px) scale(0.99);
 }
-.bc-btn-navy {
+.bc-btn-navy,
+.bc-btn-navy:visited {
   background: var(--bc-navy-900);
   color: #ffffff;
   box-shadow: var(--bc-shadow-btn);
 }
 .bc-btn-navy:hover:not(:disabled) {
   background: var(--bc-navy-800);
+  color: #ffffff;
   transform: translateY(-1px);
 }
-[data-theme="dark"] .bc-btn-navy {
+[data-theme="dark"] .bc-btn-navy,
+[data-theme="dark"] .bc-btn-navy:visited {
   background: #f1f5f9;
   color: #0b192c;
 }
 [data-theme="dark"] .bc-btn-navy:hover:not(:disabled) {
   background: #ffffff;
+  color: #0b192c;
 }
-.bc-btn-emerald {
-  background: var(--bc-emerald);
+.bc-btn-emerald,
+.bc-btn-emerald:visited {
+  background: #047857;
   color: #ffffff;
-  box-shadow: 0 1px 2px rgba(5, 150, 105, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  box-shadow: 0 1px 2px rgba(4, 120, 87, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 .bc-btn-emerald:hover:not(:disabled) {
-  background: var(--bc-emerald-hover);
+  background: #065f46;
+  color: #ffffff;
   transform: translateY(-1px);
 }
-.bc-btn-secondary {
+.bc-btn-secondary,
+.bc-btn-secondary:visited {
   background: var(--bc-surface);
+  color: var(--bc-text);
   border: 1px solid var(--bc-border-strong);
   box-shadow: var(--bc-shadow-xs);
 }
 .bc-btn-secondary:hover:not(:disabled) {
   background: var(--bc-surface-2);
+  color: var(--bc-text);
   border-color: var(--bc-text-soft);
 }
 .bc-btn-lg {
