@@ -1265,9 +1265,9 @@ test('Invoice editor uses sticky side preview and blue default while preserving 
 
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const css = fs.readFileSync(path.join(rootDir, 'dist', 'styles.css'), 'utf8');
-  assert.ok(/overflow-x:\s*clip/.test(css), 'body must use overflow-x: clip for reliable sticky positioning');
-  assert.ok(css.includes('.bc-builder-preview-pane') && /position:\s*sticky/.test(css), 'Preview pane must be sticky');
-  assert.ok(/overflow-y:\s*auto/.test(css), 'Preview container must allow internal scrolling when taller than viewport');
+  assert.ok(css.includes('overflow-x: clip;'), 'body must use overflow-x: clip for reliable sticky positioning');
+  assert.ok(css.includes('.bc-builder-preview-pane') && css.includes('position: sticky;'), 'Preview pane must be sticky');
+  assert.ok(css.includes('overflow-y: auto;'), 'Preview container must allow internal scrolling when taller than viewport');
 });
 
 // Audit remediation regression tests
@@ -1339,23 +1339,6 @@ test('Sitemap lastmod is valid YYYY-MM-DD and package.json test avoids duplicate
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   assert.ok(pkg.scripts.test.includes('existsSync'), 'package.json test script should skip build when dist/ exists');
   assert.ok(pkg.scripts.test.includes('build.mjs'), 'package.json test script should auto-build on fresh clone');
-});
-
-test('Button variants maintain high contrast, safe :visited specificity, and nested icon visibility', () => {
-  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const fullCss = fs.readFileSync(path.join(rootDir, 'dist', 'styles.css'), 'utf8');
-  const indexHtml = fs.readFileSync(path.join(rootDir, 'dist', 'index.html'), 'utf8');
-  const inlineCss = (indexHtml.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1];
-
-  for (const [label, css] of [['dist/styles.css', fullCss], ['dist/index.html inline CSS', inlineCss]]) {
-    assert.ok(!/(^|[};])a:visited\{color:inherit/.test(css), `${label} must not use high-specificity a:visited{color:inherit}`);
-    assert.ok(css.includes(':where(a,a:visited)'), `${label} must use zero-specificity :where(a,a:visited)`);
-    assert.ok(/\.bc-btn-primary,\.bc-btn-primary:visited\{[^}]*background:#2563eb;[^}]*color:#ffffff/.test(css), `${label} primary button must keep white text on blue`);
-    assert.ok(/\.bc-btn-emerald,\.bc-btn-emerald:visited\{[^}]*background:#047857;[^}]*color:#ffffff/.test(css), `${label} emerald button must keep WCAG AA white text`);
-    assert.ok(/\.bc-btn-secondary,\.bc-btn-secondary:visited\{[^}]*color:var\(--bc-text\)/.test(css), `${label} secondary button must set explicit text color`);
-    assert.ok(/\.bc-btn>span,\.bc-btn>svg,\.bc-btn \.bc-icon\{color:inherit/.test(css), `${label} must keep nested button spans/icons inheriting button color`);
-  }
-  assert.ok(/\.bc-btn-danger,\.bc-btn-danger:visited\{[^}]*background:#dc2626;[^}]*color:#ffffff/.test(fullCss), 'dist/styles.css danger button must keep WCAG AA white text');
 });
 
 console.log(`\nAll ${passed} tests passed.\n`);

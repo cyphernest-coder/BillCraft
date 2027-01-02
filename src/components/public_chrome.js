@@ -46,7 +46,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
       <header class="bc-nav bc-no-print" role="banner">
         <div class="bc-container bc-nav-inner">
           <div class="bc-nav-left">
-            <a href="#/" class="bc-brand">
+            <a href="#/" class="bc-brand" aria-label="BillCraft Home">
               <span class="bc-nav-brand-icon">${icon('logo', 34)}</span>
               <span class="bc-brand-wordmark">
                 <strong>Bill<span class="bc-wm-craft">Craft</span></strong>
@@ -61,20 +61,20 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
                   <span>${esc(t('nav.product', lang))}</span>
                   ${icon('chevronDown', 14, 'bc-nav-caret')}
                 </button>
-                <div class="bc-nav-dropdown is-wide">
-                  <a href="#/product" class="bc-dd-item">
+                <div class="bc-nav-dropdown is-wide" role="menu">
+                  <a href="#/product" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('layers', 17)}</span>
                     <span class="bc-dd-copy"><strong>Platform Overview</strong><span>See every workspace module built into BillCraft</span></span>
                   </a>
-                  <a href="#/product" class="bc-dd-item">
+                  <a href="#/product" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-emerald">${icon('fileText', 17)}</span>
                     <span class="bc-dd-copy"><strong>GST Invoicing &amp; Docs</strong><span>Invoices, Proformas, Quotes, Credit/Debit Notes &amp; Challans</span></span>
                   </a>
-                  <a href="#/product" class="bc-dd-item">
+                  <a href="#/product" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('box', 17)}</span>
                     <span class="bc-dd-copy"><strong>Inventory &amp; Stock</strong><span>Auto-deduction, low-stock alerts, SKUs &amp; CSV import</span></span>
                   </a>
-                  <a href="#/product" class="bc-dd-item">
+                  <a href="#/product" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-amber">${icon('tax', 17)}</span>
                     <span class="bc-dd-copy"><strong>GST &amp; Financial Reports</strong><span>GSTR-1 JSON, GSTR-3B prep, P&amp;L, Aging &amp; ITC tracking</span></span>
                   </a>
@@ -91,28 +91,28 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
                   <span>${esc(t('nav.tools', lang))}</span>
                   ${icon('chevronDown', 14, 'bc-nav-caret')}
                 </button>
-                <div class="bc-nav-dropdown is-wide">
-                  <a href="#/tools/gst-calculator" class="bc-dd-item">
+                <div class="bc-nav-dropdown is-wide" role="menu">
+                  <a href="#/tools/gst-calculator" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('calculator', 17)}</span>
                     <span class="bc-dd-copy"><strong>GST Calculator</strong><span>Inclusive &amp; exclusive CGST, SGST, IGST math</span></span>
                   </a>
-                  <a href="#/tools/gst-invoice-generator" class="bc-dd-item">
+                  <a href="#/tools/gst-invoice-generator" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-emerald">${icon('fileText', 17)}</span>
                     <span class="bc-dd-copy"><strong>GST Invoice Generator</strong><span>Create &amp; print clean tax invoices without signup</span></span>
                   </a>
-                  <a href="#/tools/gstin-validator" class="bc-dd-item">
+                  <a href="#/tools/gstin-validator" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('shield', 17)}</span>
                     <span class="bc-dd-copy"><strong>GSTIN Validator</strong><span>Official Mod-36 checksum, state &amp; PAN check</span></span>
                   </a>
-                  <a href="#/tools/quotation-generator" class="bc-dd-item">
+                  <a href="#/tools/quotation-generator" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-amber">${icon('filePlus', 17)}</span>
                     <span class="bc-dd-copy"><strong>Quotation Generator</strong><span>Build crisp client quotes &amp; estimates fast</span></span>
                   </a>
-                  <a href="#/tools/upi-qr-generator" class="bc-dd-item">
+                  <a href="#/tools/upi-qr-generator" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-emerald">${icon('qr', 17)}</span>
                     <span class="bc-dd-copy"><strong>UPI QR Generator</strong><span>Generate offline scannable payment QR codes</span></span>
                   </a>
-                  <a href="#/tools/hsn-sac-lookup" class="bc-dd-item">
+                  <a href="#/tools/hsn-sac-lookup" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('search', 17)}</span>
                     <span class="bc-dd-copy"><strong>HSN / SAC Lookup</strong><span>Search common Indian goods &amp; services codes</span></span>
                   </a>
@@ -132,15 +132,15 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
                   ${icon('chevronDown', 14, 'bc-nav-caret')}
                 </button>
                 <div class="bc-nav-dropdown" role="menu">
-                  <a href="#/solutions" class="bc-dd-item">
+                  <a href="#/solutions" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('user', 17)}</span>
                     <span class="bc-dd-copy"><strong>Freelancers &amp; Creators</strong><span>Quotes, time tracking, GST &amp; USD export bills</span></span>
                   </a>
-                  <a href="#/solutions" class="bc-dd-item">
+                  <a href="#/solutions" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-emerald">${icon('store', 17)}</span>
                     <span class="bc-dd-copy"><strong>Retail &amp; Distributors</strong><span>80mm thermal POS, inventory &amp; supplier ITC</span></span>
                   </a>
-                  <a href="#/solutions" class="bc-dd-item">
+                  <a href="#/solutions" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-amber">${icon('briefcase', 17)}</span>
                     <span class="bc-dd-copy"><strong>Agencies &amp; Studios</strong><span>Retainers, multi-business &amp; profit reports</span></span>
                   </a>
@@ -154,23 +154,23 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
                   ${icon('chevronDown', 14, 'bc-nav-caret')}
                 </button>
                 <div class="bc-nav-dropdown" role="menu">
-                  <a href="#/learn" class="bc-dd-item">
+                  <a href="#/learn" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('book', 17)}</span>
                     <span class="bc-dd-copy"><strong>BillCraft Business School</strong><span>Practical guides on GST, invoicing &amp; profits</span></span>
                   </a>
-                  <a href="#/privacy" class="bc-dd-item">
+                  <a href="#/privacy" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-emerald">${icon('lock', 17)}</span>
                     <span class="bc-dd-copy"><strong>Privacy &amp; Data Ownership</strong><span>How local storage, sync &amp; backups work</span></span>
                   </a>
-                  <a href="#/referral" class="bc-dd-item">
+                  <a href="#/referral" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon is-amber">${icon('gift', 17)}</span>
                     <span class="bc-dd-copy"><strong>Share BillCraft</strong><span>Invite fellow business owners &amp; program info</span></span>
                   </a>
-                  <a href="#/partners" class="bc-dd-item">
+                  <a href="#/partners" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('briefcase', 17)}</span>
                     <span class="bc-dd-copy"><strong>Partners (CAs &amp; Incubators)</strong><span>Evaluation kit, sample workflows &amp; PDF deck</span></span>
                   </a>
-                  <a href="#/contact" class="bc-dd-item">
+                  <a href="#/contact" class="bc-dd-item" role="menuitem">
                     <span class="bc-dd-icon">${icon('mail', 17)}</span>
                     <span class="bc-dd-copy"><strong>Contact &amp; Feedback</strong><span>Email support, report bugs &amp; share suggestions</span></span>
                   </a>
@@ -202,7 +202,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
 
       <!-- Mobile Navigation Drawer -->
       <div class="bc-drawer-backdrop bc-no-print" id="pub-drawer-backdrop"></div>
-      <aside class="bc-drawer bc-no-print" id="pub-mobile-drawer" role="dialog" aria-modal="true" aria-label="Site Navigation" aria-hidden="true" inert>
+      <aside class="bc-drawer bc-no-print" id="pub-mobile-drawer" role="dialog" aria-modal="true" aria-label="Site Navigation">
         <div class="bc-drawer-head">
           <a href="#/" class="bc-brand" data-drawer-close>
             <span class="bc-nav-brand-icon">${icon('logo', 30)}</span>
@@ -275,7 +275,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
             </div>
 
             <div class="bc-footer-col">
-              <h3>Product</h3>
+              <h4>Product</h4>
               <ul>
                 <li><a href="#/product">Platform Overview</a></li>
                 <li><a href="#/templates">Invoice Templates</a></li>
@@ -286,7 +286,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
             </div>
 
             <div class="bc-footer-col">
-              <h3>Free Tools</h3>
+              <h4>Free Tools</h4>
               <ul>
                 <li><a href="#/tools/gst-calculator">GST Calculator</a></li>
                 <li><a href="#/tools/gst-invoice-generator">GST Invoice Generator</a></li>
@@ -309,7 +309,7 @@ export function renderPublicShell({ state, activePath = '/', contentHtml = '' })
             </div>
 
             <div class="bc-footer-col">
-              <h3>Support &amp; Trust</h3>
+              <h4>Support &amp; Trust</h4>
               <ul>
                 <li><a href="#/contact">Contact Us &amp; Feedback</a></li>
                 <li><a href="mailto:${esc(APP_CONFIG.supportEmail)}">${esc(APP_CONFIG.supportEmail)}</a></li>
@@ -429,16 +429,12 @@ export function bindPublicChrome(root, ctx) {
   const openBtn = root.querySelector('#pub-drawer-open');
   const closeDrawer = () => {
     drawer?.classList.remove('is-open');
-    drawer?.setAttribute('aria-hidden', 'true');
-    drawer?.setAttribute('inert', '');
     backdrop?.classList.remove('is-open');
     openBtn?.setAttribute('aria-expanded', 'false');
     document.body.style.overflow = '';
   };
   const openDrawer = () => {
     drawer?.classList.add('is-open');
-    drawer?.setAttribute('aria-hidden', 'false');
-    drawer?.removeAttribute('inert');
     backdrop?.classList.add('is-open');
     openBtn?.setAttribute('aria-expanded', 'true');
     document.body.style.overflow = 'hidden';
