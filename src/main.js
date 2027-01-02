@@ -946,5 +946,8 @@ subscribe((st) => {
 
 trackEvent('app_boot');
 recordVisitAttribution();
-document.addEventListener('DOMContentLoaded', () => render());
-if (document.readyState !== 'loading') render();
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => render(), { once: true });
+} else {
+  render();
+}

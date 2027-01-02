@@ -28,7 +28,7 @@
   /* Text Hierarchy */
   --bc-text: #0b192c;
   --bc-text-muted: #475569;
-  --bc-text-soft: #64748b;
+  --bc-text-soft: #4f5f75;
   --bc-text-inverse: #f8fafc;
 
   /* Electric Blue Primary Actions */
@@ -1805,6 +1805,7 @@ code {
   margin: 14px 0 18px;
   max-width: 300px;
 }
+.bc-footer-col h3,
 .bc-footer-col h4 {
   font-size: 12px;
   font-weight: 700;

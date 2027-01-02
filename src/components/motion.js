@@ -31,14 +31,11 @@ export function initScrollReveals(root = document) {
         }
       }
     },
-    { threshold: 0.08, rootMargin: '0px 0px -40px 0px' },
+    { threshold: 0.05, rootMargin: '0px 0px -20px 0px' },
   );
 
   els.forEach((el) => {
-    const rect = el.getBoundingClientRect();
-    if (rect.top < window.innerHeight * 0.96) {
-      el.classList.add('is-visible');
-    } else {
+    if (!el.classList.contains('is-visible')) {
       activeObserver.observe(el);
     }
   });
@@ -48,12 +45,26 @@ export function bindNavScrollElevation(root = document) {
   if (typeof window === 'undefined') return;
   const nav = root.querySelector('.bc-nav');
   if (!nav) return;
-  const onScroll = () => {
-    if (window.scrollY > 12) nav.classList.add('is-scrolled');
-    else nav.classList.remove('is-scrolled');
+  let lastScrolled = null;
+  let rafPending = false;
+  const update = () => {
+    rafPending = false;
+    const isScrolled = window.scrollY > 12;
+    if (isScrolled !== lastScrolled) {
+      lastScrolled = isScrolled;
+      nav.classList.toggle('is-scrolled', isScrolled);
+    }
   };
-  onScroll();
-  window.removeEventListener('scroll', window.__bcNavScrollFn || onScroll);
+  const onScroll = () => {
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(update);
+    }
+  };
+  requestAnimationFrame(update);
+  if (window.__bcNavScrollFn) {
+    window.removeEventListener('scroll', window.__bcNavScrollFn);
+  }
   window.__bcNavScrollFn = onScroll;
   window.addEventListener('scroll', onScroll, { passive: true });
 }

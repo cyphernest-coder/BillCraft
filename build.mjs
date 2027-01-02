@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -121,17 +122,180 @@ for (const [id, modCode] of modules.entries()) {
 bundleParts.push(`  __req(${JSON.stringify(entryId)});`);
 bundleParts.push('})();');
 
-const jsOut = bundleParts.join('\n');
+function minifyCss(css) {
+  let out = '';
+  let i = 0;
+  const n = css.length;
+  let quote = '';
+  while (i < n) {
+    const ch = css[i];
+    const next = css[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && next) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = '';
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = css.indexOf('*/', i + 2);
+      i = end === -1 ? n : end + 2;
+      continue;
+    }
+    if (ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t') {
+      let j = i;
+      while (j < n && (css[j] === ' ' || css[j] === '\n' || css[j] === '\r' || css[j] === '\t')) j++;
+      const prev = out[out.length - 1] || '';
+      const after = css[j] || '';
+      const noSpaceAround = '{};:,>';
+      if (prev && after && !noSpaceAround.includes(prev) && !noSpaceAround.includes(after)) {
+        out += ' ';
+      }
+      i = j;
+      continue;
+    }
+    if (ch === ';' && css[i + 1] === '}') {
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out.trim();
+}
+
+function minifyJsSafe(code) {
+  // Conservative zero-dependency minifier: removes blank lines, leading indentation,
+  // and full-line comments while preserving template literals, strings, and regexes intact.
+  const lines = code.split(/\r?\n/);
+  const out = [];
+  let inBlockComment = false;
+  let inTemplate = false;
+  for (let li = 0; li < lines.length; li++) {
+    const raw = lines[li];
+    const trimmed = raw.trim();
+    if (!inTemplate) {
+      if (inBlockComment) {
+        const end = raw.indexOf('*/');
+        if (end !== -1) {
+          inBlockComment = false;
+          const rest = raw.slice(end + 2).trim();
+          if (rest) out.push(rest);
+        }
+        continue;
+      }
+      if (!trimmed) continue;
+      if (trimmed.startsWith('//')) continue;
+      if (trimmed.startsWith('/*')) {
+        const end = trimmed.indexOf('*/', 2);
+        if (end === -1) {
+          inBlockComment = true;
+          continue;
+        }
+        const rest = trimmed.slice(end + 2).trim();
+        if (!rest) continue;
+        out.push(rest);
+        continue;
+      }
+    }
+    // Track backtick template literal state safely (outside quotes/escapes)
+    let inSingle = false;
+    let inDouble = false;
+    let escaped = false;
+    for (let ci = 0; ci < raw.length; ci++) {
+      const c = raw[ci];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (c === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (!inTemplate && !inDouble && c === "'") {
+        inSingle = !inSingle;
+      } else if (!inTemplate && !inSingle && c === '"') {
+        inDouble = !inDouble;
+      } else if (!inSingle && !inDouble && c === '`') {
+        inTemplate = !inTemplate;
+      }
+    }
+    out.push(inTemplate || raw.includes('`') ? raw : trimmed);
+  }
+  const minified = out.join('\n');
+  // Safety verification: ensure minified bundle parses cleanly as valid JS
+  new vm.Script(minified, { filename: 'app.js' });
+  return minified;
+}
+
+function buildBundleParts(targetEntryFile, targetMap) {
+  const prevEntries = new Map(modules);
+  modules.clear();
+  const resolvedEntryId = transformModule(targetEntryFile);
+  const localMods = new Map(modules);
+  modules.clear();
+  for (const [k, v] of prevEntries.entries()) modules.set(k, v);
+  if (targetMap) {
+    for (const [k, v] of localMods.entries()) targetMap.set(k, v);
+  }
+  const parts = [
+    '(() => {',
+    'const __mods = Object.create(null);',
+    'const __cache = Object.create(null);',
+    'function __req(id) {',
+    'if (__cache[id]) return __cache[id].exports;',
+    'const mod = { exports: {} };',
+    '__cache[id] = mod;',
+    '__mods[id](mod.exports, __req);',
+    'return mod.exports;',
+    '}',
+  ];
+  for (const [id, modCode] of localMods.entries()) {
+    parts.push(`__mods[${JSON.stringify(id)}] = function(__exp, __req) {\n${modCode}\n};`);
+  }
+  parts.push(`__req(${JSON.stringify(resolvedEntryId)});`);
+  parts.push('})();');
+  return { code: parts.join('\n'), moduleCount: localMods.size };
+}
+
+const fullBuilt = buildBundleParts(entryFile, modules);
+const landingEntryFile = path.join(rootDir, 'src', 'landing_entry.js');
+const landingBuilt = fs.existsSync(landingEntryFile) ? buildBundleParts(landingEntryFile) : null;
+
+const rawJsOut = fullBuilt.code;
+const jsOut = minifyJsSafe(rawJsOut);
 const appJsHash = crypto.createHash('sha256').update(jsOut).digest('hex').slice(0, 10);
+
+const landingJsOut = landingBuilt ? minifyJsSafe(landingBuilt.code) : null;
+const landingJsHash = landingJsOut ? crypto.createHash('sha256').update(landingJsOut).digest('hex').slice(0, 10) : '';
+
 const publicCssFile = path.join(rootDir, 'src', 'styles', 'public.css');
-const cssOut =
-  fs.readFileSync(cssFile, 'utf8') +
-  (fs.existsSync(publicCssFile) ? `\n\n${fs.readFileSync(publicCssFile, 'utf8')}` : '');
+const rawPublicCss = fs.existsSync(publicCssFile) ? fs.readFileSync(publicCssFile, 'utf8') : '';
+const rawMainCss = fs.readFileSync(cssFile, 'utf8');
+const rawCssOut = rawMainCss + (rawPublicCss ? `\n\n${rawPublicCss}` : '');
+const cssOut = minifyCss(rawCssOut);
+const stylesHash = crypto.createHash('sha256').update(cssOut).digest('hex').slice(0, 10);
+const publicCssCriticalOut = minifyCss(
+  `*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:0;}body{font-family:var(--bc-font,"Inter",sans-serif);color:var(--bc-text);background:var(--bc-bg);overflow-x:clip;}\n${rawPublicCss}\n.bc-badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:600;line-height:1.2;white-space:nowrap;}\n.bc-badge-paid,.bc-badge-accepted{background:var(--bc-emerald-soft);color:var(--bc-emerald-text);}\n.bc-badge-overdue,.bc-badge-declined{background:var(--bc-danger-soft);color:var(--bc-danger);}\n.bc-badge-neutral{background:var(--bc-surface-2);color:var(--bc-text-muted);}\n.bc-badge-sent{background:var(--bc-info-soft);color:var(--bc-info);}\n.bc-badge-partial{background:var(--bc-warn-soft);color:var(--bc-warn);}\n.bc-faq-list{display:flex;flex-direction:column;gap:10px;}\n.bc-faq-item{background:var(--bc-surface);border:1px solid var(--bc-border);border-radius:10px;padding:16px 20px;}\n.bc-faq-item summary{cursor:pointer;font-weight:600;font-size:15px;list-style:none;min-height:28px;line-height:1.45;display:flex;align-items:center;justify-content:space-between;}\n.bc-faq-item summary::-webkit-details-marker{display:none;}\n.bc-faq-item p{margin:10px 0 0;color:var(--bc-text-muted);font-size:14px;line-height:1.6;}\n.bc-toast{position:fixed;bottom:20px;right:20px;z-index:999;background:var(--bc-navy-900,#0b192c);color:#fff;padding:12px 16px;border-radius:10px;font-size:13.5px;font-weight:500;box-shadow:0 12px 32px rgba(11,25,44,.22);opacity:0;transform:translateY(10px);transition:opacity .2s,transform .2s;}\n.bc-toast.show{opacity:1;transform:translateY(0);}\n.bc-toast-error{background:#b91c1c;}\n.bc-toast-success{background:#047857;}`
+);
 
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 
 fs.writeFileSync(path.join(distDir, 'app.js'), jsOut, 'utf8');
+if (landingJsOut) {
+  fs.writeFileSync(path.join(distDir, 'app-landing.js'), landingJsOut, 'utf8');
+}
 fs.writeFileSync(path.join(distDir, 'styles.css'), cssOut, 'utf8');
 
 const faviconPath = path.join(rootDir, 'assets', 'favicon.svg');
@@ -148,18 +312,45 @@ function escapeHtmlAttr(v) {
   return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function buildHtmlPage({ routePath = '', title, description, heading, noscriptBody, jsonLdObj, assetPrefix = './', initialRoute = '' }) {
+const prerenderedHomeHero = `<div class="bc-site"><header class="bc-nav bc-no-print" role="banner"><div class="bc-container bc-nav-inner"><div class="bc-nav-left"><a href="#/" class="bc-brand"><span class="bc-brand-wordmark"><strong>Bill<span class="bc-wm-craft">Craft</span></strong><small>Built for India · Global Ready</small></span></a></div><div class="bc-nav-actions"><a href="#/auth?next=/setup" class="bc-btn bc-btn-primary bc-btn-sm bc-nav-hide-mobile">Start Free</a></div></div></header><main id="bc-main-content" class="bc-site-main"><section class="bc-hero-v2"><div class="bc-container bc-hero-v2-grid"><div class="bc-hero-v2-copy"><h1 class="bc-hero-v2-title">Everything Your Business Needs. Free.</h1><p class="bc-hero-v2-lead">Create professional GST invoices, manage payments, track inventory and understand your business finances — all in one simple, privacy-conscious workspace.</p><div class="bc-hero-v2-ctas"><a href="#/auth?next=/setup" class="bc-btn bc-btn-primary bc-btn-xl">Start Free</a><a href="#features" class="bc-btn bc-btn-secondary bc-btn-xl">Explore Features</a></div><div class="bc-hero-trust-row"><span>100% Free Core Features</span><span>No Watermarks</span><span>Privacy-First Local Storage</span></div></div></div></section></main></div>`;
+
+function buildHtmlPage({ routePath = '', title, description, heading, noscriptBody, jsonLdObj, assetPrefix = './', initialRoute = '', useLandingSplit = false }) {
   const cleanPath = routePath ? `${routePath.replace(/^\/+|\/+$/g, '')}/` : '';
   const canonicalUrl = `${siteUrl}${cleanPath}`;
   const jsonLdString = JSON.stringify(jsonLdObj).replace(/</g, '\\u003c');
+  const isSplitHome = useLandingSplit && !cleanPath && Boolean(landingJsOut);
+  const initialAppHtml = !cleanPath ? prerenderedHomeHero : '';
+  const inlineCss = isSplitHome ? publicCssCriticalOut : cssOut;
+  const scriptSrc = isSplitHome
+    ? `${assetPrefix}app-landing.js?v=${landingJsHash}`
+    : `${assetPrefix}app.js?v=${appJsHash}`;
+  const assetConfigScript = isSplitHome
+    ? `<script>window.__BC_ASSETS__=${JSON.stringify({ app: `${assetPrefix}app.js?v=${appJsHash}`, styles: `${assetPrefix}styles.css?v=${stylesHash}` })};</script>`
+    : '';
   return `<!doctype html>
 <html lang="en-IN">
   <head>
-    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-PVPF2HDN"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
+      (function(){
+        var loaded=false;
+        function loadGtm(){
+          if(loaded)return;loaded=true;
+          var s=document.createElement('script');
+          s.async=true;
+          s.src='https://www.googletagmanager.com/gtm.js?id=GTM-PVPF2HDN';
+          document.head.appendChild(s);
+        }
+        ['pointerdown','keydown','scroll','touchstart'].forEach(function(ev){
+          window.addEventListener(ev,loadGtm,{once:true,passive:true});
+        });
+        window.addEventListener('load',function(){
+          if(window.requestIdleCallback){requestIdleCallback(function(){setTimeout(loadGtm,1500);},{timeout:3500});}
+          else{setTimeout(loadGtm,3000);}
+        },{once:true});
+      })();
     </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -197,11 +388,12 @@ function buildHtmlPage({ routePath = '', title, description, heading, noscriptBo
     <meta name="twitter:description" content="${escapeHtmlAttr(description)}" />
     <meta name="twitter:image" content="${ogImageUrl}" />
     <script type="application/ld+json">${jsonLdString}</script>
-    <style>${cssOut}</style>
+    <style>${inlineCss}</style>
+    ${assetConfigScript}
     ${initialRoute ? `<script>window.__BC_INITIAL_ROUTE__ = ${JSON.stringify(initialRoute)};</script>` : ''}
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">${initialAppHtml}</div>
     <div id="modal-host"></div>
     <div id="toast-host" aria-live="polite"></div>
     <noscript>
@@ -212,7 +404,7 @@ function buildHtmlPage({ routePath = '', title, description, heading, noscriptBo
         <p><a href="${siteUrl}">Visit BillCraft Home</a> · Please enable JavaScript to use the interactive BillCraft web app and free tools.</p>
       </main>
     </noscript>
-    <script src="${assetPrefix}app.js?v=${appJsHash}"></script>
+    <script src="${scriptSrc}" defer></script>
   </body>
 </html>
 `;
@@ -305,27 +497,40 @@ const homeJsonLd = {
   ],
 };
 
-const htmlOut = buildHtmlPage({
-  routePath: '',
-  title: pageTitle,
-  description: pageDescription,
-  heading: 'BillCraft — Everything Your Business Needs. Free.',
-  noscriptBody: `<ul>
+const homeNoscriptBody = `<ul>
     <li>6 Document Types (Tax Invoice, Proforma, Quote, Credit Note, Debit Note, Delivery Challan) in A4, A5 Compact &amp; 80mm Thermal POS</li>
     <li>Smart India GST (CGST/SGST/IGST, Mod-36 GSTIN, RCM, TDS, tax-inclusive), GSTR-1 JSON &amp; GSTR-3B prep with purchase ITC</li>
     <li>10 Free Tools including GST Calculator, GST Invoice Generator, GSTIN Validator, Quotation Generator, UPI QR Generator &amp; HSN/SAC Lookup</li>
     <li>6 Core Invoice Templates (7 Gallery Presets) &amp; BillCraft Business School educational guides</li>
     <li>Support &amp; Feedback: <a href="mailto:billcraftapp@gmail.com">billcraftapp@gmail.com</a> · <a href="${siteUrl}contact/">Contact Us</a></li>
-  </ul>`,
+  </ul>`;
+
+const htmlOut = buildHtmlPage({
+  routePath: '',
+  title: pageTitle,
+  description: pageDescription,
+  heading: 'BillCraft — Everything Your Business Needs. Free.',
+  noscriptBody: homeNoscriptBody,
   jsonLdObj: homeJsonLd,
   assetPrefix: './',
+  useLandingSplit: true,
 });
 
 fs.writeFileSync(path.join(distDir, 'index.html'), htmlOut, 'utf8');
 
 // Also write a single-file portable copy you can open offline or attach anywhere
-const singleFileHtml = htmlOut.replace(
-  `<script src="./app.js?v=${appJsHash}"></script>`,
+const standaloneBaseHtml = buildHtmlPage({
+  routePath: '',
+  title: pageTitle,
+  description: pageDescription,
+  heading: 'BillCraft — Everything Your Business Needs. Free.',
+  noscriptBody: homeNoscriptBody,
+  jsonLdObj: homeJsonLd,
+  assetPrefix: './',
+  useLandingSplit: false,
+});
+const singleFileHtml = standaloneBaseHtml.replace(
+  `<script src="./app.js?v=${appJsHash}" defer></script>`,
   () => `<script>${jsOut.replace(/<\/script>/gi, '<\\/script>')}</script>`,
 );
 fs.writeFileSync(path.join(distDir, 'billcraft-standalone.html'), singleFileHtml, 'utf8');
@@ -812,9 +1017,12 @@ const spa404Html = `<!doctype html>
 fs.writeFileSync(path.join(distDir, '404.html'), spa404Html, 'utf8');
 
 console.log(`Built ${modules.size} modules -> dist/`);
-console.log(`  dist/index.html (${Math.round(Buffer.byteLength(htmlOut) / 1024)} KB)`);
-console.log(`  dist/app.js     (${Math.round(Buffer.byteLength(jsOut) / 1024)} KB)`);
-console.log(`  dist/styles.css (${Math.round(Buffer.byteLength(cssOut) / 1024)} KB)`);
+console.log(`  dist/index.html      (${Math.round(Buffer.byteLength(htmlOut) / 1024)} KB)`);
+console.log(`  dist/app.js          (${Math.round(Buffer.byteLength(jsOut) / 1024)} KB)`);
+if (landingJsOut) {
+  console.log(`  dist/app-landing.js  (${Math.round(Buffer.byteLength(landingJsOut) / 1024)} KB, ${landingBuilt.moduleCount} modules)`);
+}
+console.log(`  dist/styles.css      (${Math.round(Buffer.byteLength(cssOut) / 1024)} KB)`);
 console.log(`  dist/billcraft-standalone.html (${Math.round(Buffer.byteLength(singleFileHtml) / 1024)} KB)`);
 console.log(`  dist/404.html   (${Math.round(Buffer.byteLength(spa404Html) / 1024)} KB)`);
 console.log(`  ${staticPages.length} static SEO pages + sitemap.xml (${sitemapUrls.length} URLs)`);
