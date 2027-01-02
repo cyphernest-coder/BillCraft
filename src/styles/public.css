@@ -187,32 +187,105 @@ h1, h2, h3, h4 {
   letter-spacing: -0.025em;
 }
 
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+a:visited {
+  color: inherit;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: 14px;
+}
+
 code {
   font-family: var(--bc-font-mono);
 }
 
+.bc-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
 .bc-container {
+  width: 100%;
   max-width: var(--bc-container-w);
+  margin: 0 auto;
   padding-inline: 24px;
+}
+
+.bc-text-muted { color: var(--bc-text-muted); }
+.bc-text-sm { font-size: 13px; }
+.bc-text-xs { font-size: 12px; }
+
+/* Preserve readable underlines on inline article and informational links */
+.bc-prose a:not(.bc-btn) {
+  color: var(--bc-primary-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+}
+.bc-prose a:not(.bc-btn):hover {
+  color: var(--bc-primary-hover);
+  text-decoration-thickness: 2px;
+}
+.bc-prose a:not(.bc-btn):active {
+  opacity: 0.8;
+}
+.bc-footer-bottom a {
+  color: var(--bc-primary-text);
+  text-decoration: none;
+}
+.bc-footer-bottom a:hover {
+  color: var(--bc-primary-hover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Accessible focus states */
 :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--bc-focus-ring);
 }
 
 /* Upgraded Button System (default / hover / active / focus / disabled / loading / success) */
 .bc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border: 1px solid transparent;
   border-radius: 11px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.2;
   letter-spacing: -0.01em;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
   transition:
     background-color var(--bc-dur-fast) var(--bc-ease),
     border-color var(--bc-dur-fast) var(--bc-ease),
     color var(--bc-dur-fast) var(--bc-ease),
     box-shadow var(--bc-dur-fast) var(--bc-ease),
     transform var(--bc-dur-fast) var(--bc-ease);
+}
+.bc-btn-sm { padding: 7px 12px; font-size: 13px; }
+.bc-btn-lg { padding: 13px 22px; font-size: 15px; }
+.bc-btn-block { width: 100%; }
+.bc-btn-ghost {
+  background: transparent;
+  color: var(--bc-text-muted);
+}
+.bc-btn-ghost:hover:not(:disabled) {
+  background: var(--bc-surface-2);
+  color: var(--bc-text);
 }
 .bc-btn:active:not(:disabled) {
   transform: translateY(1px) scale(0.988);

@@ -99,6 +99,10 @@ a {
   text-decoration: none;
 }
 
+a:visited {
+  color: inherit;
+}
+
 button, input, select, textarea {
   font-family: inherit;
   font-size: 14px;
